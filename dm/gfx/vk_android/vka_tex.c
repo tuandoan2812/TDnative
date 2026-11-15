@@ -1959,8 +1959,10 @@ static void vka_tex_prune_locked(void) {
         if (pool_keep && im->pool_frame == cur_frame) continue;
         if (im->nkids) continue;   // (a level child's parent: its children see its image)
         if (vktl_skip_ws(&cfg, pinned, cur_frame, im->last_frame)) continue;
+        // (+ rw_pend: a texture the game only writes, WriteTexels with no draw for two frames, has region writes queued that hold the image by pointer; evicted, it was
+        // freed at once, and the next prepare copied into, and let go of, whatever had taken its memory since)
         int gpu = im->gpu_owned && !(im->superseded && cur_frame - im->last_frame >= 30);   // (DM_VK_IMG_SUPERSEDE: a superseded one goes like an uploadable image)
-        if (vktl_evictable(cur_frame, im->last_frame, im->holds, gpu, im->is_video && video, im->last_fence && done_fence < im->last_fence, g_psi_shrink))
+        if (vktl_evictable(cur_frame, im->last_frame, im->holds + (int)im->rw_pend, gpu, im->is_video && video, im->last_fence && done_fence < im->last_fence, g_psi_shrink))
             c[nc++] = (prune_ent){im, im->last_frame, gpu};
         else if (im->gpu_owned) { gpu_kept += im->bytes; ngpu_kept++; }
     }
@@ -2149,6 +2151,7 @@ void vka_tex_drop(vka_img *im) {
     unref_locked(im);
     pthread_mutex_unlock(&g_tmu);
 }
+static void rw_cancel_locked(vka_img *im);   // (below, with the region writes' queue)
 vka_img *vka_tex_ref(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->refs++; im->holds++; im->last_fence = vka_fence_last(); pthread_mutex_unlock(&g_tmu); } return im; }
 static void wb_cancel_locked(vka_img *im);   // (below, with the copy-back queue)
 void vka_tex_drop_pool(const void *pool) {
@@ -2167,6 +2170,7 @@ void vka_tex_drop_pool(const void *pool) {
             bytes_dropped += im->m.size;
             ndrop++;
             wb_cancel_locked(im);   // a queued copy-back goes with it: the count forced below would leave the queue holding a freed image
+            rw_cancel_locked(im);   // its queued region writes go with it: the count forced below would leave them holding a freed image
             map_del_im(im);
             im->refs = 1;
             unref_locked(im);
@@ -2659,6 +2663,13 @@ static int reg_write_overlap(const tex_region_write_t *a, const tex_region_write
 }
 static tex_region_write_t *g_reg_writes;
 static int g_nreg_writes, g_reg_writes_cap;
+// The region writes queued for im are dropped (caller holds g_tmu), for a caller that gives the image up whatever its references (vka_tex_drop_pool): their entries
+// stay in the queue with no image, which the drain skips; their references go with the image's forced count
+static void rw_cancel_locked(vka_img *im) {
+    if (!im->rw_pend) return;
+    for (int i = 0; i < g_nreg_writes; i++) if (g_reg_writes[i].im == im) { free(g_reg_writes[i].data); g_reg_writes[i].data = NULL; g_reg_writes[i].im = NULL; g_reg_writes[i].copied = 0; }
+    im->rw_pend = 0;
+}
 
 void mtl_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img) {
     if (!t || !r || !src) return;
@@ -2733,6 +2744,7 @@ void mtl_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
             .size = slice_bytes,
         };
         im->refs++;
+        im->rw_pend++;   // (not evicted while it waits: vka_tex_prune_locked)
     }
     pthread_mutex_unlock(&g_tmu);
 }
@@ -3539,6 +3551,8 @@ void vka_tex_prepare(VkCommandBuffer cb) {
     for (int i = 0; i < g_nreg_writes; i++) {
         tex_region_write_t *w = &g_reg_writes[i];
         vka_img *im = w->im;
+        if (!im) continue;                 // its image went with its pool before the copy (rw_cancel_locked)
+        if (im->rw_pend) im->rw_pend--;    // (the entry's own reference is let go below)
         if (!im->gpu_owned && !img_pool_dead(im)) {
             vka_span s;
             if (vka_scratch(w->size, 16, &s)) {
