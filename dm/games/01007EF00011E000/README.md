@@ -210,6 +210,7 @@ Before publishing, the fixes were integrated with main's pipeline archive and GP
 General host changes first needed here; each applies to every game:
 
 - **Movies at twice their speed at 60 fps** (issue #636): [The frame step follows a movie's picture rate](../../../docs/reference/frame-rate.md#the-frame-step-follows-a-movies-picture-rate).
+- **Images given up with their pool or evicted while still in use on Android** (a double free in `img_destroy`, followed by code reading): [An image a holder has, freed with its finalized pool (Vulkan replay)](../../../docs/reference/nvn-objects.md#an-image-a-holder-has-freed-with-its-finalized-pool-vulkan-replay).
 - **Frame captures under the standard thread policy** (`cap_policy_standard`; also on Pokemon Scarlet): [A frame capture runs under the standard thread policy](../../../docs/reference/nvn-objects.md#a-frame-capture-runs-under-the-standard-thread-policy).
 - **Capture interface hashes of binding values** (also on Scarlet, Tears of the Kingdom and Wonder): [A capture refused after a change to the reflection structs](../../../docs/reference/nvn-objects.md#a-capture-refused-after-a-change-to-the-reflection-structs).
 - **20 fps regression runs: the window behind another** (`DM_WINDOW_TOP`): [A game window another process starts opens behind other windows](../../../docs/reference/frame-rate.md#a-game-window-another-process-starts-opens-behind-other-windows).
