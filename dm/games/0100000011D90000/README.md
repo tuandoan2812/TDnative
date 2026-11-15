@@ -62,6 +62,7 @@ Build with `scripts/build_ipa_from_nsp.py <dump folder> --platform mac`; its fin
 - [Unity's integer target frame rate](../../../docs/reference/frame-rate.md#unitys-integer-target-frame-rate).
 - [Unity's vSyncCount and targetFrameRate, found through the internal-call table](../../../docs/reference/frame-rate.md#unitys-vsynccount-and-targetframerate-found-through-the-internal-call-table) (upstream on the Mac; on Android the build row stays, and the found field is written once with it).
 - [A game restart reports a user clock change](../../../docs/reference/services.md#a-game-restart-reports-a-user-clock-change): a time penalty after a plain restart (1.3.0, upstream on the Mac; not checked on Android).
+- Missing models on Android after memory was given back inside a joined placed segment: [Guest memory given back inside a placed segment (Android)](../../../docs/reference/memory.md#guest-memory-given-back-inside-a-placed-segment-android).
 
 ## Open
 
