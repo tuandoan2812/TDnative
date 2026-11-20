@@ -1115,6 +1115,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android, Turnip) pond water appears black while the surrounding terrain, floating plants and reflections still draw. → [Precision of fragment depth used by an equal-depth lighting pass](../reference/rendering.md#precision-of-fragment-depth-used-by-an-equal-depth-lighting-pass)
 - handheld output shows scrambled tiles after an NVN downsample. → [Multisample resolve into a smaller Vulkan image](../reference/rendering.md#multisample-resolve-into-a-smaller-vulkan-image)
 - A render pass, standalone clear or inline uniform update can cause the Vulkan queue to wait on unrelated work. → [Full barriers around replay writes on Android](../reference/rendering.md#full-barriers-around-replay-writes-on-android)
+- on devices without native `VK_EXT_mesh_shader` (Turnip on Adreno 740, or Qualcomm proprietary drivers using compute emulation), mesh compute look-ahead stops at `RenderControl` commands inside an active pass (`21.0` stops/frame in Kokiri Forest), splitting mesh compute batches into `2.24` draws/batch (`4.22` draws/split pass). → [Render conditions stop mesh compute look-ahead on the Vulkan replay (Android)](../reference/rendering.md#render-conditions-stop-mesh-compute-look-ahead-on-the-vulkan-replay-android)
 
 ## Shaders
 
