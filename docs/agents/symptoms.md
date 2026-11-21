@@ -748,6 +748,10 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - the game's thread spends three to five times longer in `nvnQueueSubmitCommands` than before the control-memory recordings. In Xenoblade Chronicles X's Switch 2 Edition on Android, the `[nvn] timing` line's `NVN submit+present` p50 reads 0.68-0.69 ms a frame where builds before them read 0.11-0.20 ms, and the translation line's submit CPU reads 0.82-0.83 ms. → [Compact records expanded record by record on the game's thread at submit](../reference/frame-rate.md#compact-records-expanded-record-by-record-on-the-games-thread-at-submit)
 - with a 30 fps frame limit (`DM_FPS_LIMIT=30`) the game runs at half speed: the player walks 12 m in 3 s where 60 fps gives 24. The in-game panel's cap says `present cap 30 fps not applied: this main has neither a frame step nor an engine frame limit …`. → [A frame limit ran a game that counts frames at half speed (Android)](../reference/frame-rate.md#a-frame-limit-ran-a-game-that-counts-frames-at-half-speed-android)
 
+## Native FG: frame generation from the game's own motion vectors and depth
+
+- (Android) with Native FG on, Fire Emblem: Fortune's Weave's battle cursor (the yellow diamond and its glow) is missing in every generated frame, or shows two half-bright glows, while the camera follows the cursor at speed (zoomed in, fast pan). Real frames are correct; with the camera orbiting the cursor it is correct. → [The battle cursor vanishes or doubles in generated frames](../reference/frame-generation.md#the-battle-cursor-vanishes-or-doubles-in-generated-frames)
+
 ## NVN objects
 
 - heap corruption; a stack smash where a function returned to `0x100000000`; a crash in SHA-256 on the code address 0x16300. → [Host records must fit the game's SDK object sizes](../reference/nvn-objects.md#host-records-must-fit-the-games-sdk-object-sizes)
