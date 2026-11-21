@@ -100,6 +100,33 @@ DM_FG_CUT_MV	developer	Performance			text			both			fg_tune
 DM_FG_CUT_RES	developer	Performance			text			both			fg_tune				
 DM_FG_ENGINE	developer	Performance			text			both							
 DM_FG_MENU	developer	Performance			text			both							
+DM_FG_MV_BOTHFAR	developer	Performance			text			both			fg_feature				
+DM_FG_MV_DEBUG	developer	Diagnostics			text			both							
+DM_FG_MV_DITHER	developer	Performance			text			both			fg_feature				
+DM_FG_MV_EDGE_THR	developer	Performance			text			both			fg_tune				
+DM_FG_MV_FILL	developer	Performance			text			both			fg_tune				
+DM_FG_MV_OPSYNC	developer	Diagnostics			text			both							
+DM_FG_MV_RATIO	developer	Performance			text			both			fg_tune				
+DM_FG_MV_REPLAY	internal	Diagnostics			text			both						test harness: replays frames from files	
+DM_FG_MV_REPLAY_DUMP	internal	Diagnostics			text			both						test harness: replays frames from files	
+DM_FG_MV_SOFT	developer	Performance			text			both			fg_tune				
+DM_FG_MV_STATIC	developer	Performance			text			both			fg_feature				
+DM_FG_MV_STATICZ	developer	Performance			text			both			fg_feature				
+DM_FG_MV_TOL	developer	Performance			text			both			fg_tune				
+DM_FG_MV_UICAP	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UICAPN	internal	Diagnostics			text			both						test harness	
+DM_FG_MV_UICONS	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UIFLOW	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UIGATE	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UIPICK	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UISGUARD	developer	Performance			text			both			fg_tune				
+DM_FG_MV_UISINTEG	developer	Performance			text			both			fg_tune				
+DM_FG_MV_UISMALL	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UISPASS	developer	Performance			text			both			fg_tune				
+DM_FG_MV_UISPASTE	developer	Performance			text			both							
+DM_FG_MV_UISPLIT	developer	Performance			text			both			fg_feature				
+DM_FG_MV_UISR	developer	Performance			text			both			fg_tune				
+DM_FG_MV_UISSUPR	developer	Performance			text			both			fg_tune				
 DM_FG_UI	developer	Performance			text			both							
 DM_FG_UI_COMP	developer	Performance			text			both			fg_ui_layer				
 DM_FG_UI_PRE	developer	Performance			text			both			fg_ui_pre				
@@ -601,6 +628,7 @@ DM_VK_FB_PIN	developer	Diagnostics			text			both
 DM_VK_FD_ALIAS	developer	Graphics			text			both							
 DM_VK_FG	developer	Graphics			text			both							
 DM_VK_FG_GPUTIME	developer	Diagnostics			text			both							
+DM_VK_FG_GPUTIME_SPLIT	developer	Diagnostics			text			both							
 DM_VK_FG_GRID	developer	Graphics			text			both							
 DM_VK_FG_KEEP_RATE	developer	Graphics			text			both							
 DM_VK_FG_OWNFMT	developer	Diagnostics			text			both							
