@@ -733,6 +733,10 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - a frame-step game steps its hold up on a loading or progress screen and then stays at 30 or 20 fps in a scene that fits 60: the log has `frame step: hold 1 → 2` and `2 → 3` a few presents into a start (GPU near 0 vsyncs), then no step down for minutes while the frame's GPU time is well under a vsync. → [Late frames with an idle GPU stepped the hold up, and a hold the GPU does not explain was never probed](../reference/frame-rate.md#late-frames-with-an-idle-gpu-stepped-the-hold-up-and-a-hold-the-gpu-does-not-explain-was-never-probed)
 - after the app comes back from the background (or a window change on the Mac), a frame-step game runs fast for about a quarter of a second (the frame step's 15 vsyncs paid back) and may step down to 30 or 20 fps for a moment; the log has `frame step: hold 1 → 2` or `1 → 3` right after `[nvn] graphics resumed`. → [A pause steps the hold up or is paid back at double speed](../reference/frame-rate.md#a-pause-steps-the-hold-up-or-is-paid-back-at-double-speed)
 
+## Native FG: frame generation from the game's own motion vectors and depth
+
+- (Android) with Native FG on, Fire Emblem: Fortune's Weave's battle cursor (the yellow diamond and its glow) is missing in every generated frame, or shows two half-bright glows, while the camera follows the cursor at speed (zoomed in, fast pan). Real frames are correct; with the camera orbiting the cursor it is correct. → [The battle cursor vanishes or doubles in generated frames](../reference/frame-generation.md#the-battle-cursor-vanishes-or-doubles-in-generated-frames)
+
 ## NVN objects
 
 - heap corruption; a stack smash where a function returned to `0x100000000`; a crash in SHA-256 on the code address 0x16300. → [Host records must fit the game's SDK object sizes](../reference/nvn-objects.md#host-records-must-fit-the-games-sdk-object-sizes)
