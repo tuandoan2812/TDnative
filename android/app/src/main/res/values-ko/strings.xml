@@ -264,6 +264,9 @@
     <string name="game_for_this_game_only_default">이 게임에만 적용돼요. 기본값은 설정을 따라요.</string>
     <string name="game_frame_generation_lossless_scaling_yo">프레임 생성(Lossless Scaling, 직접 준비한 Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">프레임 생성(LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">모션 벡터와 깊이를 제공하는 게임을 위한 내장 프레임 생성으로, 높은 화질을 냅니다. 지원하지 않는 게임은 계속 LSFG를 사용합니다.</string>
     <string name="game_frames_per_game_frame">게임 프레임당 프레임 수</string>
     <string name="game_full">" (전체)"</string>
     <string name="game_full_game_speed">정상 게임 속도</string>

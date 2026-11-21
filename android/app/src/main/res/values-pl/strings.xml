@@ -267,6 +267,9 @@
     <string name="game_for_this_game_only_default">Tylko dla tej gry. Domyślnie według Ustawień.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Generowanie klatek (Lossless Scaling, twój własny Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">Generowanie klatek (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Wbudowane generowanie klatek dla gier, które dostarczają wektory ruchu i głębię, z wysoką jakością obrazu. Gry bez obsługi nadal używają LSFG.</string>
     <string name="game_frames_per_game_frame">Klatek na klatkę gry</string>
     <string name="game_full">" (pełny)"</string>
     <string name="game_full_game_speed">Pełna prędkość gry</string>
