@@ -264,6 +264,9 @@
     <string name="game_for_this_game_only_default">僅針對此遊戲。預設跟隨設定。</string>
     <string name="game_frame_generation_lossless_scaling_yo">插影格（Lossless Scaling，使用你自己的 Lossless.dll）</string>
     <string name="game_frame_generation_lsfg">插影格（LSFG）</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">內建插影格，適用於提供運動向量和深度的遊戲，畫質高。不支援的遊戲仍使用 LSFG。</string>
     <string name="game_frames_per_game_frame">每個遊戲影格生成的影格數</string>
     <string name="game_full">（完整）</string>
     <string name="game_full_game_speed">完整遊戲速度</string>

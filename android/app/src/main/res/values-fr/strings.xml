@@ -266,6 +266,9 @@
     <string name="game_for_this_game_only_default">Pour ce jeu seulement. Par défaut, suit les Paramètres.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Génération d\'images (Lossless Scaling, avec votre propre Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">Génération d\'images (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Génération d\'images intégrée pour les jeux qui fournissent vecteurs de mouvement et profondeur, avec une grande qualité d\'image. Les jeux non pris en charge utilisent toujours LSFG.</string>
     <string name="game_frames_per_game_frame">Images par image du jeu</string>
     <string name="game_full">" (complet)"</string>
     <string name="game_full_game_speed">Vitesse de jeu complète</string>

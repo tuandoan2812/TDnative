@@ -265,6 +265,9 @@
     <string name="game_for_this_game_only_default">Yalnızca bu oyun için. Varsayılan Ayarlar\'ı izler.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Kare üretimi (Lossless Scaling, kendi Lossless.dll dosyanız)</string>
     <string name="game_frame_generation_lsfg">Kare üretimi (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Hareket vektörleri ve derinlik sağlayan oyunlar için yerleşik kare üretimi, yüksek görüntü kalitesiyle. Desteklemeyen oyunlar LSFG kullanmaya devam eder.</string>
     <string name="game_frames_per_game_frame">Oyun karesi başına kare</string>
     <string name="game_full">" (tam)"</string>
     <string name="game_full_game_speed">Tam oyun hızı</string>

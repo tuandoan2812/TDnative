@@ -267,6 +267,9 @@
     <string name="game_for_this_game_only_default">Лише для цієї гри. «За замовчуванням» бере значення з Налаштувань.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Генерація кадрів (Lossless Scaling, ваш власний Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">Генерація кадрів (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Вбудована генерація кадрів для ігор, що надають вектори руху та глибину, з високою якістю зображення. Ігри без підтримки й надалі використовують LSFG.</string>
     <string name="game_frames_per_game_frame">Кадрів на один ігровий кадр</string>
     <string name="game_full">" (повний)"</string>
     <string name="game_full_game_speed">Повна швидкість гри</string>
