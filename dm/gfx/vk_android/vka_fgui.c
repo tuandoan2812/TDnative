@@ -56,9 +56,10 @@ static void keys_build(fgui_keys *n, const fgui_keys *was) {
     char b[64]; const vka_fgprof *FP = vka_fgprof_get();
     n->kpre = vka_env_str("DM_FG_UI_PRE", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_pre;
     n->kcomp = vka_env_str("DM_FG_UI_COMP", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_layer;
-    int layer = vka_env_str("DM_FG_UI", b, sizeof b) && !strcmp(b, "layer");
+    int layer = vka_env_str("DM_FG_UI", b, sizeof b) && !strcmp(b, "layer"), mv = vka_fgmv_wanted();   // (vka_fgmv.c's own snapshot: its lock after keys_mu, never the other way)
+    if (mv) layer = 1;   // the motion-vector engine runs on the picture without UI
     n->on = (layer || VKA_ENV("DM_FG_UI_SNAP", 0)) && n->kpre && n->kcomp; n->lay = layer && n->on;
-    n->cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : 0;
+    n->cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : mv && (FP->features & VKA_FGF_CUT);
     n->log = VKA_ENV("DM_FG_UI_T2T_LOG", 0);
     if (n->on != was->on) VLOG("fg ui: snapshots %s (pre-UI pass fragment %016llx, UI composite fragment %016llx)", n->on ? "on" : "off", (unsigned long long)n->kpre, (unsigned long long)n->kcomp);
     if (n->lay != was->lay) VLOG("fg ui: frame generation under the UI %s", n->lay ? "on (DM_FG_UI=layer)" : "off");
@@ -197,7 +198,7 @@ static void win_map(uint64_t serial) {
     for (uint64_t q = g_dn; q > 0 && q + NS > g_dn + 1; q--) { unsigned k = (unsigned)((q - 1) % NS); if (M[k].n == q - 1 && M[k].ok && M[k].frame == fr) { mq = q; break; } }
     unsigned i = 0; while (i < NW && Wm[i].serial != serial) i++;
     if (i == NW) i = g_wi++ % NW;
-    Wm[i].serial = serial; Wm[i].pre_q = pq; Wm[i].mv_q = mq;
+    Wm[i].serial = serial; Wm[i].pre_q = pq; Wm[i].mv_q = mq; Wm[i].op_q = vka_fgmv_op_q(fr);   // the frame's op pass (vka_fgmv.c)
     pthread_mutex_unlock(&g_mu);
     static int told; if (!told && (pq || mq)) { told = 1; VLOG("fg ui: window texture serial %llu written in frame %llu: snapshot %llu, motion vectors %llu", (unsigned long long)serial, (unsigned long long)fr, (unsigned long long)pq, (unsigned long long)mq); }
 }
