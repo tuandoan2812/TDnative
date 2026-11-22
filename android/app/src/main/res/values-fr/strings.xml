@@ -829,6 +829,7 @@
     <string name="game_applies_from_the_next_frame">S\'applique dès l\'image suivante et reste enregistré pour ce jeu (le même réglage que Paramètres du jeu › Upscaler).</string>
     <string name="game_applies_from_the_next_frame_2">S\'applique dès l\'image suivante et reste enregistré pour ce jeu (le même réglage que Paramètres du jeu › Mise à l\'échelle de l\'écran).</string>
     <string name="game_applies_at_the_next_start">S\'applique au prochain démarrage (cette exécution n\'accepte pas de changements en direct : DM_CTL est désactivé).</string>
+    <string name="game_restart_for_fg_stability">Redémarrez le jeu pour obtenir la meilleure stabilité de la génération d\'images.</string>
     <string name="game_applies_at_once_kept_for">S\'applique immédiatement et reste enregistré pour ce jeu (le même réglage que Paramètres du jeu › Avancé).</string>
     <string name="game_shaders_the_game_lacks_are_3">Les shaders qui manquent au jeu sont créés pendant son exécution. L\'interrupteur se trouve dans la page du jeu › Avancé › Shaders pendant le jeu (activé par défaut ; un changement s\'applique au prochain démarrage).</string>
     <string name="game_the_game_runs_on_behind">Le jeu continue derrière ce panneau ; chaque changement s\'applique tout de suite et reste enregistré, sauf ceux marqués pour le prochain démarrage.</string>

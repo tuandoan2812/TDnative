@@ -674,6 +674,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     private Profile.Render startRender;   // the render setting this run started with (settingsEnv), null for a game without a render_cfg row
     Profile.Render startRender() { return startRender; }
+    private boolean fgRestartNote;   // the upscaler was changed in the panel while Native FG ran: the panel says to restart until this run ends
+    boolean fgRestartNote() { return fgRestartNote; }
+    void fgRestartNote(boolean v) { fgRestartNote = v; }
 
     /** The pack folder this run was started with (the intent's), null when it names none */
     private File packDir() {

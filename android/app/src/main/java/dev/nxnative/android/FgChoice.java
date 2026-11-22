@@ -53,4 +53,12 @@ final class FgChoice {
         if (st.contains("(Native FG)")) return "Native FG";
         return engine == NATIVE ? "Native FG" : "LSFG";
     }
+
+    /** Native FG is running now: the host's status says it generates ("1 generating (Native FG)"), or it is on and not generating ("2 ...": a still picture, a map) with
+     *  Native FG the game's engine; never the fallback to LSFG ("Native FG is not available for this game: ...") */
+    static boolean nativeLive(String status, int engine) {
+        String st = status == null ? "" : status;
+        if (st.contains("Native FG is not available")) return false;
+        return st.startsWith("1 ") ? st.contains("(Native FG)") : st.startsWith("2 ") && engine == NATIVE;
+    }
 }
