@@ -32,6 +32,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('Native.frameGenEngine(nativeFg(c, titleId));', l)
         self.assertIn('"lsfg_quality", "lsfg_engine", "custom_card"}', (JAVA / 'Prefs.java').read_text(encoding='utf-8'))   # Reset to defaults
         self.assertIn('Lsfg.overlayWord(ctx, game)', (JAVA / 'Overlay.java').read_text(encoding='utf-8'))
+        self.assertIn('Lsfg.nativeFgLive(act, game())', (JAVA / 'SidePanel.java').read_text(encoding='utf-8'))   # the restart note: the game's own engine
 
 
 if __name__ == '__main__':

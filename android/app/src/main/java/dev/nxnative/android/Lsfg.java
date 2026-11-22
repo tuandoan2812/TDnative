@@ -263,4 +263,6 @@ final class Lsfg {
             if (dm != null) dm.unregisterDisplayListener(dl);
         };
     }
+    /** Native FG is running now for the game (FgChoice.nativeLive: the host's status, with the game's engine) */
+    static boolean nativeFgLive(Context c, String titleId) { return FgChoice.nativeLive(Native.frameGenStatus(), engine(c, titleId)); }
 }

@@ -62,6 +62,10 @@ public final class FgChoiceJvmTest {
         check(FgChoice.overlayWord("1 generating (Native FG)", L).equals("Native FG"), "status Native FG");
         check(FgChoice.overlayWord("2 on, Native FG is not available for this game: no fg_mv row", N).equals("LSFG"), "fallback reads LSFG");
         check(FgChoice.overlayWord("2 on, waiting for a steady frame rate", N).equals("Native FG") && FgChoice.overlayWord(null, L).equals("LSFG"), "the pick");
+        // Native FG running (the restart note after an upscaler change): it generates, or on and not generating with Native FG the engine; never the fallback
+        check(FgChoice.nativeLive("1 generating (Native FG)", L) && !FgChoice.nativeLive("1 generating", N), "generating");
+        check(FgChoice.nativeLive("2 on, waiting for a steady frame rate", N) && !FgChoice.nativeLive("2 on, waiting for a steady frame rate", L), "on, not generating");
+        check(!FgChoice.nativeLive("2 on, Native FG is not available for this game: no fg_mv row", N) && !FgChoice.nativeLive("0 off", N) && !FgChoice.nativeLive(null, N), "fallback, off");
         System.out.println("ok");
     }
 }
