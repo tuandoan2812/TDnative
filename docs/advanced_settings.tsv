@@ -578,6 +578,7 @@ DM_VK_FSR3_RESET	developer	Diagnostics			text			both
 DM_VK_FSR3_SHARP	developer	Graphics			text			both							
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
 DM_VK_FSR_SHARP	developer	Graphics			text			both							
+DM_VK_FS_NAN_ZERO	developer	Graphics			text			both							
 DM_VK_GATE_EVENT	developer	Graphics			text			both							
 DM_VK_GMEM_REACH	developer	Diagnostics			text			both							
 DM_VK_GPL	developer	Graphics			text			both							

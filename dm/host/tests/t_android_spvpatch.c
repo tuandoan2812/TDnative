@@ -407,6 +407,57 @@ int main(void) {
             1u << 16 | 253, 1u << 16 | 56};
         CHECK(!vka_spv_fout_comps(zw, sizeof zw / 4, m) && m[0] == 0xc, "stores into z and w only: mask %x", m[0]);
     }
+    {   // A pixel shader's NaN / infinite colour outputs written as 0 (vka_spv_fout_finite, the profile's fs_nan_zero): the selftest's whole vec4 store, and component stores
+        size_t fn = sizeof SPV_TRI_FRAG / 4; int sites = -1;
+        uint32_t *f = vka_spv_fout_finite(SPV_TRI_FRAG, fn, &on, &sites, err, sizeof err);
+        CHECK(f && sites >= 1, "selftest fragment shader: its output store rewritten (%d): %s", sites, err);
+        if (f) {
+            CHECK((int)count_op(f, on, 156) == sites && (int)count_op(f, on, 157) == sites && (int)count_op(f, on, 166) == sites, "one OpIsNan, OpIsInf and OpLogicalOr per store");
+            CHECK(count_op(f, on, 169) == count_op(SPV_TRI_FRAG, fn, 169) + (size_t)sites, "one more OpSelect per store");
+            CHECK(count_op(f, on, 62) == count_op(SPV_TRI_FRAG, fn, 62), "as many stores as before");
+            CHECK(count_op(f, on, 20) == 1 && count_op(f, on, 46) == count_op(SPV_TRI_FRAG, fn, 46) + 1, "one bool type, one null constant more");
+            if (val) CHECK(validate(f, on, "selftest fragment (finite outputs)"), "valid SPIR-V");
+            free(f);
+        }
+        // ids as in the block above: 8 the vec4 output at location 0, 9 / 10 chains to z and w, 11 const 1.0; plus 16 a second output without a Location (left alone)
+        static const uint32_t zw[] = {0x07230203, 0x00010000, 0, 17, 0,
+            2u << 16 | 17, 1,                           // OpCapability Shader
+            3u << 16 | 14, 0, 1,                        // OpMemoryModel Logical GLSL450
+            7u << 16 | 15, 4, 14, 0x6e69616d, 0, 8, 16, // OpEntryPoint Fragment %14 "main" %8 %16
+            3u << 16 | 16, 14, 7,                       // OpExecutionMode %14 OriginUpperLeft
+            3u << 16 | 16, 14, 12,                      // OpExecutionMode %14 DepthReplacing
+            4u << 16 | 71, 8, 30, 0,                    // OpDecorate %8 Location 0
+            4u << 16 | 71, 16, 11, 22,                  // OpDecorate %16 BuiltIn FragDepth
+            3u << 16 | 22, 1, 32,
+            4u << 16 | 23, 2, 1, 4,
+            4u << 16 | 32, 3, 3, 2, 4u << 16 | 32, 4, 3, 1,
+            4u << 16 | 21, 5, 32, 1,
+            4u << 16 | 43, 5, 6, 2, 4u << 16 | 43, 5, 7, 3, 4u << 16 | 43, 1, 11, 0x3f800000,
+            4u << 16 | 59, 3, 8, 3,
+            4u << 16 | 59, 4, 16, 3,                    // the depth output
+            2u << 16 | 19, 12, 3u << 16 | 33, 13, 12,
+            5u << 16 | 54, 12, 14, 0, 13, 2u << 16 | 248, 15,
+            5u << 16 | 65, 4, 9, 8, 6, 3u << 16 | 62, 9, 11,
+            5u << 16 | 65, 4, 10, 8, 7, 3u << 16 | 62, 10, 11,
+            3u << 16 | 62, 16, 11,                      // a store into FragDepth: not a colour output
+            1u << 16 | 253, 1u << 16 | 56};
+        f = vka_spv_fout_finite(zw, sizeof zw / 4, &on, &sites, err, sizeof err);
+        CHECK(f && sites == 2, "two component stores rewritten, the depth store left (%d): %s", sites, err);
+        if (f) {
+            CHECK(count_op(f, on, 156) == 2 && count_op(f, on, 169) == 2 && count_op(f, on, 20) == 1 && count_op(f, on, 46) == 1, "a scalar test and select per component store");
+            CHECK(count_op(f, on, 23) == 1, "no bool vector for scalar stores");
+            if (val) CHECK(validate(f, on, "component stores (finite outputs)"), "valid SPIR-V");
+            uint32_t *g2 = vka_spv_fout_finite(f, on, &(size_t){0}, &sites, err, sizeof err);
+            CHECK(g2 && sites == 2, "a second pass rewrites the same two stores (%d)", sites); free(g2);
+            free(f);
+        }
+        f = vka_spv_fout_retype(SPV_TRI_FRAG, fn, 1, 0, &on, err, sizeof err);   // its output as uvec4: no float colour output left
+        if (f) { size_t on2 = 0; uint32_t *g2 = vka_spv_fout_finite(f, on, &on2, &sites, err, sizeof err); CHECK(!g2 && !err[0] && !sites, "an integer output: nothing to do, no error (%s)", err); free(g2); free(f); }
+        uint32_t bad[sizeof zw / 4]; memcpy(bad, zw, sizeof zw);
+        for (size_t i = 5; i < sizeof zw / 4; i += bad[i] >> 16) if ((bad[i] & 0xffff) == 62 && bad[i + 1] == 9) { bad[i] = 3u << 16 | 63; bad[i + 2] = 10; break; }   // the z store as OpCopyMemory %9 %10
+        f = vka_spv_fout_finite(bad, sizeof bad / 4, &on, &sites, err, sizeof err);
+        CHECK(!f && err[0], "a colour output's pointer handed to OpCopyMemory is refused with a reason (%s)", err); free(f);
+    }
     {   // Dual-source blending (vka_spv_dual_source): a pixel shader writing vec4 outputs at locations 0 and 1 gets output 1 at Location 0 Index 1
         // ids: 1 float, 2 vec4, 3 ptr Output vec4, 4 / 5 the outputs, 6 void, 7 fn type, 8 main, 9 label, 10 const 1.0, 11 vec4 of it
         uint32_t two[] = {0x07230203, 0x00010000, 0, 12, 0,
