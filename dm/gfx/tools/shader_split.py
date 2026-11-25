@@ -3681,6 +3681,9 @@ def monolith_shaders(d, label, out):
         while ci < len(compressed) and compressed[ci][1] <= base: ci += 1
         if ci < len(compressed) and compressed[ci][0] <= base: continue   # a zstd literal is not a decoded container
         if base + 8 <= len(d) and struct.unpack_from('<I', d, base + 4)[0] in (1000, 1010): out.extend(hcps_shaders(d, base, label))
+    # A Switch 2 game's NDSR pack (the engine's super-resolution upscaler, which writes the frame's output) is an archive entry of its own: Xenoblade Chronicles X:
+    # Definitive Edition's stso.ard holds one in an XBC1 stream. Unread, its seven shaders were not in the library, its draws were skipped and the 3D picture was black
+    if d[:4] == b'NDSR': out.extend(ndsr_shaders(d, label))
     # Effect asset packs keep complete GLSLC outputs alongside HCPS programs.
     # As above, compressed literals are visited only after decoding their stream.
     out.extend(glslc_shaders(d, label, need=False, skip=compressed))

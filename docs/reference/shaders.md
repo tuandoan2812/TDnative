@@ -254,7 +254,6 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix:** `shader_split.py` lists a file that starts with `PAK` by its own header (`heaps_pak_files`; a file that does not parse as one, ending in `DATA`, goes on to the other readers), reads only its `shaders.cache.nx`, and decodes each comment (`heaps_shaders`). Each output holds both stages, so they pair with each other ([GLSLC outputs holding several stages](#glslc-outputs-holding-several-stages)).
 - **Found on:** [Dead Cells](../../dm/games/0100646009FBE000/README.md): `res1.pak`, 1,222 outputs, 1,262 unique shaders and 1,222 pairs.
 
-
 ### GLSLC outputs in Alchemy's igArchive files
 
 - **Symptom:** the split finds only the few GLSLC outputs in `main` (`shaders: 12 …; sources main 12`), and the RomFS is hundreds of `.pak` files that start with `IGA\x1a`, one of them named for shaders (`archives/shaders_nx.pak`). Run with such a library, the game logs `not in the shader library` for nearly every draw.
@@ -1170,7 +1169,6 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Fix:** a constant condition (defined on every path) keeps its direct `&&` / `||` with the guard; other conditions keep the guarded evaluation (upstream seedds/nxnative 87d3a47a). Translator change: the chain version moves and every library is rebuilt.
 - **Found on:** no game here; upstream's PRAGMATA compute shader `607ceeefb9478700`, whose four reduction ballots return to their inner loops (checked offline on the Mac).
 
-
 ### A translator call that needs reflection fails only on the phone (Android)
 
 - **Symptom:** the phone's Prepare finishes (before the Ready check below, the card says Ready) but part of the world is black; `shaders.log` says `shaders 8157: ok 4773, translation failed 3384` with `NotSupportedException` and `NoMetadataForType, System.Int32` (`EmptyJsonTypeInfoResolver`) for each failed shader, and the game logs `[RED] vk: shader … (program stage 0) is not in the shader library`. The same shaders translate on the Mac and on Linux, whose translator runs on the JIT.
@@ -1413,7 +1411,6 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
   Turnip pays for every live tile sooner than Qualcomm's driver (ir3 at 48 registers, 4 waves: Splatoon Raiders' module has 50-84 private stores whatever is kept), so 3 is the best limit only for one network on one driver. 2 is the best or within about 10 % of it in every other case measured, except Splatoon Raiders on Qualcomm's driver, where 1 is about 25 % faster (37 ms) but slower on Turnip (68). Runs alternate the modules in one command buffer; repeated runs differ by up to 10 %. `DMSH_VK_CHAIN` `d28158a80304` on android-int 600ace5d (`c3a177c4698f` with the image-operand rewrites after it).
 - **Check:** `dm/gfx/tests/test_vk_hmma_lds.py` `test_bounded_cache` (the gathers for limits 0, 1 and 2) and, on the Mac's GPU, the lowering with limits 0 and 1 bit for bit against the translator's body. Open: no output comparison on the phone yet. `hmmabench --dumpimg` of this module leaves its first storage image at zero, even with the upscaler inputs that open Donkey Kong Bananza's blocks, so the right output binding or inputs are still to be found. Donkey Kong Bananza's unchanged module gives a different image from run to run on Qualcomm's driver (about 350-390 of 2.7 million texels, some by up to 65504), so a comparison there needs a tolerance or the race fixed first.
 - **Found on:** [Splatoon Raiders](../../dm/games/0400380020056000/README.md#found-on-this-game): `c1b8edc09e3313b1` (1707×960 → 2560×1440), 372 calls on 222 tiles in one block, all kept: 479 ms of a 535 ms frame on Turnip in the opening cutscene (2 fps). [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game): `7c511cc23ff85d14`, in game (2026-11-07, Honor PNM-N49, system driver, library `v-ebe236d6c7f0`): the dispatch takes 6.5-7.7 ms (58.5 before), GPU time is 18.8-20.4 ms a frame (68-70 before), and the game runs at 50-51 fps (14.5 before). The scene stayed at 854×480 during the 20 s run.
-
 
 ### agl's light upscaler network not replaced by the Upscaler setting on Android
 
@@ -2277,10 +2274,18 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Open:** the watcher stops asking after 5 runs that settle nothing (a packer killed under battery or RAM-saver limits) and clears its label; build time on the phone while a game runs, frame pacing and heat during it; a Maxwell control section is not copied (list only).
 - **Found on:** [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) (faked misses with `DM_VK_LAYER_DROP`).
 
-
 ### A RomFS mod adds shaders absent from the game library
 
 - **Symptom:** A file mod's models or effects are missing and the log says the shader is not in the shader library.
 - **Cause:** A RomFS overlay can add new shader code. The prepared game library was built from the unmodified dump.
 - **Fix:** Scan the enabled overlay files in load order before Android starts the game. Translate the keys the prepared game library lacks into a separate cached library. The replay searches that library for missing keys.
 - **Found on:** Custom tracks for [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) in [Peanuts Native](https://github.com/igawa6/peanuts-native/commit/195ecba0b).
+
+### The NDSR pack inside a Monolith ARD stream
+
+- **Symptom:** on the phone, `[RED] vk: shader … is not in the shader library` names seven shaders of a Switch 2 Monolith game, and the 3D picture is black behind a drawn UI.
+- **Cause:** the archive holds the engine's super-resolution pack (`NDSR`, the upscaler that writes the frame's output) as an XBC1 stream of its own. `monolith_shaders` decodes the stream but looks in it only for HCPS programs and GLSLC outputs, so the pack never reached `ndsr_shaders` (`scan_blob` hands one to it only in a loose file).
+- **Fix:** `monolith_shaders` reads a decoded stream that starts with `NDSR` through `ndsr_shaders`.
+- **Check:** the seven keys captured on the phone with `DM_NVN_SHDUMP` are in the map (`/stso.ard#XBC1@0x199c90#NDSR@…`), and the `[RED]` lines are gone.
+- **Found on:** Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition (`0400453019AA8001`).
+
