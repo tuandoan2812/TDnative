@@ -52,7 +52,7 @@ def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty'
 def nxCommon = providers.gradleProperty('nxCommon').getOrElse('true') == 'true'
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 def nxFsr4Npu = providers.gradleProperty('nxFsr4Npu').getOrElse('false') == 'true'
-def nxFsr4AssetsDir = providers.gradleProperty('nxFsr4AssetsDir').orNull ?: new File(rootProject.projectDir.parentFile.parentFile.parentFile, 'fsr4-npu-work').path
+def nxFsr4AssetsDir = providers.gradleProperty('nxFsr4AssetsDir').orElse(providers.environmentVariable('NX_FSR4_ASSETS_DIR')).getOrNull()
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<android/ondevice/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -490,29 +490,54 @@ if (nxPackEngine == 'native') {
 }
 
 if (nxFsr4Npu) {
+    if (!nxFsr4AssetsDir) {
+        throw new GradleException('FSR 4 NPU build (-PnxFsr4Npu=true) requires -PnxFsr4AssetsDir=<dir> (or NX_FSR4_ASSETS_DIR) holding jni/arm64-v8a/, 1080/{performance,ultraperf}/, v81/, adsp/; pass -PnxFsr4Npu=false to build without NPU assets')
+    }
     def fsr4Root = file(nxFsr4AssetsDir)
-    if (!new File(fsr4Root, 'graphs_out/v81/nf4_k1h.bin').isFile()) {
-        throw new GradleException("nxFsr4AssetsDir missing graphs_out/v81/nf4_k1h.bin: ${fsr4Root.path} (pass -PnxFsr4AssetsDir=... or use -PnxFsr4Npu=false)")
+    def fsr4Req = [
+        'jni/arm64-v8a/libQnnHtp.so',
+        'jni/arm64-v8a/libQnnHtpV81Stub.so',
+        'jni/arm64-v8a/libQairtHtpV81Stub.so',
+        'jni/arm64-v8a/libQnnSystem.so',
+        '1080/performance/pass-00.spv',
+        '1080/performance/pass-01-npu.spv',
+        '1080/performance/pass-28.spv',
+        '1080/performance/initializers.bin',
+        '1080/ultraperf/pass-00.spv',
+        '1080/ultraperf/pass-01-npu.spv',
+        '1080/ultraperf/pass-28.spv',
+        '1080/ultraperf/initializers.bin',
+        'v81/nf4_k1h.bin',
+        'v81/nf4up_k1h.bin',
+        'adsp/libQnnHtpV81.so',
+        'adsp/libQnnHtpV81Skel.so',
+        'adsp/libQairtHtpV81Skel.so',
+        'adsp/libqnnhtpv81.cat',
+        'adsp/libqairthtpv81.cat',
+    ]
+    def missing = fsr4Req.findAll { !new File(fsr4Root, it).isFile() }
+    if (!missing.isEmpty()) {
+        throw new GradleException("nxFsr4AssetsDir (${fsr4Root.path}) is missing required FSR 4 NPU file(s): ${missing.join(', ')}")
     }
     def nxFsr4Out = layout.buildDirectory.dir('generated/nxfsr4')
     def nxFsr4Jni = tasks.register('nxFsr4Jni', Sync) {
-        from(new File(fsr4Root, 'android-probe/src/main/jniLibs/arm64-v8a')) {
+        from(new File(fsr4Root, 'jni/arm64-v8a')) {
             include 'libQnnHtp.so', 'libQnnHtpV81Stub.so', 'libQairtHtpV81Stub.so', 'libQnnSystem.so'
         }
         into nxFsr4Out.map { it.dir('jni/arm64-v8a') }
     }
     def nxFsr4Assets = tasks.register('nxFsr4Assets', Sync) {
         into nxFsr4Out.map { it.dir('assets/fsr4') }
-        from(new File(fsr4Root, 'spv_clean/1080')) {
+        from(new File(fsr4Root, '1080')) {
             include 'performance/pass-00.spv', 'performance/pass-01-npu.spv', 'performance/pass-28.spv', 'performance/initializers.bin'
             include 'ultraperf/pass-00.spv', 'ultraperf/pass-01-npu.spv', 'ultraperf/pass-28.spv', 'ultraperf/initializers.bin'
             into '1080'
         }
-        from(new File(fsr4Root, 'graphs_out/v81')) {
+        from(new File(fsr4Root, 'v81')) {
             include 'nf4_k1h.bin', 'nf4up_k1h.bin'
             into 'v81'
         }
-        from(new File(fsr4Root, 'android-probe/src/main/assets/adsp')) {
+        from(new File(fsr4Root, 'adsp')) {
             include 'libQnnHtpV81.so', 'libQnnHtpV81Skel.so', 'libQairtHtpV81Skel.so', 'libqnnhtpv81.cat', 'libqairthtpv81.cat'
             into 'adsp'
         }

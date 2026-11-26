@@ -17,6 +17,7 @@ import java.util.List;
  *   1 FSR 1 (sharp, fast)                         2
  *   2 Bilinear (fastest, softest)                 1
  *   3 FSR 3.1 (sharp, steady)                     4      (vka_fsr3.c; its RCAS, DM_VK_FSR3_SHARP, from the sharpness slider)
+ *   4 FSR 4 (NPU)                                 5      (vka_fsr4.c; shown only when BuildConfig.NX_FSR4_NPU is enabled)
  *
  *   stored ndsr_choice2 (Tx.arr(R.array.arr_upscaler_modes),      the present's scaling of the window to the screen, with Screen scaling unset
  *   the game's own, else the main screen's)       Screen scaling   DM_VK_FSR   DM_VK_PRESENT_NEAREST   DM_VK_PRESENT_SCALE
@@ -70,6 +71,7 @@ final class DlssTune {
     static final String[] MODE_NAMES = {"GSR 2 (smooth images)", "FSR 1 (sharp, fast)", "Bilinear (fastest, softest)", "FSR 3.1 (sharp, steady)", "FSR 4 (NPU)"};
     static final int[] MODE_DLSS = {3, 2, 1, 4, 5};
     static final int MODE_DEFAULT = 0, MODE_GSR2 = 0, MODE_FSR1 = 1, MODE_FSR3 = 3, MODE_FSR4 = 4;
+    static int modeCount(boolean fsr4) { return fsr4 ? MODE_NAMES.length : MODE_FSR4; }
     /** Which sliders the mode shows: GSR 2 both, FSR 1 and FSR 3.1 the sharpness alone (their RCAS), bilinear none */
     static boolean showsClarity(int mode) { return clamp(mode, MODE_NAMES.length, MODE_DEFAULT) == MODE_GSR2; }
     static boolean showsSharp(int mode) { int m = clamp(mode, MODE_NAMES.length, MODE_DEFAULT); return m == MODE_GSR2 || m == MODE_FSR1 || m == MODE_FSR3; }

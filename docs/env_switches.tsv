@@ -572,11 +572,11 @@ DM_VK_FSR3_SHARP	player	`=<0-1>` (Android, live, 0.5) FSR 3.1's sharpening (RCAS
 DM_VK_FSR3_WAVE	diagnostic	`=0|1` (Android, at the first FSR 3.1 evaluation; default 1 on Turnip, 0 on other drivers) FSR 3.1's luma and shading pyramids reduce with quad shuffles (1, where compute reports them) or with the wave-free shader build (0); other drivers default to wave-free, since the quad-shuffle build was only tested on Turnip
 DM_VK_FSR4_JX	diagnostic	`=<factor>` (Android, live, 1) multiplies the game's jitter x before FSR 4.1.1 (sign checks); DM_VK_FSR4_JY, DM_VK_FSR4_MX, DM_VK_FSR4_MY likewise for jitter y and the motion vector scale
 DM_VK_FSR4_JY	diagnostic	see DM_VK_FSR4_JX
-DM_VK_FSR4_LOG	diagnostic	`1` (Android, live, off) logs QNN info messages and per-frame FSR 4.1.1 Vulkan/HTP timing in `vka_fsr4.c`
+DM_VK_FSR4_LOG	diagnostic	`1` (Android, live, off) logs per-frame FSR 4.1.1 Vulkan/HTP timing in `vka_fsr4.c` live, and enables QNN `INFO` log level when set at startup
 DM_VK_FSR4_MX	diagnostic	see DM_VK_FSR4_JX
 DM_VK_FSR4_MY	diagnostic	see DM_VK_FSR4_JX
-DM_VK_FSR4_POWER	switch	`=turbo|burst|balanced|low` (Android, restart, default `turbo`) HTP v81 performance vote for FSR 4.1.1 NPU execution (`vka_fsr4_qnn.c`)
-DM_VK_FSR4_PRESET	switch	`=performance|ultraperf|auto` (Android, live, default `auto`) selects the FSR 4.1.1 NPU quality preset (`auto` chooses `ultraperf` when input height < 540 or upscale ratio > 2.2x, else `performance`)
+DM_VK_FSR4_POWER	switch	`=turbo|burst|balanced|low` (Android, restart, default `turbo`; `nom` accepted as alias for `balanced`) HTP v81 DCVS + HMX voltage corner vote for FSR 4.1.1 NPU execution (`vka_fsr4_qnn.c`)
+DM_VK_FSR4_PRESET	switch	`=performance|ultraperf|auto` (Android, live, default `auto`) selects the FSR 4.1.1 NPU quality preset (`auto` chooses `ultraperf` when upscale ratio >= 2.5x, i.e. `rw <= 768` for 1080p output, else `performance`)
 DM_VK_FSR4_RESET	diagnostic	`1` (Android, live, 0) resets FSR 4.1.1 temporal history on every frame
 DM_VK_FSR_SHARP	player	`=<stops>` (Android, live, 0.25) `DM_VK_FSR`'s RCAS sharpening in stops: 0 is the strongest, each stop halves it (AMD's scale, `FsrRcasCon`)
 DM_VK_GATE_EVENT	switch	`0` (Android, restart, on) a gate (a GPU wait for an event the CPU sets, `DM_VK_EVENT_GATE`) has no host event: the gated work waits only for the gate semaphore, so the CPU's writes before its signal, made after that work went to the queue, are not made visible to the GPU (`vka_dev.c` "Gates"); for A/B runs

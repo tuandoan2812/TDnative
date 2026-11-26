@@ -831,7 +831,7 @@ static void chunk(void) {
 }
 void vka_part_split(void) { if (g_cb) chunk(); }   // the work recorded so far goes to the GPU as a part of its own (vka_draw.c rp_begin, DM_VK_IND_PEEK=4); no pass may be open
 int vka_part_split_sync(VkFence fence) {
-    if (!g_cb || !fence) return 0;
+    if (!g_cb || !fence || vka_hung()) return 0;
     vka_enc_stop();
     unsigned k = (g_slot_i - 1) % NSLOT;
     uint32_t part = g_slot_parts[k];
@@ -855,13 +855,19 @@ int vka_part_split_sync(VkFence fence) {
     if (!r) r = vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, vka_hang_ns());
     if (r) {
         VRED_ONCE("sync part split: %d", r);
-        if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("sync part split");
+        vka_device_lost("sync part split");
+        g_cb = VK_NULL_HANDLE;
         return 0;
     }
     vk.vkResetFences(V.dev, 1, &fence);
     vk.vkResetCommandBuffer(g_cb, vka_cb_reset_flags());
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    if ((r = vk.vkBeginCommandBuffer(g_cb, &bi))) { VRED_ONCE("sync part split begin: %d", r); return 0; }
+    if ((r = vk.vkBeginCommandBuffer(g_cb, &bi))) {
+        VRED_ONCE("sync part split begin: %d", r);
+        vka_device_lost("sync part split begin");
+        g_cb = VK_NULL_HANDLE;
+        return 0;
+    }
     if (ts) qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, q_beg);
     vka_gbar_cb(g_cb);
     vka_draw_cb_switch(g_cb);
@@ -1485,6 +1491,7 @@ static void dlss_eval(const p_dlss *o) {
                 vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
                 vka_img_written(d); g_stat_ops++; return;
             }
+            if (!g_cb) return;
             if (vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) {
                 vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
                 vka_img_written(d); g_stat_ops++; return;
