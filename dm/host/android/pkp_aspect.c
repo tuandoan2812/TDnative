@@ -389,6 +389,50 @@ static int t95_caller_is_22bba04(uint64_t fp) {
     return (uint32_t)lr2 == (uint32_t)(g_main_base + PKP_T95_LR2_OFF);
 }
 
+// DM_PKP_UI43_TRACE=1 (diagnostic; set at start: the game bakes every layout at load, so one boot traces all of them; the
+// switch is read again every 64 bakes, but setting it through DM_CTL "env" logged nothing on the phone): one log line per pane the first
+// time variant 43's pre-bake decides it: the pane and its parents' names, kind, size, translation, and the decision as
+// multiples of the root scale (sy / sx: 0.75 proportional, 1 stretched with the screen; add / sx in layout units).
+static void ui43_trace(uint64_t so, uint64_t p) {
+    static _Atomic unsigned calls;
+    static _Atomic int on;
+    static _Atomic uint64_t seen[8192];
+    if ((atomic_fetch_add_explicit(&calls, 1, memory_order_relaxed) & 63) == 0) {
+        const char *e = getenv("DM_PKP_UI43_TRACE");
+        int now = e && *e && *e != '0';
+        // Turning it on (again) forgets the panes seen, so a screen opened after that is traced in full.
+        if (now && !atomic_load_explicit(&on, memory_order_relaxed))
+            for (unsigned k = 0; k < 8192; k++) atomic_store_explicit(&seen[k], 0, memory_order_relaxed);
+        atomic_store_explicit(&on, now, memory_order_relaxed);
+    }
+    if (!atomic_load_explicit(&on, memory_order_relaxed) || !so || !p) return;
+    // A pane is keyed by its address and its name pointer, so a freed pane's address reused by another pane is traced again.
+    uint64_t nm0; memcpy(&nm0, (const void *)(uintptr_t)(p + 0xb0), 8);
+    uint64_t key = (p ^ (nm0 * 0xC2B2AE3D27D4EB4Full)) | 1;
+    uint64_t h = (p >> 4) * 0x9E3779B97F4A7C15ull;
+    unsigned i = (unsigned)(h >> 51);
+    for (unsigned n = 0; n < 16; n++, i = (i + 1) & 8191) {
+        uint64_t cur = atomic_load_explicit(&seen[i], memory_order_relaxed);
+        if (cur == key) return;
+        if (!cur) { if (atomic_compare_exchange_strong(&seen[i], &cur, key)) break; if (cur == key) return; }
+        if (n == 15) { atomic_store_explicit(&seen[i], key, memory_order_relaxed); break; }   // full: evict, so later screens are traced too
+    }
+    char path[256]; size_t at = 0; path[0] = 0;
+    uint64_t q = p;
+    for (int d = 0; d < 6 && q && at < sizeof path - 40; d++) {
+        const char *nm; uint16_t len; memcpy(&nm, (const void *)(uintptr_t)(q + 0xb0), 8); memcpy(&len, (const void *)(uintptr_t)(q + 0x110), 2);
+        uint16_t w, hh; memcpy(&w, (const void *)(uintptr_t)(q + 0xf0), 2); memcpy(&hh, (const void *)(uintptr_t)(q + 0xf2), 2);
+        int n = len > 40 ? 40 : len;
+        at += (size_t)snprintf(path + at, sizeof path - at, "%s%.*s(%ux%u)", d ? " < " : "", nm ? n : 1, nm ? nm : "?", w, hh);
+        memcpy(&q, (const void *)(uintptr_t)(q + 0xd0), 8);
+    }
+    uint64_t t; memcpy(&t, (const void *)(uintptr_t)(p + 0xe8), 8);
+    float sx = rdf(so + 0x10), sy = rdf(so + 0x14), add = rdf(so + 0x1c);
+    LOG("ui43 trace: %s k%u anchor %#x t(%.1f, %.1f) -> sy/sx %.3f add/sx %.2f",
+        path, *(uint8_t *)(uintptr_t)(p + 0x112), *(uint8_t *)(uintptr_t)(p + 0x10c),
+        t ? rdf(t + 0x30) : 0.0f, t ? rdf(t + 0x34) : 0.0f, sx ? sy / sx : 0.0f, sx ? add / sx : 0.0f);
+}
+
 static void proj_done(uint64_t *r, int param) {
     if (param == 6 || param == 7) {
         double a = aspect();
@@ -413,7 +457,10 @@ static void proj_done(uint64_t *r, int param) {
     }
     int v43 = is_variant_43();
     if (param == 4) {
-        if (v43) pkp_ui43_pre_bake((void *)(uintptr_t)r[0], (void *)(uintptr_t)r[1]);
+        if (v43) {
+            pkp_ui43_pre_bake((void *)(uintptr_t)r[0], (void *)(uintptr_t)r[1]);
+            ui43_trace(r[0], r[1]);
+        }
         return;
     }
     if (param == 5) {

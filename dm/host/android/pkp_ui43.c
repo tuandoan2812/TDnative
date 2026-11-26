@@ -129,11 +129,6 @@ static int namish(const void *c) {
            (q[3] == '_' || q[3] == 'd');
 }
 
-// Global (x, y) of the Things-to-Do popup's cursor arrow host (CL_0000_parts_cursor_triangle under Null_hint_pokemon), seen at
-// the matrix join; see gmx_skip_popup_host.
-static _Atomic uint64_t g_popup_host_t;
-static _Atomic int g_popup_host_set;
-
 static int cov_pane2(const void *c) {
     int k = rd_u8(c, 0x112);
     unsigned w = rd_u16(c, 0xf0), h = rd_u16(c, 0xf2);
@@ -271,6 +266,7 @@ static int list_row(const void *c, const void *par) {
     const void *t = rd_ptr(c, 0xe8);
     unsigned w = rd_u16(c, 0xf0), h = rd_u16(c, 0xf2);
     if (NM(par, "Null_ani_all") && pfx(c, "Null_table_", 11)) return 1;
+    if (NM(par, "Null_comfprt") && pfx(c, "CL_0505_parts_comfort_line_", 27)) return 1;
     if (w == 640 && h == 128) return 1;
     return t && w == 1500 && h == 240 && (int)rd_f32(t, 0x30) == 0;
 }
@@ -283,6 +279,36 @@ static int list_row(const void *c, const void *par) {
 static int scroll_carrier(const void *p) {
     const void *c = pane_step(p, 8);
     return c && rd_ptr(c, 0xd0) == p && list_row(c, p);
+}
+
+// Town Comfort list inside the 71c018bf popup: popup_place shifts only frame-edge panes (|ty| >= 250), which would split
+// its 8 rows; keep all of them at full-scale position (add = 0.25 * s * ty) like the other stretched lists.
+static int comfort_row(const void *p) {
+    const void *pp = rd_ptr(p, 0xd0);
+    return pp && rd_u8(p, 0x112) == 0 && NM(pp, "Null_comfprt") && pfx(p, "CL_0505_parts_comfort_line_", 27);
+}
+
+// Town Comfort / Environment Level (71c018bf): Null_dev_small, Null_dev_level and Null_dev_large are Y-animated
+// containers (Initial ty 380, Open_Detail ty 314 / -26) whose baked add is overwritten by layout animation, which dropped
+// "Environment Level" below the green header and pulled the PC menu pill onto the Challenges cursor. Baking them at
+// sy = sc keeps animated positions in 1.0x frame space; the wavy header banner (1600x256) matches Win_base's full height
+// so the title stays inside the green band.
+static int comfort_full(const void *p) {
+    int k = rd_u8(p, 0x112);
+    const void *pp = rd_ptr(p, 0xd0);
+    if (!pp) return 0;
+    if (k == 0 && NM(pp, "Null_ani_all") &&
+        (NM(p, "Null_dev_small") || NM(p, "Null_dev_level") || NM(p, "Null_dev_large")))
+        return 1;
+    return k != 0 && NM(pp, "Null_dev_large") && rd_u16(p, 0xf0) == 1600 && rd_u16(p, 0xf2) == 256 &&
+           (NM(p, "Win_top_base_clip") || pfx(p, "0500_base_dev_deco_t_", 21));
+}
+
+// Diary / note viewer page indicator ("1/2" + arrow) under "text": the viewer window is proportional, unlike the tutorial
+// popup's full-height window (where the same part sits under Null_flame and keeps in_fam2's position stretch).
+static int note_page(const void *p) {
+    const void *pp = rd_ptr(p, 0xd0);
+    return pp && NM(p, "CL_0361_part_tutorial_page") && NM(pp, "text");
 }
 
 enum { PKP_ROOT_CACHE_CAP = 4 };
@@ -412,6 +438,16 @@ static int ext2(void *so, void *p, void *t, pkp_lite_out_t *o) {
     if (photo_view(so, p, o)) return 1;
     int k = rd_u8(p, 0x112);
     unsigned w = rd_u16(p, 0xf0), h = rd_u16(p, 0xf2);
+    if (t && note_page(p)) {
+        o->sy = rd_f32(so, 0x14);
+        o->add = 0.0f;
+        return 1;
+    }
+    if (t && comfort_row(p)) {
+        o->sy = rd_f32(so, 0x14);
+        o->add = 0.25f * rd_f32(so, 0x10) * rd_f32(t, 0x34);
+        return 1;
+    }
     float sc = rd_f32(so, 0x10);
     {
         const void *pp = rd_ptr(p, 0xd0);
@@ -488,17 +524,6 @@ static int ext2(void *so, void *p, void *t, pkp_lite_out_t *o) {
         o->add = 0.25f * sc * 158.0f;
         return 1;
     }
-    // Things-to-Do popup cursor host (814b184d, tx -540 ty 84 under Null_hint_pokemon): the same mechanism. Its target
-    // cursor_character_0000 rests at ty -3, so rest the host at that full-scale position (add = 0.25 * -3) and the game's
-    // offset of 87 lands at 0.75 * 87 as the cards' space does, instead of 87 at full scale (~19 px too high).
-    if (t && (int)rd_f32(t, 0x30) == -540 && (int)rd_f32(t, 0x34) == 84 && NM(p, "CL_0000_parts_cursor_triangle")) {
-        const void *hp = rd_ptr(p, 0xd0);
-        if (hp && NM(hp, "Null_hint_pokemon")) {
-            o->sy = rd_f32(so, 0x14);
-            o->add = 0.25f * sc * -3.0f;
-            return 1;
-        }
-    }
     if (t && pc169(p, t)) { o->sy = rd_f32(so, 0x14); o->add = 0.25f * sc * rd_f32(t, 0x34); return 1; }
     if (t && NM(p, "Null_skilllist_all") && w == 840) {
         const void *pp = rd_ptr(p, 0xd0), *pt = pp ? rd_ptr(pp, 0xe8) : NULL;
@@ -515,7 +540,7 @@ static int ext2(void *so, void *p, void *t, pkp_lite_out_t *o) {
             return 1;
         }
     }
-    if (w == 24 && ((k && (h == 696 || h == 36)) || (t && k == 0 && (h == 696 || h == 680)))) {
+    if (w == 24 && ((k && (h == 696 || h == 36)) || (t && k == 0 && (h == 696 || h == 680 || h == 528)))) {
         o->sy = sc;
         o->add = (t && (int)rd_f32(t, 0x30) == 758 ? 95.0f : 0.0f) * sc;
         return 1;
@@ -543,8 +568,9 @@ static int ext2(void *so, void *p, void *t, pkp_lite_out_t *o) {
         if (pp && NM(pp, "Null_All") && rd_u16(pp, 0xf0) == 640) { o->sy = sc; o->add = 0.0f; return 1; }
     }
     // Scroll carriers take the rows' full-scale factor so the animated scroll offset matches them. Static ty of every
-    // carrier found is 0; a carrier with one would sit at ty * sc, like the rows it moves.
+    // carrier found is 0 (except Null_comfprt at -324, which sits at ty * sc like the rows it moves).
     if (t && k == 0 && scroll_carrier(p)) { o->sy = sc; o->add = 0.0f; return 1; }
+    if (t && comfort_full(p)) { o->sy = sc; o->add = 0.0f; return 1; }
     int f = in_fam2(p);
     if (f) {
         if (f > 0x100 && (f & 0xff) == 1) return 1;
@@ -690,25 +716,26 @@ static void cam_ext(void *so, void *p, void *t, pkp_lite_out_t *o) {
     }
 }
 
-// Popup and dialog layouts (see popup_window): the frame behind them is a full-height frame, so the popup is one too. Its
-// frame Windows and full-size Pictures take the full height and everything else sits at full-scale position (the same
-// treatment as every other full-height frame). Runs only for panes no other rule placed, so the layouts that carry their
-// own rules keep them.
+// Popup and dialog layouts (see popup_window): stretch only the full-height outer frame Windows and full-screen cover
+// Pictures. Sub-panel Windows (e.g. text_base 1288x372 whose texture paints the 10 grey slot circles in 814b184d, and
+// pokemon_comment_base/edge 992x160) keep the stock 0.75 y scale, and only containers/controls anchored near the frame's
+// top/bottom edges under a frame container (plus Null_badge top-right) shift with the stretched frame; interior content
+// groups (Null_balloon, Null_hint_pokemon, speech bubble, dialog body) stay cohesively proportional (add = 0).
 static void popup_place(void *so, const void *p, const void *t, pkp_lite_out_t *o) {
     int k = rd_u8(p, 0x112);
     unsigned w = rd_u16(p, 0xf0), h = rd_u16(p, 0xf2);
     float sc = rd_f32(so, 0x10);
-    // Panel-size Windows (the frame and its masks, the text and comment boxes: their text sits at full-scale positions, so the
-    // box stretches with it) and covers take the full height. Small decorations (both sides under 400: the round empty
-    // Pokemon slots, the badges; in the popup-rule layouts the Windows measure 150x56 .. 360x352 or 425x108 and up) keep the
-    // stock size at their full-scale position.
-    if (((k == 3 || is_window_name(p)) && (w >= 400 || h >= 400)) || (k != 0 && w >= 1900 && h >= 1060)) {
+    if (popup_window(p) || (k != 0 && w >= 1900 && h >= 1060)) {
         o->sy = sc;
         o->add = 0.0f;
-    } else {
-        o->sy = rd_f32(so, 0x14);
-        o->add = 0.25f * sc * rd_f32(t, 0x34);
+        return;
     }
+    const void *pp = rd_ptr(p, 0xd0);
+    float ty = rd_f32(t, 0x34);
+    int frame_edge = pp && rd_u16(pp, 0xf0) >= 1580 && fabsf(ty) >= 250.0f;
+    int top_badge = NM(p, "Null_badge") && fabsf(ty) >= 350.0f;
+    o->sy = rd_f32(so, 0x14);
+    o->add = (frame_edge || top_badge) ? 0.25f * sc * ty : 0.0f;
 }
 
 static pkp_lite_out_t kg_decide2(void *so, void *p) {
@@ -772,37 +799,20 @@ void pkp_ui43_post_bake(void *so) {
     wr_f32(so, 0x1c, 0.0f);
 }
 
-// The cursor sub-layout 1b16778d is shared: the Pause menu hosts it, and gmx_fix corrects its root there for the Pause layout's
-// scale. The Things-to-Do popup hosts the same sub-layout in CL_0000_parts_cursor_triangle under Null_hint_pokemon, whose
-// global scale is not 1 (0.57-0.66 measured), so the Pause correction (host - Pause root) * (1 - 1 / m00) moved its arrow off
-// the selected Pokemon (about -94, +158 stored units). The sub-layout root has no link to its host, so it is told by
-// position: its global translation equals the host's, which gmx_fix records when the host passes the join. A root at that
-// position is the popup's and is left as the game placed it. Verified on the phone (Turnip): the arrow sits above the icon.
-static int gmx_skip_popup_host(const void *pg) {
-    if (!atomic_load_explicit(&g_popup_host_set, memory_order_acquire)) return 0;
-    float hx, hy;
-    unpack_f32_pair(atomic_load_explicit(&g_popup_host_t, memory_order_acquire), &hx, &hy);
-    return fabsf(rd_f32(pg, 0x30) - hx) < 2.0f && fabsf(rd_f32(pg, 0x34) - hy) < 2.0f;
-}
-
 void pkp_ui43_gmx_fix(uint64_t *r) {
     uint32_t w20 = (uint32_t)r[20];
     if (!w20) return;
     void *p = (void *)(uintptr_t)r[19];
     if (!p) return;
     const void *par = rd_ptr(p, 0xd0);
-    if (par && NM(p, "CL_0000_parts_cursor_triangle") && NM(par, "Null_hint_pokemon")) {
-        const void *hg = rd_ptr(p, 0xe0);
-        if (hg) {
-            atomic_store_explicit(&g_popup_host_t, pack_f32_pair(rd_f32(hg, 0x30), rd_f32(hg, 0x34)), memory_order_release);
-            atomic_store_explicit(&g_popup_host_set, 1, memory_order_release);
-        }
-    }
     if (!par || !has_cursor_root((uintptr_t)par)) return;
     const void *pg = rd_ptr(par, 0xe0);
-    if (!pg || gmx_skip_popup_host(pg)) return;
+    if (!pg) return;
     float m00 = rd_f32(pg, 0x00), m11 = rd_f32(pg, 0x14);
-    if (m00 == 1.0f || m00 == 0.0f || m11 == 0.0f) return;
+    // Only compensate for our own 4/3 Pause-menu root scale (k175[0] on 0300_prt_pokedex_open's grandparent).
+    // Any other host of shared cursor sub-layout 1b16778d (e.g. Things-to-Do 814b184d at 0.72, or animated scales <= 1.1)
+    // is left untouched on every slot.
+    if (m00 < 1.2f || m11 < 1.2f) return;
     const void *rw0 = (const void *)atomic_load_explicit(&g_pause_root, memory_order_acquire);
     if (!rw0) return;
     const void *rw0g = rd_ptr(rw0, 0xe0);

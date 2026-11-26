@@ -445,24 +445,33 @@ static void test_fam2_details_cover_and_gmx_fix(void) {
     assert(nearf(rd_f32(cur_ani.glob, 0x30), 258.0f));
     assert(nearf(rd_f32(cur_ani.glob, 0x34), 168.0f));
 
-    // The Things-to-Do popup hosts the same sub-layout in CL_0000_parts_cursor_triangle under Null_hint_pokemon: its root sits
-    // at the host's global translation and is left as the game placed it; a root elsewhere (the Pause host) is still corrected.
-    fake_pane_t hint, host;
-    init_pane(&hint, "Null_hint_pokemon", 0, 1218, 129, 0.0f, 124.0f, NULL);
-    init_pane(&host, "CL_0000_parts_cursor_triangle", 0, 84, 84, -540.0f, 84.0f, &hint);
-    wr_f32(host.glob, 0x30, 444.0f);
-    wr_f32(host.glob, 0x34, 224.0f);
-    r[19] = (uintptr_t)host.pane;
-    r[20] = 1;
-    pkp_ui43_gmx_fix(r);                          // records the host's position
+    // Bug (A): Things-to-Do popup hosts shared 1b16778d cursor in CL_0000_parts_cursor_triangle (scale 0.72, not 4/3):
+    // gmx_fix only compensates for Pause's 4/3 root scale (m00 >= 1.2) and leaves any smaller scale untouched on any slot.
+    wr_f32(cur_root.glob, 0x00, 0.72f);
+    wr_f32(cur_root.glob, 0x14, 0.72f);
     wr_f32(cur_ani.glob, 0x30, 300.0f);
     wr_f32(cur_ani.glob, 0x34, 200.0f);
     r[19] = (uintptr_t)cur_ani.pane;
-    r[20] = 1;
-    pkp_ui43_gmx_fix(r);                          // root at 444, 224 = the host: untouched
+    r[20] = 1;                                    // initial slot (w20 == 1)
+    pkp_ui43_gmx_fix(r);
     assert(nearf(rd_f32(cur_ani.glob, 0x30), 300.0f));
     assert(nearf(rd_f32(cur_ani.glob, 0x34), 200.0f));
-    wr_f32(cur_root.glob, 0x30, 404.0f);          // a root elsewhere: the Pause correction applies again
+    r[20] = 2;                                    // moved to slot 1 Meowth (w20 == 2)
+    pkp_ui43_gmx_fix(r);
+    assert(nearf(rd_f32(cur_ani.glob, 0x30), 300.0f));
+    assert(nearf(rd_f32(cur_ani.glob, 0x34), 200.0f));
+    wr_f32(cur_root.glob, 0x00, 1.0f);
+    wr_f32(cur_root.glob, 0x14, 1.0f);
+    pkp_ui43_gmx_fix(r);
+    assert(nearf(rd_f32(cur_ani.glob, 0x30), 300.0f));
+    wr_f32(cur_root.glob, 0x00, 1.1f);
+    wr_f32(cur_root.glob, 0x14, 1.1f);
+    pkp_ui43_gmx_fix(r);
+    assert(nearf(rd_f32(cur_ani.glob, 0x30), 300.0f));
+    wr_f32(cur_root.glob, 0x00, 4.0f / 3.0f);     // Pause root scale still gets corrected
+    wr_f32(cur_root.glob, 0x14, 4.0f / 3.0f);
+    wr_f32(cur_root.glob, 0x30, 404.0f);
+    r[20] = 1;
     pkp_ui43_gmx_fix(r);
     assert(!nearf(rd_f32(cur_ani.glob, 0x30), 300.0f));
 }
@@ -542,6 +551,30 @@ static void test_scroll_carrier_gets_row_factor(void) {
     assert(nearf(sy, 0.75f));
 }
 
+// Bug (D): the note viewer's page indicator under "text" stays proportional; the tutorial popup's under "Null_flame" keeps
+// its stretch. Town Comfort's 8 rows all take the full-scale position (popup_place alone would split them at |ty| 250).
+static void test_note_page_and_comfort_rows(void) {
+    fake_so_t so;
+    float sy, add;
+    fake_pane_t root, grp_text, grp_flame, page_v, page_t, comf, line0, line3;
+    init_pane(&root, "Null_All", 0, 1920, 1080, 0.0f, 0.0f, NULL);
+    init_pane(&grp_text, "text", 0, 800, 600, 0.0f, 0.0f, &root);
+    init_pane(&grp_flame, "Null_flame", 0, 800, 600, 0.0f, 0.0f, &root);
+    init_pane(&page_v, "CL_0361_part_tutorial_page", 0, 400, 52, 420.0f, -451.0f, &grp_text);
+    init_pane(&page_t, "CL_0361_part_tutorial_page", 0, 400, 52, 420.0f, -451.0f, &grp_flame);
+    decide(&so, &page_v, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.0f));
+    decide(&so, &page_t, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * -451.0f));
+    init_pane(&comf, "Null_comfprt", 0, 1600, 600, 0.0f, 0.0f, &root);
+    init_pane(&line0, "CL_0505_parts_comfort_line_0000", 0, 1500, 64, 0.0f, 448.0f, &comf);
+    init_pane(&line3, "CL_0505_parts_comfort_line_0003", 0, 1500, 64, 0.0f, 64.0f, &comf);
+    decide(&so, &line0, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 448.0f));
+    decide(&so, &line3, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 64.0f));
+}
+
 static void test_badge_is_matched_by_what_it_is(void) {
     fake_so_t so;
     float sy, add;
@@ -563,48 +596,89 @@ static void test_badge_is_matched_by_what_it_is(void) {
 static void test_popup_frame_and_negatives(void) {
     fake_so_t so;
     float sy, add;
-    // Things to Do popup: Window 1744x968 over a full-height frame; the L/R triggers end inside its header.
-    fake_pane_t root, win, trig;
+    // Things to Do popup (814b184d): outer frame Window 1744x968 + its masks stretch; frame-edge units (Null_heading,
+    // Null_pokemon, triggerL/R, bottom wave, Null_badge) track the stretched frame; interior sub-panels (text_base with
+    // painted 10 grey slot circles, pokemon_comment_base/edge, Null_balloon, Null_hint_pokemon, slots, cursor) stay
+    // cohesively proportional (sy = 0.75, add = 0).
+    fake_pane_t root, win, nwin, trig, heading, deco_b, poke, cname, cmt, bal, txt, bal_txt, hint, slot0, pcur, badge, mask, members;
     init_pane(&root, "Null_All", 0, 1920, 1080, 0.0f, 0.0f, NULL);
-    init_pane(&win, "0300_base_mission_details_0", 3, 1744, 968, 0.0f, 12.0f, &root);
-    init_pane(&trig, "CL_0000_parts_btn_common_triggerL", 0, 132, 84, -800.0f, 374.0f, &root);
-    fake_pane_t *l1[] = {&root, &win, &trig};
-    link_ring(l1, 3);
+    init_pane(&nwin, "Null_window", 0, 1740, 964, 0.0f, -12.0f, &root);
+    init_pane(&win, "0300_base_mission_details_0", 3, 1744, 968, 0.0f, 12.0f, &nwin);
+    init_pane(&trig, "CL_0000_parts_btn_common_triggerL", 0, 132, 84, -615.0f, 374.0f, &root);
+    init_pane(&heading, "Null_heading", 0, 1580, 152, 0.0f, 398.0f, &nwin);
+    init_pane(&mask, "0300_base_mission_details_mask_0000", 3, 1744, 968, 0.0f, -386.0f, &heading);
+    init_pane(&deco_b, "0500_base_dev_deco_t_0002", 1, 1700, 280, -2.0f, -693.0f, &heading);
+    init_pane(&poke, "Null_pokemon", 0, 140, 140, -490.0f, -336.0f, &nwin);
+    init_pane(&cmt, "pokemon_comment_base", 3, 992, 160, 589.0f, 0.0f, &poke);
+    init_pane(&cname, "CL_0000_parts_base_poke_name", 0, 364, 76, 348.0f, 87.0f, &poke);
+    init_pane(&bal, "Null_balloon", 0, 1300, 196, 0.0f, 63.0f, &nwin);
+    init_pane(&txt, "text_base", 3, 1288, 372, 0.0f, 0.0f, &bal);
+    init_pane(&bal_txt, "TextBox_balloon", 2, 1160, 200, 0.0f, -89.0f, &bal);
+    init_pane(&badge, "Null_badge", 0, 292, 56, 513.0f, 401.0f, &bal);
+    init_pane(&hint, "Null_hint_pokemon", 0, 1218, 129, 0.0f, 124.0f, &nwin);
+    init_pane(&slot0, "CL_0300_parts_cursor_character_0000", 0, 180, 180, -540.0f, -3.0f, &hint);
+    init_pane(&pcur, "CL_0000_parts_cursor_triangle", 0, 84, 84, -540.0f, 84.0f, &hint);
+    init_pane(&members, "Win_PC_base_members", 3, 1030, 352, 188.0f, -127.0f, &nwin);
+    fake_pane_t *l1[] = {&root, &nwin, &win, &trig, &heading, &mask, &deco_b, &poke, &cmt, &cname,
+                         &bal, &txt, &bal_txt, &badge, &hint, &slot0, &pcur, &members};
+    link_ring(l1, (int)(sizeof l1 / sizeof l1[0]));
     decide(&so, &win, &sy, &add);
-    assert(nearf(sy, 1.0f) && nearf(add, 0.0f));
-    decide(&so, &trig, &sy, &add);
-    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 374.0f));   // was the +135 edge shift
-
-    // Small decorations (both sides under 400: the round empty Pokemon slot, the badge) keep the stock size at their
-    // full-scale position; panel-size Windows (comment box, text_base, the frame-size mask) stretch with their text.
-    fake_pane_t slot, badge, cmt, txt, mask;
-    init_pane(&slot, "Window_0000_slot_empty", 3, 140, 140, -490.0f, -336.0f, &root);
-    init_pane(&badge, "Window_0000_base_badge_0", 3, 244, 56, 0.0f, 0.0f, &root);
-    init_pane(&cmt, "pokemon_comment_base", 3, 992, 160, 589.0f, 0.0f, &root);
-    init_pane(&txt, "text_base", 3, 1288, 372, 0.0f, 0.0f, &root);
-    init_pane(&mask, "0300_base_mission_details_mask_0000", 3, 1744, 968, 0.0f, -386.0f, &root);
-    fake_pane_t *l1b[] = {&root, &win, &trig, &slot, &badge, &cmt, &txt, &mask};
-    link_ring(l1b, 8);
-    decide(&so, &slot, &sy, &add);
-    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * -336.0f));
-    decide(&so, &badge, &sy, &add);
-    assert(nearf(sy, 0.75f));
-    decide(&so, &cmt, &sy, &add);
-    assert(nearf(sy, 1.0f) && nearf(add, 0.0f));
-    decide(&so, &txt, &sy, &add);
     assert(nearf(sy, 1.0f) && nearf(add, 0.0f));
     decide(&so, &mask, &sy, &add);
     assert(nearf(sy, 1.0f) && nearf(add, 0.0f));
-    link_ring(l1, 3);
+    decide(&so, &trig, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 374.0f));   // was the +135 edge shift
+    decide(&so, &heading, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 398.0f));
+    decide(&so, &deco_b, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * -693.0f));
+    decide(&so, &poke, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * -336.0f));
+    decide(&so, &badge, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 401.0f));
+
+    fake_pane_t *prop[] = {&cmt, &cname, &bal, &txt, &bal_txt, &hint, &slot0, &pcur, &members};
+    for (size_t i = 0; i < sizeof prop / sizeof prop[0]; i++) {
+        decide(&so, prop[i], &sy, &add);
+        assert(nearf(sy, 0.75f) && nearf(add, 0.0f));
+    }
+
+    // Town Comfort (71c018bf): rows take full-scale positions, scroll carrier Null_comfprt, scroll bar (24x528),
+    // Y-animated containers (Null_dev_small/level/large) and the wavy top banner take sy = sc; inner text stays 0.75.
+    fake_pane_t dev_ani, dev_small, dev_level, dev_num, dev_large, dev_win, dev_clip, dev_wave, dev_comf, comf_row0, dev_bar;
+    init_pane(&dev_ani, "Null_ani_all", 0, 1920, 1080, 0.0f, 0.0f, &root);
+    init_pane(&dev_small, "Null_dev_small", 0, 308, 124, 0.0f, 380.0f, &dev_ani);
+    init_pane(&dev_level, "Null_dev_level", 0, 240, 136, 0.0f, 380.0f, &dev_ani);
+    init_pane(&dev_num, "Null_num", 0, 220, 180, 0.0f, 7.0f, &dev_level);
+    init_pane(&dev_large, "Null_dev_large", 0, 1648, 940, 0.0f, -26.0f, &dev_ani);
+    init_pane(&dev_win, "Win_base", 3, 1648, 940, 0.0f, -4.0f, &dev_large);
+    init_pane(&dev_clip, "Win_top_base_clip", 3, 1600, 256, 0.0f, 367.0f, &dev_large);
+    init_pane(&dev_wave, "0500_base_dev_deco_t_color", 1, 1600, 256, 0.0f, 369.0f, &dev_large);
+    init_pane(&dev_comf, "Null_comfprt", 0, 1648, 1024, 0.0f, -324.0f, &dev_large);
+    init_pane(&comf_row0, "CL_0505_parts_comfort_line_0000", 0, 1648, 128, 0.0f, 448.0f, &dev_comf);
+    init_pane(&dev_bar, "CL_0000_parts_slide_bar_y_0000", 0, 24, 528, 679.0f, 108.0f, &dev_ani);
+    fake_pane_t *l_comf[] = {&root, &dev_ani, &dev_small, &dev_level, &dev_num, &dev_large,
+                             &dev_win, &dev_clip, &dev_wave, &dev_comf, &comf_row0, &dev_bar};
+    link_ring(l_comf, (int)(sizeof l_comf / sizeof l_comf[0]));
+    decide(&so, &comf_row0, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * 448.0f));
+    fake_pane_t *tc_full[] = {&dev_small, &dev_level, &dev_large, &dev_clip, &dev_wave, &dev_comf, &dev_bar};
+    for (size_t i = 0; i < sizeof tc_full / sizeof tc_full[0]; i++) {
+        decide(&so, tc_full[i], &sy, &add);
+        assert(nearf(sy, 1.0f) && nearf(add, 0.0f));
+    }
+    decide(&so, &dev_num, &sy, &add);
+    assert(nearf(sy, 0.75f) && nearf(add, 0.0f));
 
     // Negative: a Window 700 tall is a floating box, the layout is not a popup layout.
+    fake_pane_t *l1_short[] = {&root, &win, &trig};
     init_pane(&win, "0300_base_mission_details_0", 3, 1744, 700, 0.0f, 12.0f, &root);
-    link_ring(l1, 3);
+    link_ring(l1_short, 3);
     decide(&so, &trig, &sy, &add);
     assert(nearf(add, 135.0f));
     // Negative: the Pokedex sheet size (1850x1016) keeps its own rule; its layout is not a popup layout either.
     init_pane(&win, "0300_win_dex_red", 3, 1850, 1016, 0.0f, 0.0f, &root);
-    link_ring(l1, 3);
+    link_ring(l1_short, 3);
     decide(&so, &win, &sy, &add);
     assert(nearf(sy, 1.0f));
     decide(&so, &trig, &sy, &add);
@@ -687,15 +761,6 @@ static void test_challenges_cursor_host(void) {
     decide(&so, &cur, &sy, &add);
     assert(!nearf(add, 0.25f * 158.0f));
 
-    // Things-to-Do popup host: rests at the target's full-scale position (0.25 * -3); under another parent it does not.
-    fake_pane_t hint, pop;
-    init_pane(&hint, "Null_hint_pokemon", 0, 1218, 129, 0.0f, 124.0f, &root);
-    init_pane(&pop, "CL_0000_parts_cursor_triangle", 0, 84, 84, -540.0f, 84.0f, &hint);
-    decide(&so, &pop, &sy, &add);
-    assert(nearf(sy, 0.75f) && nearf(add, 0.25f * -3.0f));
-    init_pane(&pop, "CL_0000_parts_cursor_triangle", 0, 84, 84, -540.0f, 84.0f, &ani);
-    decide(&so, &pop, &sy, &add);
-    assert(!nearf(add, 0.25f * -3.0f));
 }
 
 int main(void) {
@@ -705,6 +770,7 @@ int main(void) {
     test_fam2_details_cover_and_gmx_fix();
     test_memories_photo_is_4x3();
     test_scroll_carrier_gets_row_factor();
+    test_note_page_and_comfort_rows();
     test_badge_is_matched_by_what_it_is();
     test_popup_frame_and_negatives();
     test_root_overhang_edge_anchor();
