@@ -48,6 +48,8 @@ def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty'
 // (the game's profile, handed to the host by nxhost_set_profile) instead of a libnxhost_<id>.so and libnxlaunch_<id>.so per game. Default false: the per-game hosts.
 def nxCommon = providers.gradleProperty('nxCommon').getOrElse('true') == 'true'
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
+def nxFsr4Npu = providers.gradleProperty('nxFsr4Npu').getOrElse('false') == 'true'
+def nxFsr4AssetsDir = providers.gradleProperty('nxFsr4AssetsDir').orNull ?: new File(rootProject.projectDir.parentFile.parentFile.parentFile, 'fsr4-npu-work').path
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
 // in :pack) with the embedded packer: CPython 3.14 with the repository's tools, the translator (libdmsh_xlate.so) and SPIRV-Tools (libSPIRV-Tools-shared.so). Part of
 // every APK (test and play). -PnxPackStage=<android/ondevice/build.sh work dir>/stage (or NX_PACK_STAGE) names the native side's stage; -PnxPackEngine=fake builds a
@@ -217,7 +219,7 @@ def recommendOf = { String game ->
             def take = { List ok, boolean offered -> if (!offered) fail("$k: this game does not offer the setting"); if (!(v in ok)) fail("$k takes ${ok.join(', ')}, not $v") }
             if (k == 'res_preset') take(presets, !presets.isEmpty())
             else if (k == 'driver') { if (!(v == 'system' || v ==~ /[1-9][0-9]*/)) fail("driver takes system or a VkDriverId (a number), not $v"); if (set.size() > 1) fail("a driver row sets only the driver: ${set.join(' ')}") }
-            else if (k == 'upscaler') take(dlss ? ['gsr2', 'fsr1', 'bilinear', 'fsr3'] : ['nearest', 'bilinear', 'fsr1', 'native', 'sgsr1'], true)
+            else if (k == 'upscaler') take(dlss ? ['gsr2', 'fsr1', 'bilinear', 'fsr3', 'fsr4'] : ['nearest', 'bilinear', 'fsr1', 'native', 'sgsr1'], true)
             else if (k == 'hold60') take(['on', 'off'], stepsOf(game) == '1')
             else if (k == 'fps_cap') take(limited ? ['60', '45', '40', '30', '20'] : ['own', '60', '30', '20', '15'], true)
             else if (k == 'drs') take(['off', '80', '70', '60', '50', '40', '30'], drsOf(game) == '1')
@@ -257,6 +259,8 @@ android {
         buildConfigField 'String', 'NX_DIRTY', "\"${commit ? dirty : ''}\""
         buildConfigField 'String', 'NX_RELEASE_KIND', "\"${nxVersion.endsWith('-preview') ? 'preview' : nxReleaseKind}\""
         buildConfigField 'boolean', 'NX_LSFG', "$nxLsfg"
+        buildConfigField 'boolean', 'NX_FSR4_NPU', "$nxFsr4Npu"
+        manifestPlaceholders = [extractNativeLibs: nxFsr4Npu ? 'true' : 'false']
         // true: the common host (libnxhost.so + libnxprofile_<id>.so + libnxlaunch.so; Native.load), false: a host and a shim per game
         buildConfigField 'boolean', 'NX_COMMON', "$nxCommon"
         buildConfigField 'int', 'NX_MIN_SDK', "$nxMinSdk"
@@ -284,7 +288,7 @@ android {
         buildConfigField 'String', 'NX_REWRITER', "\"$nxRewriter\""
         externalNativeBuild {
             cmake {
-                arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}", "-DNX_COMMON=${nxCommon ? 'ON' : 'OFF'}"
+                arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}", "-DNX_FSR4_NPU=${nxFsr4Npu ? 'ON' : 'OFF'}", "-DNX_COMMON=${nxCommon ? 'ON' : 'OFF'}"
                 // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
                 def hostTargets = nxCommon ? ['nxhost', 'nxlaunch'] + nxGames.collect { "nxprofile_$it".toString() }
                                            : nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] }
@@ -318,7 +322,7 @@ android {
         cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' }
     }
     packaging {
-        jniLibs { useLegacyPackaging false }   // stored uncompressed and 16 KB-aligned in the APK, mapped in place
+        jniLibs { useLegacyPackaging nxFsr4Npu }   // uncompressed & 16 KB-aligned by default; extracted to nativeLibraryDir when QAIRT NPU libs are bundled
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -479,4 +483,38 @@ if (nxPackEngine == 'native') {
     android.sourceSets.main.assets.srcDir(nxPack.map { it.dir('assets') })
     android.androidResources.noCompress.add('zip')   // the zips are deflated already; stored, they are read from the APK as they are
     tasks.named('preBuild') { dependsOn jni, assets }
+}
+
+if (nxFsr4Npu) {
+    def fsr4Root = file(nxFsr4AssetsDir)
+    if (!new File(fsr4Root, 'graphs_out/v81/nf4_k1h.bin').isFile()) {
+        throw new GradleException("nxFsr4AssetsDir missing graphs_out/v81/nf4_k1h.bin: ${fsr4Root.path} (pass -PnxFsr4AssetsDir=... or use -PnxFsr4Npu=false)")
+    }
+    def nxFsr4Out = layout.buildDirectory.dir('generated/nxfsr4')
+    def nxFsr4Jni = tasks.register('nxFsr4Jni', Sync) {
+        from(new File(fsr4Root, 'android-probe/src/main/jniLibs/arm64-v8a')) {
+            include 'libQnnHtp.so', 'libQnnHtpV81Stub.so', 'libQairtHtpV81Stub.so', 'libQnnSystem.so'
+        }
+        into nxFsr4Out.map { it.dir('jni/arm64-v8a') }
+    }
+    def nxFsr4Assets = tasks.register('nxFsr4Assets', Sync) {
+        into nxFsr4Out.map { it.dir('assets/fsr4') }
+        from(new File(fsr4Root, 'spv_clean/1080')) {
+            include 'performance/pass-00.spv', 'performance/pass-01-npu.spv', 'performance/pass-28.spv', 'performance/initializers.bin'
+            include 'ultraperf/pass-00.spv', 'ultraperf/pass-01-npu.spv', 'ultraperf/pass-28.spv', 'ultraperf/initializers.bin'
+            into '1080'
+        }
+        from(new File(fsr4Root, 'graphs_out/v81')) {
+            include 'nf4_k1h.bin', 'nf4up_k1h.bin'
+            into 'v81'
+        }
+        from(new File(fsr4Root, 'android-probe/src/main/assets/adsp')) {
+            include 'libQnnHtpV81.so', 'libQnnHtpV81Skel.so', 'libQairtHtpV81Skel.so', 'libqnnhtpv81.cat', 'libqairthtpv81.cat'
+            into 'adsp'
+        }
+    }
+    android.sourceSets.main.jniLibs.srcDir(nxFsr4Out.map { it.dir('jni') })
+    android.sourceSets.main.assets.srcDir(nxFsr4Out.map { it.dir('assets') })
+    android.androidResources.noCompress.addAll(['spv', 'bin', 'cat', 'so'])
+    tasks.named('preBuild') { dependsOn nxFsr4Jni, nxFsr4Assets }
 }

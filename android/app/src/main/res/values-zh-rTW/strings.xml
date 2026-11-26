@@ -744,6 +744,7 @@
         <item>FSR 1（銳利，快速）</item>
         <item>雙線性（最快，最柔和）</item>
         <item>FSR 3.1（銳利，穩定）</item>
+        <item>FSR 4（NPU）</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>最近鄰</item>

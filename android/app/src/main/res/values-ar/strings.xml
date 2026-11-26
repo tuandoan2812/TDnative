@@ -764,6 +764,7 @@
         <item>FSR 1 (حاد، سريع)</item>
         <item>ثنائي الخطية (الأسرع، الأنعم)</item>
         <item>FSR 3.1 (حاد، مستقر)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>أقرب جار</item>

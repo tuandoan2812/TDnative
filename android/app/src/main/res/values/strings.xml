@@ -795,6 +795,7 @@
         <item>FSR 1 (sharp, fast)</item>
         <item>Bilinear (fastest, softest)</item>
         <item>FSR 3.1 (sharp, steady)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>Nearest neighbor</item>

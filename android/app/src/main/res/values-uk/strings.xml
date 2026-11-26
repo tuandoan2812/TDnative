@@ -756,6 +756,7 @@
         <item>FSR 1 (чіткий, швидкий)</item>
         <item>Білінійний (найшвидший, найм\'якший)</item>
         <item>FSR 3.1 (чіткий, стабільний)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>Найближчий сусід</item>

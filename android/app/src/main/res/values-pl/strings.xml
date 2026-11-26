@@ -756,6 +756,7 @@
         <item>FSR 1 (ostry, szybki)</item>
         <item>Dwuliniowe (najszybsze, najmiększe)</item>
         <item>FSR 3.1 (ostry, stabilny)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>Najbliższy sąsiad</item>

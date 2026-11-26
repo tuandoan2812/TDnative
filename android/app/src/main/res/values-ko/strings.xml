@@ -744,6 +744,7 @@
         <item>FSR 1(선명, 빠름)</item>
         <item>바이리니어(가장 빠름, 가장 부드러움)</item>
         <item>FSR 3.1(선명, 안정적)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>최근접 이웃</item>
