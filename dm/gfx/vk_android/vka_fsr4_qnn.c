@@ -3,7 +3,7 @@
 #include "vka.h"
 #include "vka_fsr4_qnn.h"
 
-#ifdef NX_FSR4_NPU
+#if defined(__ANDROID__) && defined(NX_FSR4_NPU)
 
 #include <android/hardware_buffer.h>
 #include <dlfcn.h>
@@ -141,6 +141,7 @@ static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
                 int f = nh->data[i];
                 if (f < 0) continue;
                 off_t sz = lseek(f, 0, SEEK_END);
+                if (sz >= 0) lseek(f, 0, SEEK_SET);
                 if (sz >= (off_t)min_bytes) {
                     int dupfd = dup(f);
                     if (dupfd >= 0) return dupfd;
@@ -170,7 +171,9 @@ static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
             int n = (int)((cm->cmsg_len - CMSG_LEN(0)) / sizeof(int));
             int *fds = (int *)CMSG_DATA(cm);
             for (int i = 0; i < n; i++) {
-                if (out_fd < 0 && fds[i] >= 0 && lseek(fds[i], 0, SEEK_END) >= (off_t)min_bytes) out_fd = fds[i];
+                off_t sz = fds[i] >= 0 ? lseek(fds[i], 0, SEEK_END) : -1;
+                if (fds[i] >= 0 && sz >= 0) lseek(fds[i], 0, SEEK_SET);
+                if (out_fd < 0 && fds[i] >= 0 && sz >= (off_t)min_bytes) out_fd = fds[i];
                 else if (fds[i] >= 0) close(fds[i]);
             }
         }
@@ -180,14 +183,24 @@ static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
 
 static int apply_power_profile(vka_fsr4_qnn *q, const char *mode) {
     const QnnHtpDevice_Infrastructure_t *infra = NULL;
-    if (q->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
+    if (!q->Q->deviceGetInfrastructure || q->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
         return -1;
     q->perf = &infra->perfInfra;
     if (!q->perf->createPowerConfigId || !q->perf->setPowerConfig) return -1;
     if (q->perf->createPowerConfigId(0, 0, &q->power_id) != QNN_SUCCESS_CODE) return -1;
     q->has_power_id = 1;
 
-    uint32_t corner = (mode && !strcmp(mode, "nom")) ? QNN_HTP_VCORNER_NOM : QNN_HTP_VCORNER_TURBO;
+    uint32_t corner = QNN_HTP_VCORNER_TURBO, hmx_corner = QNN_HTP_EXP_VCORNER_TUR;
+    if (mode && !strcmp(mode, "burst")) {
+        corner = QNN_HTP_VCORNER_MAX;
+        hmx_corner = QNN_HTP_EXP_VCORNER_MAX;
+    } else if (mode && (!strcmp(mode, "balanced") || !strcmp(mode, "nom"))) {
+        corner = QNN_HTP_VCORNER_NOM;
+        hmx_corner = QNN_HTP_EXP_VCORNER_NOM;
+    } else if (mode && !strcmp(mode, "low")) {
+        corner = QNN_HTP_VCORNER_SVS;
+        hmx_corner = QNN_HTP_EXP_VCORNER_SVS;
+    }
     QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx;
     memset(&dcvs, 0, sizeof dcvs);
     dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
@@ -219,9 +232,9 @@ static int apply_power_profile(vka_fsr4_qnn *q, const char *mode) {
     memset(&hmx, 0, sizeof hmx);
     hmx.option = QNN_HTP_POWER_OPT_HMX_V2;
     hmx.hmxV2Config.hmxPickDefault = 0;
-    hmx.hmxV2Config.hmxVoltageCornerMin = QNN_HTP_EXP_VCORNER_TUR;
-    hmx.hmxV2Config.hmxVoltageCornerTarget = QNN_HTP_EXP_VCORNER_TUR;
-    hmx.hmxV2Config.hmxVoltageCornerMax = QNN_HTP_EXP_VCORNER_TUR;
+    hmx.hmxV2Config.hmxVoltageCornerMin = hmx_corner;
+    hmx.hmxV2Config.hmxVoltageCornerTarget = hmx_corner;
+    hmx.hmxV2Config.hmxVoltageCornerMax = hmx_corner;
     hmx.hmxV2Config.hmxPerfMode = QNN_HTP_CLK_PERF_HIGH;
 
     const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &lat, &poll, &hmx, NULL};
@@ -279,7 +292,7 @@ static int clone_tensor(const Qnn_Tensor_t *src, Qnn_Tensor_t *dst, char **name_
     char *nc = sname ? strdup(sname) : strdup("");
     uint32_t *dc = (rank && sdims) ? malloc(rank * sizeof(uint32_t)) : NULL;
     uint8_t *dyc = (rank && sdyn) ? malloc(rank) : NULL;
-    if ((sname && !nc) || (rank && sdims && !dc) || (rank && sdyn && !dyc)) {
+    if (!nc || (rank && sdims && !dc) || (rank && sdyn && !dyc)) {
         free(nc); free(dc); free(dyc);
         return 0;
     }
@@ -317,10 +330,10 @@ static int clone_tensor(const Qnn_Tensor_t *src, Qnn_Tensor_t *dst, char **name_
 static void preset_unload(vka_fsr4_qnn *q, int idx) {
     qnn_preset *p = &q->presets[idx];
     for (int s = 0; s < 2; s++) {
-        if (p->in_mh[s]) { q->Q->memDeRegister(&p->in_mh[s], 1); p->in_mh[s] = NULL; }
-        if (p->out_mh[s]) { q->Q->memDeRegister(&p->out_mh[s], 1); p->out_mh[s] = NULL; }
+        if (p->in_mh[s]) { if (q->Q && q->Q->memDeRegister) q->Q->memDeRegister(&p->in_mh[s], 1); p->in_mh[s] = NULL; }
+        if (p->out_mh[s]) { if (q->Q && q->Q->memDeRegister) q->Q->memDeRegister(&p->out_mh[s], 1); p->out_mh[s] = NULL; }
     }
-    if (p->ctx) { q->Q->contextFree(p->ctx, NULL); p->ctx = NULL; }
+    if (p->ctx) { if (q->Q && q->Q->contextFree) q->Q->contextFree(p->ctx, NULL); p->ctx = NULL; }
     for (int k = 0; k < 4; k++) {
         free(p->names[k]); p->names[k] = NULL;
         free(p->dims[k]); p->dims[k] = NULL;
@@ -395,19 +408,6 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
 
     char gname_copy[256];
     snprintf(gname_copy, sizeof gname_copy, "%s", gname);
-    Qnn_Tensor_t base_in, base_out;
-    char *ni = NULL, *no = NULL;
-    uint32_t *di = NULL, *do_ = NULL;
-    uint8_t *dyi = NULL, *dyo = NULL;
-    void *qi = NULL, *qo = NULL;
-    int ok_meta = clone_tensor(&gin[0], &base_in, &ni, &di, &dyi, &qi) &&
-                  clone_tensor(&gout[0], &base_out, &no, &do_, &dyo, &qo);
-    free(ni); free(no); free(di); free(do_); free(dyi); free(dyo); free(qi); free(qo);
-    if (!ok_meta) {
-        q->S->systemContextFree(sys_ctx);
-        free(bin);
-        return 0;
-    }
 
     for (int s = 0; s < 2; s++) {
         if (!clone_tensor(&gin[0], &p->in_t[s], &p->names[s], &p->dims[s], &p->dyns[s], &p->qextra[s]) ||
@@ -555,7 +555,10 @@ vka_fsr4_qnn *vka_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *po
         return NULL;
     }
 
-    if (q->Q->logCreate) q->Q->logCreate(qnn_log_cb, QNN_LOG_LEVEL_WARN, &q->logger);
+    if (q->Q->logCreate) {
+        uint32_t qll = VKA_ENV("DM_VK_FSR4_LOG", 0) ? QNN_LOG_LEVEL_INFO : QNN_LOG_LEVEL_WARN;
+        q->Q->logCreate(qnn_log_cb, qll, &q->logger);
+    }
     if (q->Q->backendCreate(q->logger, NULL, &q->backend) != QNN_SUCCESS_CODE || !q->backend) {
         VRED_ONCE("FSR4 NPU: backendCreate failed");
         vka_fsr4_qnn_free(q);

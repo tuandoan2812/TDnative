@@ -73,10 +73,12 @@ final class GameUpscaler {
     }
 
     // A game on the DLSS stand-in: its Upscaler row is the stand-in's mode (Tx.arr(R.array.arr_dlss_modes)), stored per game only (no main-screen default: no other game has the stand-in)
+    static int dlssModeCount() { return Math.min(Tx.arr(R.array.arr_dlss_modes).length, DlssTune.modeCount(BuildConfig.NX_FSR4_NPU)); }
+    static String[] dlssModeLabels() { return java.util.Arrays.copyOf(Tx.arr(R.array.arr_dlss_modes), dlssModeCount()); }
     static boolean ownDlssMode(Context c, String titleId) { return Prefs.of(c).contains(Prefs.gameKey("dlss_mode", titleId)); }
     static int dlssMode(Context c, String titleId) {   // the game's own, else the recommended one (Prefs.recommended), else the stand-in's default
-        int r = Recommend.index(Recommend.DLSS_MODES, Prefs.rec(c, titleId, Recommend.UPSCALER)), d = r >= 0 ? r : DlssTune.MODE_DEFAULT;
-        return DlssTune.clamp(Prefs.of(c).getInt(Prefs.gameKey("dlss_mode", titleId), d), Tx.arr(R.array.arr_dlss_modes).length, d);
+        int n = dlssModeCount(), r = Recommend.index(Recommend.DLSS_MODES, Prefs.rec(c, titleId, Recommend.UPSCALER)), d = (r >= 0 && r < n) ? r : DlssTune.MODE_DEFAULT;
+        return DlssTune.clamp(Prefs.of(c).getInt(Prefs.gameKey("dlss_mode", titleId), d), n, d);
     }
     static void dlssMode(Context c, String titleId, Integer v) {
         if (v == null) Prefs.of(c).edit().remove(Prefs.gameKey("dlss_mode", titleId)).commit(); else Prefs.of(c).edit().putInt(Prefs.gameKey("dlss_mode", titleId), v).commit();
@@ -180,7 +182,8 @@ final class GameUpscaler {
         head.setPadding(0, 24, 0, 0);
         box.addView(head);
         RadioGroup g = new RadioGroup(c);
-        for (int i = 0; i < Tx.arr(R.array.arr_dlss_modes).length; i++) { RadioButton b = new RadioButton(c); b.setText(Tx.arr(R.array.arr_dlss_modes)[i]); b.setId(3300 + i); g.addView(b); if (i == dlssMode(c, titleId)) b.setChecked(true); }
+        String[] modes = dlssModeLabels();
+        for (int i = 0; i < modes.length; i++) { RadioButton b = new RadioButton(c); b.setText(modes[i]); b.setId(3300 + i); g.addView(b); if (i == dlssMode(c, titleId)) b.setChecked(true); }
         box.addView(g);
         TextView clHead = new TextView(c); box.addView(clHead);
         android.view.View cl = StepSlider.view(c, Tx.s(R.string.game_motion_clarity), DlssTune.clarityNames(), clarity(c, titleId), GameSettings.CLARITY_LEFT, GameSettings.CLARITY_RIGHT,

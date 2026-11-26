@@ -29,6 +29,7 @@ public final class PanelJvmTest {
         check(DlssTune.lines(4, 0).equals(java.util.List.of("DM_VK_GSR2_CLARITY=4", "DM_VK_DLSS_SHARP=0", "DM_VK_FSR3_SHARP=0.00")) && DlssTune.lines(9, -1).equals(DlssTune.lines(2, 3)), "lines, out of range");
         // Its Upscaler row (dlss_mode): GSR 2 the default, then FSR 1, bilinear, FSR 3.1, FSR 4 -> DM_VK_DLSS 3 / 2 / 1 / 4 / 5; unset or unknown -> 3; the sliders shown by mode
         check(DlssTune.MODE_NAMES.length == 5 && DlssTune.MODE_DEFAULT == 0 && DlssTune.MODE_DLSS[0] == 3 && DlssTune.MODE_DLSS[1] == 2 && DlssTune.MODE_DLSS[2] == 1 && DlssTune.MODE_DLSS[3] == 4 && DlssTune.MODE_DLSS[4] == 5, "upscaler modes");
+        check(DlssTune.modeCount(true) == 5 && DlssTune.modeCount(false) == 4, "dlss mode count by NX_FSR4_NPU");
         check(DlssTune.lines(3, 2, 3, 4, 0.25f).get(0).equals("DM_VK_DLSS=4") && !DlssTune.showsClarity(3) && DlssTune.showsSharp(3), "dlss_mode FSR 3.1: the sharpness slider alone");
         check(DlssTune.lines(4, 2, 3, 4, 0.25f).get(0).equals("DM_VK_DLSS=5") && !DlssTune.showsClarity(4) && !DlssTune.showsSharp(4), "dlss_mode FSR 4 (NPU): no sliders");
         for (int m : new int[] {-1, 5, 7}) check(DlssTune.lines(m, 2, 3, 4, 0.25f).get(0).equals("DM_VK_DLSS=3"), "dlss_mode unknown " + m + ": GSR 2");

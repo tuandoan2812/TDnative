@@ -5,12 +5,13 @@
 #include "vka_fsr4_qnn.h"
 #include <float.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-#ifdef NX_FSR4_NPU
+#if defined(__ANDROID__) && defined(NX_FSR4_NPU)
 
 enum {
     F4_UW = 1920u,
@@ -78,6 +79,7 @@ typedef struct {
 static struct {
     int state;   // 0 uninitialized, 1 ready, -1 permanently unavailable
     int imgs_inited;
+    int last_preset;
     int last_preset_slot[2];
     char dir[512];
 
@@ -347,6 +349,7 @@ static void f4_cleanup(void) {
         if (F.presets[i].p_pre) vk.vkDestroyPipeline(V.dev, F.presets[i].p_pre, NULL);
         if (F.presets[i].p_k2) vk.vkDestroyPipeline(V.dev, F.presets[i].p_k2, NULL);
         buf_free(&F.presets[i].init_buf);
+        memset(&F.presets[i], 0, sizeof F.presets[i]);
     }
     img_free(&F.img_hist);
     img_free(&F.img_reproj);
@@ -358,7 +361,10 @@ static void f4_cleanup(void) {
     for (int s = 0; s < 2; s++) {
         for (int b = 0; b < 3; b++) buf_free(&F.desc_buf[s][b]);
         buf_free(&F.const_buf[s]);
+        F.last_preset_slot[s] = -1;
     }
+    F.imgs_inited = 0;
+    F.last_preset = -1;
     buf_free(&F.scratch_buf);
     if (F.fence) { vk.vkDestroyFence(V.dev, F.fence, NULL); F.fence = VK_NULL_HANDLE; }
     if (F.pipe_lay) { vk.vkDestroyPipelineLayout(V.dev, F.pipe_lay, NULL); F.pipe_lay = VK_NULL_HANDLE; }
@@ -374,16 +380,17 @@ static int f4_ready(int initial_preset) {
     if (F.state > 0) return ensure_preset(initial_preset);
     if (F.state < 0) return 0;
 
-    if (!V.desc_buf || !V.mut_desc || !V.ext_ahb || !V.bda ||
+    if (!V.desc_buf || !V.mut_desc || !V.ext_ahb || !V.bda || !V.f16 || !V.int_dot || !V.sync2 ||
         !vk.vkCmdBindDescriptorBuffersEXT || !vk.vkCmdSetDescriptorBufferOffsetsEXT ||
         !vk.vkCmdBindDescriptorBufferEmbeddedSamplersEXT || !vk.vkGetDescriptorSetLayoutSizeEXT ||
         !vk.vkGetDescriptorSetLayoutBindingOffsetEXT || !vk.vkGetDescriptorEXT ||
         !vk.vkGetAndroidHardwareBufferPropertiesANDROID || !vk.vkCmdPipelineBarrier2) {
-        VLOG("FSR4 NPU: Vulkan extensions/functions unavailable (db=%d mut=%d ahb=%d bda=%d); falling back to FSR 3.1",
-             V.desc_buf, V.mut_desc, V.ext_ahb, V.bda);
+        VLOG("FSR4 NPU: Vulkan extensions/features unavailable (db=%d mut=%d ahb=%d bda=%d f16=%d dot=%d sync2=%d); falling back to FSR 3.1",
+             V.desc_buf, V.mut_desc, V.ext_ahb, V.bda, V.f16, V.int_dot, V.sync2);
         F.state = -1;
         return 0;
     }
+    F.last_preset = -1;
 
     const char *dir = getenv("DM_FSR4_DIR");
     if (!dir || !*dir) {
@@ -413,7 +420,11 @@ static int f4_ready(int initial_preset) {
         VRED_ONCE("FSR4 NPU: zero-copy VkBuffer create failed");
         f4_cleanup(); F.state = -1; return 0;
     }
-    uint32_t mt = mem_type_pick(ap.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkMemoryRequirements mr;
+    vk.vkGetBufferMemoryRequirements(V.dev, F.zc_buf.buf, &mr);
+    uint32_t bits = ap.memoryTypeBits & mr.memoryTypeBits;
+    if (!bits) bits = ap.memoryTypeBits;
+    uint32_t mt = mem_type_pick(bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkMemoryDedicatedAllocateInfo dai = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .buffer = F.zc_buf.buf};
     VkImportAndroidHardwareBufferInfoANDROID ia = {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, .pNext = &dai, .buffer = ahb};
     VkMemoryAllocateFlagsInfo afi = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &ia, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
@@ -597,7 +608,7 @@ int vka_dlss_fsr4(VkCommandBuffer *cbp, vka_img *src, VkFormat sfmt, vka_img *ds
     float dt_ms = F.last_ts.tv_sec ? (float)((now.tv_sec - F.last_ts.tv_sec) * 1e3 + (now.tv_nsec - F.last_ts.tv_nsec) / 1e6) : 1000.f / 30.f;
     F.last_ts = now;
     int first_imgs = !F.imgs_inited;
-    int reset = first_imgs || o->reset || dt_ms > 250.f || VKA_ENV("DM_VK_FSR4_RESET", 0);
+    int reset = first_imgs || o->reset || (F.last_preset >= 0 && F.last_preset != preset) || dt_ms > 250.f || VKA_ENV("DM_VK_FSR4_RESET", 0);
     float pe = (isfinite(pre_exposure) && pre_exposure > 0.f) ? pre_exposure : 1.f;
     float jx = o->jitter[0] * (float)VKA_ENVF("DM_VK_FSR4_JX", 1.0);
     float jy = o->jitter[1] * (float)VKA_ENVF("DM_VK_FSR4_JY", 1.0);
@@ -753,9 +764,11 @@ int vka_dlss_fsr4(VkCommandBuffer *cbp, vka_img *src, VkFormat sfmt, vka_img *ds
         img_bar2(cb, motion->img, motion->aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
         if (enc_was) vka_enc_start(cb);
+        f4_cleanup();
         F.state = -1;
         return 0;
     }
+    F.last_preset = preset;
 
     if (V.qf_foreign) {
         buf_foreign_bar2(cb, F.zc_buf.buf, VKA_FSR4_AHB_BYTES, VK_QUEUE_FAMILY_FOREIGN_EXT, V.qf,

@@ -120,7 +120,7 @@ typedef struct {
     int minmax;      // samplerFilterMinmax (Vulkan 1.2): NVN's min / max sampler reduction (vka_tex.c sampler_of)
     int draw_count;                                 // drawIndirectCount (Vulkan 1.2): an indirect-count multi-draw's count read by the GPU (vka_draw.c vka_mdi_gpu)
     int push_desc, vin_dyn, null_desc, idx8, divisor, logic_op, dual_src, geom, tess, depth_clamp, pexec, fill_lines, depth_bias_clamp, multi_vp, a2c;
-    int desc_buf, mut_desc, ext_fd, ext_ahb, ext_dmabuf, qf_foreign, f16;
+    int desc_buf, mut_desc, ext_ahb, qf_foreign, f16, int_dot, sync2;
     int depth_bounds;   // depthBounds: NVN's depth bounds test (nvnCommandBufferSetDepthBounds, vka_draw.c); without it the bounds are ignored, as before
     int nu_sampled, nu_sampled_native;   // shaderSampledImageArrayNonUniformIndexing (Vulkan 1.2, enabled with the rest of f12) and its ...Native property: the profile's nonuniform_texture_arrays (vka_shader.c)
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex.c "Texture pool reads") writes from those stages

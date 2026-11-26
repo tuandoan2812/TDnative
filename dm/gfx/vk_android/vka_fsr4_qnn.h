@@ -22,7 +22,7 @@ int           vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q);
 int           vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms);
 void          vka_fsr4_qnn_free(vka_fsr4_qnn *q);
 
-#ifdef NX_FSR4_NPU
+#if defined(__ANDROID__) && defined(NX_FSR4_NPU)
 
 typedef uint64_t Qnn_ErrorHandle_t;
 typedef void    *Qnn_Handle_t;
@@ -278,10 +278,15 @@ enum {
     QNN_HTP_POWERMODE_PERF                = 0x10,
     QNN_HTP_CLK_PERF_HIGH                 = 0,
     QNN_HTP_VCORNER_DISABLE               = 0x10,
+    QNN_HTP_VCORNER_SVS                   = 0x40,
     QNN_HTP_VCORNER_NOM                   = 0x60,
     QNN_HTP_VCORNER_TURBO                 = 0x80,
+    QNN_HTP_VCORNER_MAX                   = 0xA0,
     QNN_HTP_EXP_VCORNER_DISABLE           = 0,
+    QNN_HTP_EXP_VCORNER_SVS               = 0x180,
+    QNN_HTP_EXP_VCORNER_NOM               = 0x200,
     QNN_HTP_EXP_VCORNER_TUR               = 0x280,
+    QNN_HTP_EXP_VCORNER_MAX               = 0xFFFF,
 };
 
 typedef Qnn_ErrorHandle_t (*QnnHtpPerf_CreatePowerConfigIdFn_t)(uint32_t deviceId, uint32_t coreId, uint32_t *powerConfigId);

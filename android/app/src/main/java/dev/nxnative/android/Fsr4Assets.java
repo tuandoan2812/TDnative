@@ -63,10 +63,12 @@ final class Fsr4Assets {
                     int n;
                     while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
                 } catch (IOException e) {
+                    tmp.delete();
                     notes.add("[nxlaunch] FSR4 NPU asset unpack failed (" + rel + "): " + e.getMessage());
                     return;
                 }
                 if (!tmp.renameTo(dst)) {
+                    tmp.delete();
                     notes.add("[nxlaunch] FSR4 NPU rename failed for " + rel);
                     return;
                 }
