@@ -748,6 +748,7 @@
         <item>FSR 1 (keskin, hızlı)</item>
         <item>Bilinear (en hızlı, en yumuşak)</item>
         <item>FSR 3.1 (keskin, dengeli)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>En yakın komşu</item>

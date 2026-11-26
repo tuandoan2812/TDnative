@@ -752,6 +752,7 @@
         <item>FSR 1 (net, rapide)</item>
         <item>Bilinéaire (le plus rapide, le plus doux)</item>
         <item>FSR 3.1 (net, stable)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>Plus proche voisin</item>

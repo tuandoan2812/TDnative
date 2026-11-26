@@ -96,6 +96,7 @@ DM_FPS_TARGET	player	Frame-rate cap: `30` or `60`, or `0` for the game's own lim
 DM_FS	diagnostic	When set, logs file opens, paths not found or not mounted, and a read summary every 64 MiB or 1000 reads
 DM_FSLOG	diagnostic	`=<file>` writes one TSV line per ReadFile: seconds since boot, guest path, offset, length and guest buffer address
 DM_FSLOG_HASH	diagnostic	With `DM_FSLOG`, adds a column with the FNV-1a 64 hash of the bytes read
+DM_FSR4_DIR	path	`=<folder>` (Android, restart) unpacked FSR 4.1.1 SPIR-V passes (`1080/{performance,ultraperf}/`), HTP v81 graphs (`v81/`) and DSP skels (`adsp/`) used when built with `NX_FSR4_NPU`
 DM_FULLSCREEN	player	`1` (any value but `0`) starts the Mac window in fullscreen; `0` or unset, a window. The Mac settings window's Display mode
 DM_GAME	switch	Selects the game profile (a title ID under `dm/games` or `DM_GAMES_DIR`) for the Python tools and the rewriter; there is no default
 DM_GAMES_DIR	path	Profile folders outside the repository, separated by `:`, searched after `dm/games`; the NSP script points it at a provisional or derived profile
@@ -528,7 +529,7 @@ DM_VK_DISPATCH_SKIP	diagnostic	`=<from>[,<to>]` (Android, live) dispatches from.
 DM_VK_DISPATCH_SKIP_KEY	diagnostic	`=<hex key>[,…]` (Android, read at each dispatch) the dispatches of those compute shaders are recorded without their `vkCmdDispatch`, as `DM_VK_DISPATCH_SKIP` does by index; with the replay's `--dump-gpu` it shows what a shader writes
 DM_VK_DISP_OBJ	diagnostic	`=<hex key>[,…]` or `1` (every compute shader) (Android, restart) takes each dispatch of those shaders as one object's, known by the guest addresses of the storage buffers it binds (and, a second reading, of its storage and uniform buffers), and logs every `DM_VK_DISP_OBJ_EVERY` frames per shader how many objects ran, appeared and stopped, their ages, and how many changed or zeroed the first 8 words of their first storage buffer (`dispatch objects of …`), with the game's nvnSyncWait answers and nvnQueueFinish calls in the same frames (`dispatch objects: SyncWait`), to tell objects the game keeps from objects it adds (dm/games/0400A3A01EE4C000/README.md)
 DM_VK_DISP_OBJ_EVERY	diagnostic	`=<frames>` (Android, live) with `DM_VK_DISP_OBJ`, the frames between its lines (default 600)
-DM_VK_DLSS	switch	(Android, live) what draws NVN2's DLSS in place of the network (`vka_dlss.c`): `4` FSR 3.1 (`vka_fsr3.c`; FSR 1 when its inputs do not fit), `3` Snapdragon GSR2 3-pass (default), `2` FSR 1 with the jitter taken out, `1` the bilinear blit, `0` off; the launcher's Upscaler row sets it for `dlss_standin` games
+DM_VK_DLSS	switch	(Android, live) what draws NVN2's DLSS in place of the network (`vka_dlss.c`): `5` FSR 4.1.1 INT8 on Qualcomm HTP NPU when built with `NX_FSR4_NPU` (`vka_fsr4.c`; falls back to `4` when unavailable), `4` FSR 3.1 (`vka_fsr3.c`; FSR 1 when its inputs do not fit), `3` Snapdragon GSR2 3-pass (default), `2` FSR 1 with the jitter taken out, `1` the bilinear blit, `0` off; the launcher's Upscaler row sets it for `dlss_standin` games
 DM_VK_DLSS_JX	diagnostic	(Android, live) the sign of the DLSS jitter's x for the stand-in upscalers (default `1`; `-1` for A/B)
 DM_VK_DLSS_JY	diagnostic	(Android, live) the sign of the DLSS jitter's y for the stand-in upscalers (default `1`; `-1` for A/B)
 DM_VK_DLSS_SHARP	player	`=<0..100>` (Android, live, default 15) the DLSS stand-in's RCAS sharpening; the launcher's Temporal sharpness (0..30) for `dlss_standin` games
@@ -569,6 +570,14 @@ DM_VK_FSR3_OUT_W	player	`=<pixels>` (Android, unset) FSR 3.1 upscales to this wi
 DM_VK_FSR3_RESET	diagnostic	`1` (Android, live) FSR 3.1 drops its history every frame (no accumulation)
 DM_VK_FSR3_SHARP	player	`=<0-1>` (Android, live, 0.5) FSR 3.1's sharpening (RCAS): 1 the most, 0 off; the launcher's Sharpness slider sets it (its step / 30). 0.5 by default: still characters' outlines shimmer less than at 0.8 (Fortune's Weave), with most of the detail
 DM_VK_FSR3_WAVE	diagnostic	`=0|1` (Android, at the first FSR 3.1 evaluation; default 1 on Turnip, 0 on other drivers) FSR 3.1's luma and shading pyramids reduce with quad shuffles (1, where compute reports them) or with the wave-free shader build (0); other drivers default to wave-free, since the quad-shuffle build was only tested on Turnip
+DM_VK_FSR4_JX	diagnostic	`=<factor>` (Android, live, 1) multiplies the game's jitter x before FSR 4.1.1 (sign checks); DM_VK_FSR4_JY, DM_VK_FSR4_MX, DM_VK_FSR4_MY likewise for jitter y and the motion vector scale
+DM_VK_FSR4_JY	diagnostic	see DM_VK_FSR4_JX
+DM_VK_FSR4_LOG	diagnostic	`1` (Android, live, off) logs QNN info messages and per-frame FSR 4.1.1 Vulkan/HTP timing in `vka_fsr4.c`
+DM_VK_FSR4_MX	diagnostic	see DM_VK_FSR4_JX
+DM_VK_FSR4_MY	diagnostic	see DM_VK_FSR4_JX
+DM_VK_FSR4_POWER	switch	`=turbo|burst|balanced|low` (Android, restart, default `turbo`) HTP v81 performance vote for FSR 4.1.1 NPU execution (`vka_fsr4_qnn.c`)
+DM_VK_FSR4_PRESET	switch	`=performance|ultraperf|auto` (Android, live, default `auto`) selects the FSR 4.1.1 NPU quality preset (`auto` chooses `ultraperf` when input height < 540 or upscale ratio > 2.2x, else `performance`)
+DM_VK_FSR4_RESET	diagnostic	`1` (Android, live, 0) resets FSR 4.1.1 temporal history on every frame
 DM_VK_FSR_SHARP	player	`=<stops>` (Android, live, 0.25) `DM_VK_FSR`'s RCAS sharpening in stops: 0 is the strongest, each stop halves it (AMD's scale, `FsrRcasCon`)
 DM_VK_GATE_EVENT	switch	`0` (Android, restart, on) a gate (a GPU wait for an event the CPU sets, `DM_VK_EVENT_GATE`) has no host event: the gated work waits only for the gate semaphore, so the CPU's writes before its signal, made after that work went to the queue, are not made visible to the GPU (`vka_dev.c` "Gates"); for A/B runs
 DM_VK_GMEM_REACH	diagnostic	`=<MiB>` (Android, restart) with `DM_VK_SB_PEEK`, each 64-bit word among the first 32 of a peeked storage buffer that lies in a placed segment is taken as a pointer the shader loads (raw global memory) and it and that many MiB after it are classified as the pool table finds them (`gmem reach`: in no segment, by the 2 MiB hint, by a 6-step search of entries 0..63 as libraries built before e5c087f6 do, or only by the whole-table search)

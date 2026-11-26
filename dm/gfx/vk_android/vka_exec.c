@@ -830,6 +830,47 @@ static void chunk(void) {
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
 }
 void vka_part_split(void) { if (g_cb) chunk(); }   // the work recorded so far goes to the GPU as a part of its own (vka_draw.c rp_begin, DM_VK_IND_PEEK=4); no pass may be open
+int vka_part_split_sync(VkFence fence) {
+    if (!g_cb || !fence) return 0;
+    vka_enc_stop();
+    unsigned k = (g_slot_i - 1) % NSLOT;
+    uint32_t part = g_slot_parts[k];
+    int ts = g_slot_ts[k] && part < NCHUNK + 1;
+    uint32_t q_end = ts ? k * QPS + 2 * (part - 1) + 1 : UINT32_MAX;
+    uint32_t q_beg = ts ? k * QPS + 2 * part : UINT32_MAX;
+    vka_gbar_settle(g_cb);
+    vka_crumb(g_cb, CR_PART_END, 0);
+    vka_up_flush(); vka_up_throttle();
+    vka_ind_check();
+    if (ts) {
+        g_part_draws[k][part - 1] = (uint32_t)(g_stat_draws - g_chunk_d0);
+        g_slot_parts[k] = part + 1;
+        qf.write(g_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, q_end);
+    }
+    VkResult r = vk.vkEndCommandBuffer(g_cb);
+    cal_submit(q_end);
+    uint64_t gate = gate_take();
+    if (!r) r = vka_submit_fence(g_cb, 0, fence, gate);
+    if (gate) vka_qtrace(QT_GATE_SUB, S.serial, g_cur_fence, gate, (uint32_t)r, 0, 0, 0, NULL);
+    if (!r) r = vk.vkWaitForFences(V.dev, 1, &fence, VK_TRUE, vka_hang_ns());
+    if (r) {
+        VRED_ONCE("sync part split: %d", r);
+        if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("sync part split");
+        return 0;
+    }
+    vk.vkResetFences(V.dev, 1, &fence);
+    vk.vkResetCommandBuffer(g_cb, vka_cb_reset_flags());
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if ((r = vk.vkBeginCommandBuffer(g_cb, &bi))) { VRED_ONCE("sync part split begin: %d", r); return 0; }
+    if (ts) qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, q_beg);
+    vka_gbar_cb(g_cb);
+    vka_draw_cb_switch(g_cb);
+    vka_gp_part(g_cb);
+    vka_crumb(g_cb, CR_PART_BEGIN, 0);
+    g_chunk_d0 = g_stat_draws;
+    g_n_chunks++;
+    return 1;
+}
 // DM_VK_CHUNK_PASS=n (live; default 600, 0 = off): a pass that has had n draws in the part in progress is also ended there and the part submitted; the next draw opens it again over the
 // same targets (loadOp LOAD, after the pass end's barrier), so its contents and the draws' order are kept. A pass of 1,700 draws whose GPU work (14-18 ms) only began after
 // all of it was recorded then starts on the GPU while the rest is recorded. Donkey Kong Bananza's level (Adreno 840, DM_VK_GPUPROF): the extra splits cost no measurable GPU
@@ -1434,14 +1475,21 @@ static void dlss_eval(const p_dlss *o) {
                  ct->d.format, s->f.vk, in_srgb ? "sRGB: read decoded" : "linear", ot->d.format, d->f.vk, enc ? "sRGB: written encoded" : "linear", o->flags,
                  o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", o->pre_exposure); }
     }
-    if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; FSR 1 / bilinear when it cannot run
+    if (mode == 5 || mode == 4) {   // FSR 4.1.1 + NPU (mode 5, falling back to FSR 3.1) / FSR 3.1 (mode 4): its inputs as a copy record's rectangles; FSR 1 / bilinear when neither can run
         p_dlss_t2t f = {0};
         f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){sx, sy, 0, iw, ih, 1}; f.c.dr = (NVNcopyRegion){dx, dy, 0, ow, oh, 1};
         f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset;
         vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
-        if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] && vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) {
-            vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
-            vka_img_written(d); g_stat_ops++; return; }
+        if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1]) {
+            if (mode == 5 && vka_dlss_fsr4(&g_cb, s, sfmt, d, enc, z, m, &f, o->pre_exposure)) {
+                vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
+                vka_img_written(d); g_stat_ops++; return;
+            }
+            if (vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) {
+                vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
+                vka_img_written(d); g_stat_ops++; return;
+            }
+        }
         mode = 2;
     }
     if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh)) { vka_img_written(d); g_stat_ops++; return; }

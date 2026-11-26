@@ -748,6 +748,7 @@
         <item>FSR 1 (scharf, schnell)</item>
         <item>Bilinear (am schnellsten, am weichsten)</item>
         <item>FSR 3.1 (scharf, stabil)</item>
+        <item>FSR 4 (NPU)</item>
     </string-array>
     <string-array name="arr_screen_scale">
         <item>Nearest Neighbor</item>
