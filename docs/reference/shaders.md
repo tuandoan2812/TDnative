@@ -1906,6 +1906,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Open:** these do not change Kokiri Forest's false colours on the phone (2026-11-07): the first wrong image found so far is agl's RGB9E5 texture that `agl_ndsr_vr_light` compute `a335c1db6270c355` writes and the NDSR network `7c511cc23ff85d14` reads (the 854×480 scene targets are right); see the game note.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game) (Kokiri Forest's false colours on the phone).
 
+### An image-only texture size query loads a combined descriptor
+
+- **Symptom:** The Android shader build rejects a compute shader with `OpLoad Result Type ... does not match Pointer ...'s type` and leaves it out of the library.
+- **Cause:** Ryujinx declares a separate texture array with `OpTypeImage` elements. `GenerateTextureQuerySize` calls `GenerateSampledImageLoad` with no sampler binding. The helper takes its combined-descriptor path and emits `OpLoad` of `OpTypeSampledImage` through a pointer to `OpTypeImage`, followed by `OpImage`. The mismatch is already in the translator output before the Vulkan library rewrites run.
+- **Fix:** The Android shader builder normalizes the load to the declared image type and replaces `OpImage` with `OpCopyObject`, preserving the result IDs and decorations. It applies this only when every use of the mismatched load extracts the matching image. Both base modules and the depth shader's workgroup-memory shuffle variant pass `spirv-val --target-env vulkan1.3`.
+- **Open:** The effect during play remains unverified.
+- **Found on:** [The Duskbloods Network Test](../../dm/games/0400D1D02399A000/README.md#found-on-this-game).
+
 ### Valid compute SPIR-V rejected by Qualcomm's pipeline compiler
 
 - **Symptom:** `vkCreateComputePipelines` returns `-13` on a module that passes `spirv-val --target-env vulkan1.3`. The compute dispatch cannot run.
