@@ -1434,4 +1434,9 @@
     <string name="home_moved_title">Las actualizaciones pasan a un nuevo responsable</string>
     <string name="home_moved_body">La próxima versión de Banana Native la compila y firma a partir de ahora el nuevo responsable. Se instala una sola vez como app nueva y seguirá recibiendo actualizaciones desde ahí. Las versiones anteriores siguen funcionando. Sigue la página del proyecto.</string>
     <string name="home_moved_open">Abrir la página del proyecto</string>
+    <string name="game_lsfg_on_fsr4">Activado · FSR 4 (NPU) 2x</string>
+    <string name="game_fg_engine">Motor</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4 (NPU)</string>
+    <string name="game_fg_fsr4_note">Generación de fotogramas ML 2x en Hexagon NPU. No necesita Lossless.dll; mantiene el HUD nítido en juegos compatibles.</string>
 </resources>

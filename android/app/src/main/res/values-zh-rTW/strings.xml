@@ -1418,4 +1418,9 @@
     <string name="home_moved_title">更新將轉由新的主要維護者負責</string>
     <string name="home_moved_body">Banana Native 的下一個版本今後由新維護者建置並簽署。它將作為新應用程式安裝一次,並從此持續獲得更新。舊版本仍可繼續使用。請關注專案頁面。</string>
     <string name="home_moved_open">開啟專案頁面</string>
+    <string name="game_lsfg_on_fsr4">開 · FSR 4（NPU）2x</string>
+    <string name="game_fg_engine">引擎</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4（NPU）</string>
+    <string name="game_fg_fsr4_note">在 Hexagon NPU 上執行 2x ML 影格生成。無需 Lossless.dll；在支援的遊戲中保持 HUD 清晰。</string>
 </resources>

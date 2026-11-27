@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0, std430) readonly buffer S1Out { uint s1_out[]; };
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D flow_img;
+// Unpacks [1, 144, 240, 4] fp16 flow (in 1/8-res pixels) to 240x135 RGBA16F normalized UV offsets.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= 240 || p.y >= 135) return;
+    uint base = uint(p.y * 240 + p.x) * 2u;
+    vec2 f0 = unpackHalf2x16(s1_out[base + 0u]);
+    vec2 f1 = unpackHalf2x16(s1_out[base + 1u]);
+    if (any(isnan(f0)) || any(isinf(f0))) f0 = vec2(0.0);
+    if (any(isnan(f1)) || any(isinf(f1))) f1 = vec2(0.0);
+    vec4 uv = clamp(vec4(f0.x / 240.0, f0.y / 135.0, f1.x / 240.0, f1.y / 135.0), vec4(-0.5), vec4(0.5));
+    imageStore(flow_img, p, uv);
+}

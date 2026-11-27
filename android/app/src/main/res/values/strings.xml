@@ -1509,4 +1509,9 @@
     <string name="home_moved_title">Updates are moving to a new lead maintainer</string>
     <string name="home_moved_body">The next Banana Native release is built and signed by the new maintainer from now on. It installs once as a new app and receives updates from there. Previous versions keep working. Follow the project page.</string>
     <string name="home_moved_open">Open project page</string>
+    <string name="game_lsfg_on_fsr4">On · FSR 4 (NPU) 2x</string>
+    <string name="game_fg_engine">Engine</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4 (NPU)</string>
+    <string name="game_fg_fsr4_note">2x ML frame generation on Hexagon NPU. No Lossless.dll needed; keeps HUD sharp on supported games.</string>
 </resources>

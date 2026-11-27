@@ -534,7 +534,7 @@ if (nxFsr4Npu) {
             into '1080'
         }
         from(new File(fsr4Root, 'v81')) {
-            include 'nf4_k1h.bin', 'nf4up_k1h.bin'
+            include 'nf4_k1h.bin', 'nf4up_k1h.bin', 'mlfi_s1.bin', 'mlfi_s3.bin'
             into 'v81'
         }
         from(new File(fsr4Root, 'adsp')) {

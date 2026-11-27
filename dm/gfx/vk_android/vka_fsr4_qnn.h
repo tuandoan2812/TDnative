@@ -7,20 +7,40 @@
 #include <stdint.h>
 
 enum {
-    VKA_FSR4_TENSOR_BYTES = 8294400u,
-    VKA_FSR4_AHB_BYTES    = 4u * VKA_FSR4_TENSOR_BYTES,
-    VKA_FSR4_PRESET_PERF  = 0,
-    VKA_FSR4_PRESET_ULTRAPERF = 1,
+    VKA_FSR4_TENSOR_BYTES      = 8294400u,
+    VKA_FSR4_AHB_BYTES         = 4u * VKA_FSR4_TENSOR_BYTES,
+    VKA_FSR4_PRESET_PERF       = 0,
+    VKA_FSR4_PRESET_ULTRAPERF  = 1,
+
+    // FSR 4.0.2 ML frame interpolation (1080p: Stage 1 240x144x6 -> 240x144x4 fp16, Stage 3 480x272x24 -> 480x272x5 fp16)
+    VKA_FSR4_FG_S1_IN_OFF      = 0u,
+    VKA_FSR4_FG_S1_IN_BYTES    = 414720u,
+    VKA_FSR4_FG_S1_OUT_OFF     = 417792u,
+    VKA_FSR4_FG_S1_OUT_BYTES   = 276480u,
+    VKA_FSR4_FG_S3_IN_OFF      = 696320u,
+    VKA_FSR4_FG_S3_IN_BYTES    = 6266880u,
+    VKA_FSR4_FG_S3_OUT_OFF     = 6963200u,
+    VKA_FSR4_FG_S3_OUT_BYTES   = 1305600u,
+    VKA_FSR4_FG_AHB_BYTES      = 8269824u,
+    VKA_FSR4_FG_STAGE_FLOW     = 0,
+    VKA_FSR4_FG_STAGE_FUSE     = 1,
 };
 
 typedef struct vka_fsr4_qnn vka_fsr4_qnn;
+typedef struct vka_fsr4_qnn_fg vka_fsr4_qnn_fg;
 
-vka_fsr4_qnn *vka_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode);
-int           vka_fsr4_qnn_load_preset(vka_fsr4_qnn *q, int preset);
-void         *vka_fsr4_qnn_ahb(const vka_fsr4_qnn *q);
-int           vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q);
-int           vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms);
-void          vka_fsr4_qnn_free(vka_fsr4_qnn *q);
+vka_fsr4_qnn    *vka_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode);
+int              vka_fsr4_qnn_load_preset(vka_fsr4_qnn *q, int preset);
+void            *vka_fsr4_qnn_ahb(const vka_fsr4_qnn *q);
+int              vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q);
+int              vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms);
+void             vka_fsr4_qnn_free(vka_fsr4_qnn *q);
+
+vka_fsr4_qnn_fg *vka_fsr4_qnn_fg_init(const char *fsr4_dir, const char *power_mode);
+void            *vka_fsr4_qnn_fg_ahb(const vka_fsr4_qnn_fg *q);
+int              vka_fsr4_qnn_fg_dmabuf_fd(const vka_fsr4_qnn_fg *q);
+int              vka_fsr4_qnn_fg_exec(vka_fsr4_qnn_fg *q, int stage, double *out_ms);
+void             vka_fsr4_qnn_fg_free(vka_fsr4_qnn_fg *q);
 
 #if defined(__ANDROID__) && defined(NX_FSR4_NPU)
 

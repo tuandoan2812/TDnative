@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D img0;
+layout(set = 0, binding = 1) uniform sampler2D img1;
+layout(set = 0, binding = 2) uniform sampler2D flow_img;
+layout(set = 0, binding = 3) uniform sampler2D mv0_img;
+layout(set = 0, binding = 4) uniform sampler2D mv1_img;
+layout(set = 0, binding = 5) uniform sampler2D w_img;
+layout(set = 0, binding = 6, rgba8) uniform writeonly image2D out_img;
+layout(push_constant) uniform PC { uint W, H, use_gm; } pc;
+// Full-resolution 5-way fusion blend for ML frame interpolation (t = 0.5).
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.W) || p.y >= int(pc.H)) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(float(pc.W), float(pc.H));
+    vec3 rgb0 = texelFetch(img0, p, 0).rgb;
+    vec3 rgb1 = texelFetch(img1, p, 0).rgb;
+    vec4 fl = textureLod(flow_img, uv, 0.0);
+    vec3 ml0 = textureLod(img0, uv + fl.xy, 0.0).rgb;
+    vec3 ml1 = textureLod(img1, uv + fl.zw, 0.0).rgb;
+    vec3 gw0 = rgb0, gw1 = rgb1;
+    float val0 = 0.0, val1 = 0.0;
+    if (pc.use_gm != 0u) {
+        ivec2 q = clamp(ivec2(floor(uv * vec2(960.0, 540.0))), ivec2(0), ivec2(959, 539));
+        vec2 mv0 = texelFetch(mv0_img, q, 0).xy;
+        vec2 mv1 = texelFetch(mv1_img, q, 0).xy;
+        val0 = clamp(textureLod(mv0_img, uv, 0.0).z, 0.0, 1.0);
+        val1 = clamp(textureLod(mv1_img, uv, 0.0).z, 0.0, 1.0);
+        gw0 = textureLod(img0, uv - mv0, 0.0).rgb;
+        gw1 = textureLod(img1, uv - mv1, 0.0).rgb;
+    }
+    vec4 w = textureLod(w_img, uv, 0.0);
+    float w4 = max(0.0, 1.0 - (w.x + w.y + w.z + w.w));
+    vec3 cand0 = mix(gw0, gw1, val1);
+    vec3 cand1 = mix(gw1, gw0, val0);
+    vec3 pred = w.x * cand0 + w.y * cand1 + w.z * ml0 + w.w * ml1 + 0.5 * w4 * (rgb0 + rgb1);
+    imageStore(out_img, p, vec4(clamp(pred, 0.0, 1.0), 1.0));
+}

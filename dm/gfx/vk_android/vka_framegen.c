@@ -9,6 +9,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_fsr4_fg.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,11 +36,17 @@ static void settings_init(void) {
     atomic_compare_exchange_strong(&g_on, &exp, e && atoi(e) ? 1 : 0);
 }
 
+int vka_fg_enabled(void) {
+    settings_init();
+    return atomic_load(&g_on) > 0;
+}
+
 void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct) {
     atomic_store(&g_mult, multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier);
     atomic_store(&g_target, target_rate < 0 ? 0 : target_rate);
     atomic_store(&g_flow, flow_pct <= 0 ? 0 : flow_pct < 25 ? 25 : flow_pct > 100 ? 100 : flow_pct);
-    atomic_store(&g_on, on ? 1 : 0);
+    int nv = on ? 1 : 0;
+    if (atomic_exchange(&g_on, nv) != nv) atomic_fetch_add(&vka_env_gen, 1);
     VLOG("frame generation: %s, x%d, target %d fps, flow %d%%", on ? "on" : "off", atomic_load(&g_mult), atomic_load(&g_target), atomic_load(&g_flow));
 }
 void nxhost_framegen_quality(int quality) {
@@ -54,14 +61,7 @@ int nxhost_framegen_status(char *buf, int n) {
     return st;
 }
 
-#ifndef NX_LSFG
-int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t) {
-    (void)serial; (void)crop; (void)period; (void)fence; (void)format; (void)gen; (void)game_t;
-    settings_init(); *hold = 0; *out_period = 0;
-    if (atomic_load(&g_on) > 0) { atomic_store(&g_state, -1); reason("%s", "not in this build (built without NX_LSFG)"); vka_fps_fg(-1, 1); }
-    return 0;
-}
-#else
+#ifdef NX_LSFG
 enum { NFG = 3 };
 static struct {
     int state;                         // 0 not tried, 1 ready (modules loaded), -1 unavailable
@@ -326,19 +326,7 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
     if (mem) vk.vkFreeMemory(V.dev, mem, NULL);
 }
 
-int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t) {
-    settings_init();
-    *hold = 0; *out_period = 0;
-    // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
-    // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
-    if (vka_hung()) return 0;
-    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
-    if (!on) {
-        if (F.chain) { teardown(); VLOG("frame generation off"); }
-        if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
-        vka_fps_fg(F.state < 0 ? -1 : 0, 1);
-        return 0;
-    }
+static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, int mult, int target, int flow, vka_img **gen, double *hold, double *out_period, double game_t) {
     if (!load()) { vka_fps_fg(-1, 1); return 0; }
     // The game's frame period is never shorter than the host's frame limit allows (hle_fpslock.c): a game that asks for interval 1 (16.7 ms) but is held to 30 fps has two
     // refreshes of a 60 Hz panel a frame, room for one generated frame, and its output rate is 60, not 120. Donkey Kong Bananza's presents ride the host's tick
@@ -559,4 +547,46 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     return (int)ng;
 }
 #endif
+
+int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t) {
+    settings_init();
+    *hold = 0; *out_period = 0;
+    // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
+    // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
+    if (vka_hung()) return 0;
+    int on = atomic_load(&g_on) > 0, mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow);
+    if (!on) {
+#ifdef NX_LSFG
+        if (F.chain) { teardown(); VLOG("frame generation off"); }
+#endif
+        vka_fsr4_fg_teardown();
+        atomic_store(&g_state, 0);
+        reason("%s", "off");
+        vka_fps_fg(0, 1);
+        return 0;
+    }
+    int from_env = 0, eng = vka_fgprof_engine(&from_env);
+    if (eng == VKA_FG_ENG_FSR4) {
+#ifdef NX_LSFG
+        if (F.chain) { teardown(); VLOG("frame generation: switching LSFG -> FSR 4 (NPU)"); }
+#endif
+        int st = 0;
+        char why[256] = "";
+        int ng = vka_fsr4_fg_frame(serial, crop, period, fence, format, mult, target, gen, hold, out_period, game_t, &st, why, sizeof why);
+        atomic_store(&g_state, st);
+        reason("%s", why[0] ? why : (st == 1 ? "generating (FSR 4 NPU 2x)" : "off"));
+        vka_fps_fg(st, ng + 1);
+        return ng;
+    }
+    vka_fsr4_fg_teardown();
+#ifdef NX_LSFG
+    return lsfg_frame(serial, crop, period, fence, format, mult, target, flow, gen, hold, out_period, game_t);
+#else
+    (void)serial; (void)crop; (void)period; (void)fence; (void)format; (void)mult; (void)target; (void)flow; (void)gen; (void)game_t;
+    atomic_store(&g_state, -1);
+    reason("%s", "not in this build (built without NX_LSFG)");
+    vka_fps_fg(-1, 1);
+    return 0;
+#endif
+}
 #endif

@@ -445,8 +445,9 @@ int vka_dlss_fsr4(VkCommandBuffer *cbp, vka_img *src, VkFormat sfmt, vka_img *ds
 int vka_dlss_run(VkCommandBuffer cb, const p_dlss *o, int mode, vka_img *s, uint32_t sl, VkFormat sfmt, int sx, int sy, int iw, int ih, vka_img *d, uint32_t dl, int enc, int dx, int dy, int ow, int oh);
 // vka_fgui.c
 int vka_fgui_on(void); void vka_fgui_draw(uint64_t fkey, vka_img *c0); void vka_fgui_tex(uint64_t key, int tid); void vka_fgui_pass_end(VkCommandBuffer cb);
-typedef struct { VkImage pre, layer; VkImageView pre_v, layer_v, mv_v; uint32_t w, h, mw, mh; float mvs[2]; uint64_t sfence, pre_serial, layer_serial, op_q; int has_ui, has_mv; } vka_fgui_frame;
-int vka_fgui_take(uint64_t serial, vka_fgui_frame *u); int vka_fgui_layer(void); int vka_fgui_cut(void); void vka_fgui_dlss(VkCommandBuffer cb, vka_img *m, int iw, int ih, const float *scale);
+typedef struct { VkImage pre, layer; VkImageView pre_v, layer_v, mv_v, depth_v; uint32_t w, h, mw, mh, dw, dh; float mvs[2]; uint64_t sfence, pre_serial, layer_serial, op_q; int has_ui, has_mv, has_depth, depth_inv; } vka_fgui_frame;
+int vka_fgui_take(uint64_t serial, vka_fgui_frame *u); int vka_fgui_layer(void); int vka_fgui_cut(void); int vka_fgui_need_mv(void);
+void vka_fgui_dlss(VkCommandBuffer cb, vka_img *m, vka_img *z, int iw, int ih, const float *scale, uint32_t flags);
 int vka_fgui_post(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, const VkImageView *gen, size_t ng, uint32_t w, uint32_t h, const vka_fgui_frame *u, int layer, int force, int dlss_change, uint64_t count);
 void vka_fgui_post_done(unsigned k); void vka_fgui_post_reset(void);
 void vka_fgui_note_present(uint64_t serial); void vka_fgui_t2t(const vka_img *s, const vka_img *d, int sx, int sy, int dx, int dy, int w, int h, uint32_t flags, const char *path);
@@ -454,10 +455,12 @@ void vka_fgui_pass_begin(uint64_t c0_serial, uint32_t w, uint32_t h); void vka_f
 int vka_fgui_cutpass(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, uint32_t w, uint32_t h, const vka_fgui_frame *u, int dlss_change, uint64_t count, VkBuffer *rb, VkDeviceSize *roff);
 VkImageView vka_fgui_view(VkImage img);
 // vka_fgprof.c: the frame generator's per-game profile (game.tsv fg_* rows over the core defaults) and the engine choice
+enum { VKA_FG_ENG_LSFG = 0, VKA_FG_ENG_MV = 1, VKA_FG_ENG_FSR4 = 2 };
 typedef struct { int mv; uint64_t ui_pre, ui_layer; unsigned features; double ratio, tol, edge, cut_res, cut_corr, cut_mv; int fill, soft, uisr, uissupr, uisinteg, uispass, uisguard; } vka_fgprof;
 enum { VKA_FGF_UIFLOW = 1, VKA_FGF_UIGATE = 2, VKA_FGF_STATIC = 4, VKA_FGF_STATICZ = 8, VKA_FGF_BOTHFAR = 16, VKA_FGF_DITHER = 32, VKA_FGF_CUT = 64, VKA_FGF_UIPICK = 128, VKA_FGF_UICONS = 256,
        VKA_FGF_UISMALL = 512, VKA_FGF_UICAP = 1024, VKA_FGF_UISPLIT = 2048 };
 const vka_fgprof *vka_fgprof_get(void); int vka_fgprof_engine(int *from_env), vka_fgprof_fallback(void);   // fallback: Native FG picked, LSFG runs (no fg_mv row)
+int vka_fg_enabled(void);   // vka_framegen.c: whether frame generation is currently turned on
 int vka_dlss_scale(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);   // a scaled copy, sRGB-encoded with enc
 int vka_dlss_scale_alpha(VkCommandBuffer cb, VkImageView in, int sx, int sy, int iw, int ih, uint32_t tw, uint32_t th, VkImageView alpha_in, float jx, float jy, int aw, int ah, uint32_t atw, uint32_t ath, vka_img *d, uint32_t dl, int dx, int dy, int ow, int oh, int enc);
 int vka_dlss_ready(void);   // the stand-in's pipelines are made (vka_dlss_scale can run)

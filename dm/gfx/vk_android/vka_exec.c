@@ -1488,18 +1488,25 @@ static void dlss_eval(const p_dlss *o) {
         vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
         if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1]) {
             if (mode == 5 && vka_dlss_fsr4(&g_cb, s, sfmt, d, enc, z, m, &f, o->pre_exposure)) {
-                vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
+                vka_fgui_dlss(g_cb, m, z, o->iw, o->ih, o->mv, o->flags);   // the motion vectors / depth for DM_FG_CUT and FSR 4 FG (vka_fgui.c)
                 vka_img_written(d); g_stat_ops++; return;
             }
             if (!g_cb) return;
             if (vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) {
-                vka_fgui_dlss(g_cb, m, o->iw, o->ih, o->mv);   // the motion vectors for DM_FG_CUT (vka_fgui.c)
+                vka_fgui_dlss(g_cb, m, z, o->iw, o->ih, o->mv, o->flags);   // the motion vectors / depth for DM_FG_CUT and FSR 4 FG (vka_fgui.c)
                 vka_img_written(d); g_stat_ops++; return;
             }
         }
         mode = 2;
     }
-    if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh)) { vka_img_written(d); g_stat_ops++; return; }
+    if (mode >= 2 && vka_dlss_run(g_cb, o, mode, s, sl, sfmt, sx, sy, iw, ih, d, dl, enc, dx, dy, ow, oh)) {
+        if (vka_fgui_need_mv() && o->tex[DLSS_MOTION] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1]) {
+            vka_img *m = vka_tex_get(o->tex[DLSS_MOTION], g_cb);
+            vka_img *z = (o->tex[DLSS_DEPTH] && !o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1]) ? vka_tex_get(o->tex[DLSS_DEPTH], g_cb) : NULL;
+            if (m) vka_fgui_dlss(g_cb, m, z, o->iw, o->ih, o->mv, o->flags);
+        }
+        vka_img_written(d); g_stat_ops++; return;
+    }
     if (in_srgb != enc) {   // the bilinear scale through the decoding view, encoded for an sRGB output: a blit would carry one texture's encoding into the other
         VkImageView v = (s->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && s->samples == 1 && !s->f.kind ? vka_view(s, sfmt ? sfmt : s->f.view, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, sl, 1, 0, 1, NULL) : VK_NULL_HANDLE;
         uint32_t tw = s->w >> sl ? s->w >> sl : 1, th = s->h >> sl ? s->h >> sl : 1;

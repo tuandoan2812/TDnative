@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D depth_in;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D depth_out;
+layout(push_constant) uniform PC { uint W, H; } pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.W) || p.y >= int(pc.H)) return;
+    float d = texelFetch(depth_in, p, 0).r;
+    imageStore(depth_out, p, vec4(d, 0.0, 0.0, 0.0));
+}

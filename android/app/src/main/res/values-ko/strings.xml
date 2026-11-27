@@ -1418,4 +1418,9 @@
     <string name="home_moved_title">업데이트가 새 총괄 관리자에게 이전됩니다</string>
     <string name="home_moved_body">다음 Banana Native 릴리스는 앞으로 새 관리자가 빌드하고 서명합니다. 새 앱으로 한 번 설치하면 이후 업데이트를 그곳에서 받습니다. 이전 버전은 계속 작동합니다. 프로젝트 페이지를 확인하세요.</string>
     <string name="home_moved_open">프로젝트 페이지 열기</string>
+    <string name="game_lsfg_on_fsr4">켬 · FSR 4 (NPU) 2x</string>
+    <string name="game_fg_engine">엔진</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4 (NPU)</string>
+    <string name="game_fg_fsr4_note">Hexagon NPU에서 2x ML 프레임 생성을 실행합니다. Lossless.dll이 필요 없으며 지원 게임에서 HUD를 선명하게 유지합니다.</string>
 </resources>

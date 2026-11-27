@@ -427,7 +427,7 @@ final class GameSettings {
             full.says(Tx.s(R.string.game_normal_speed_when_the_frame), Tx.s(R.string.game_slows_down_with_the_frame));
             speed.add(full);
         }
-        if (BuildConfig.NX_LSFG)   // frame generation: this game's own settings, else Settings' (the in-game panel writes the game's own)
+        if (Lsfg.available(a))   // frame generation: this game's own settings, else Settings' (the in-game panel writes the game's own)
             speed.add(new Ui.Setting(a, "✨", Tx.s(R.string.settings_frame_generation), v -> frameGen(a, g, again)).value(ownLabel(Lsfg.own(a, id), Lsfg.label(a, id))).chevron(a));
         if (Prefs.drsGame(id) && !simple)   // the host's dynamic resolution slider: testers only for a game with Resolution presets (Quality is the game's own dynamic resolution)
             speed.add(track(recRows, Recommend.DRS, new Ui.Setting(a, "📏", Tx.s(R.string.common_dynamic_resolution), v -> drs(a, g, again)).value(drsValue(Prefs.drs(a, id))).chevron(a)));
@@ -1028,7 +1028,7 @@ final class GameSettings {
     private static void frameGen(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;
         ownSheet(a, g, Tx.s(R.string.settings_frame_generation), Lsfg.own(a, id), Lsfg.label(a, null),
-                 box -> Lsfg.rows(a, box, Lsfg.find(a) != null ? "" : Tx.s(R.string.game_put_dll_in_documents), () -> {}, id), () -> Lsfg.ownClear(a, id), done);
+                 box -> Lsfg.rows(a, box, BuildConfig.NX_LSFG && Lsfg.find(a) == null ? Tx.s(R.string.game_put_dll_in_documents) : "", () -> {}, id), () -> Lsfg.ownClear(a, id), done);
     }
     private static void overlay(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;

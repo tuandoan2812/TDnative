@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D src_mv;
+layout(set = 0, binding = 1, std430) readonly buffer SrcD { uint src_d[]; };
+layout(set = 0, binding = 2, std430) readonly buffer DstD { uint dst_d[]; };
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst_mv;
+layout(push_constant) uniform PC { float pos_scale, val_scale; } pc;
+// Pass 2 of 2-pass 32-bit atomicMax forward MV splatting at 960x540.
+void main() {
+    uvec2 q = gl_GlobalInvocationID.xy;
+    if (q.x >= 960u || q.y >= 540u) return;
+    uint key = src_d[q.y * 960u + q.x];
+    if (key == 0u) return;
+    vec4 m = texelFetch(src_mv, ivec2(q), 0);
+    if (m.z < 0.5) return;
+    vec2 dst_f = vec2(q) + 0.5 + m.xy * pc.pos_scale * vec2(960.0, 540.0);
+    if (dst_f.x < 0.0 || dst_f.y < 0.0 || dst_f.x >= 960.0 || dst_f.y >= 540.0) return;
+    ivec2 base = ivec2(floor(dst_f - 0.5));
+    vec4 out_v = vec4(m.xy * pc.val_scale, 1.0, 0.0);
+    for (int dy = 0; dy <= 1; dy++) {
+        for (int dx = 0; dx <= 1; dx++) {
+            ivec2 dp = base + ivec2(dx, dy);
+            if (dp.x >= 0 && dp.y >= 0 && dp.x < 960 && dp.y < 540 && dst_d[uint(dp.y) * 960u + uint(dp.x)] == key) {
+                imageStore(dst_mv, dp, out_v);
+            }
+        }
+    }
+}

@@ -1,5 +1,5 @@
 // Clean-room C implementation of Qualcomm QNN HTP v81 runtime management and zero-copy
-// AHardwareBuffer/dmabuf shared tensor binding for FSR 4.1.1 INT8 neural passes.
+// AHardwareBuffer/dmabuf shared tensor binding for FSR 4 neural passes (SR + ML Frame Gen).
 #include "vka.h"
 #include "vka_fsr4_qnn.h"
 
@@ -29,23 +29,13 @@ typedef Qnn_ErrorHandle_t (*pfn_qnn_get_providers)(const QnnInterface_t ***list,
 typedef Qnn_ErrorHandle_t (*pfn_qnn_sys_get_providers)(const QnnSystemInterface_t ***list, uint32_t *n);
 typedef const fsr4_native_handle *(*pfn_ahb_get_native_handle)(const AHardwareBuffer *buf);
 
+// Shared process-wide QNN HTP v81 runtime (one unsigned PD, one backend/device, one perf vote)
+// so FSR 4 Super Resolution (vk-replay thread) and FSR 4 ML Frame Gen (vk-present thread)
+// can execute concurrently without double-initializing Hexagon FastRPC.
 typedef struct {
-    int ready;
-    Qnn_ContextHandle_t ctx;
-    Qnn_GraphHandle_t graph;
-    Qnn_Tensor_t in_t[2], out_t[2];
-    Qnn_MemHandle_t in_mh[2], out_mh[2];
-    char *names[4];
-    uint32_t *dims[4];
-    uint8_t *dyns[4];
-    void *qextra[4];
-} qnn_preset;
-
-struct vka_fsr4_qnn {
-    pthread_mutex_t mu;
-    char dir[512];
+    int refs;
     char power_mode[32];
-    void *lib_cdsp, *lib_sys, *lib_htp, *lib_nativewin;
+    void *lib_cdsp, *lib_sys, *lib_htp;
     const QnnSystemInterface_ImplV1_11_t *S;
     const QnnInterface_ImplV2_36_t *Q;
     Qnn_LogHandle_t logger;
@@ -54,11 +44,47 @@ struct vka_fsr4_qnn {
     const QnnHtpDevice_PerfInfrastructure_t *perf;
     uint32_t power_id;
     int has_power_id;
+    size_t dline;
+} qnn_rt;
+
+static pthread_mutex_t g_rt_mu = PTHREAD_MUTEX_INITIALIZER;
+static qnn_rt g_rt;
+
+typedef struct {
     AHardwareBuffer *ahb;
+    void *lib_nativewin;
     int dmabuf_fd;
     uint8_t *mapped;
+    size_t bytes;
+} qnn_ahb;
+
+typedef struct {
+    int ready;
+    int nslots;
+    Qnn_ContextHandle_t ctx;
+    Qnn_GraphHandle_t graph;
+    Qnn_Tensor_t in_t[2], out_t[2];
+    Qnn_MemHandle_t in_mh[2], out_mh[2];
+    char *names[4];
+    uint32_t *dims[4];
+    uint8_t *dyns[4];
+    void *qextra[4];
+} qnn_graph;
+
+struct vka_fsr4_qnn {
+    char dir[512];
+    int has_rt;
     size_t dline;
-    qnn_preset presets[2];
+    qnn_ahb buf;
+    qnn_graph presets[2];
+};
+
+struct vka_fsr4_qnn_fg {
+    char dir[512];
+    int has_rt;
+    size_t dline;
+    qnn_ahb buf;
+    qnn_graph stages[2];
 };
 
 static double mono_ms(void) {
@@ -90,12 +116,16 @@ static void civac_range(const void *ptr, size_t bytes, size_t line) {
 #endif
 }
 
+static int qnn_log_verbose(void) {
+    const char *e1 = getenv("DM_VK_FSR4_LOG");
+    const char *e2 = getenv("DM_VK_FSR4_FG_LOG");
+    return (e1 && atoi(e1) >= 2) || (e2 && atoi(e2) >= 2);
+}
+
 static void qnn_log_cb(const char *fmt, uint32_t level, uint64_t ts, va_list args) {
     (void)ts;
     if (!fmt) return;
-    const char *env = getenv("DM_VK_FSR4_LOG");
-    int verbose = env && atoi(env);
-    if (level > QNN_LOG_LEVEL_WARN && !verbose) return;
+    if (level > QNN_LOG_LEVEL_WARN && !qnn_log_verbose()) return;
     char msg[512];
     vsnprintf(msg, sizeof msg, fmt, args);
     size_t n = strlen(msg);
@@ -115,10 +145,10 @@ static void ensure_adsp_path(const char *fsr4_dir) {
     setenv("ADSP_LIBRARY_PATH", next, 1);
 }
 
-static void request_unsigned_pd(vka_fsr4_qnn *q) {
-    q->lib_cdsp = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL);
-    if (!q->lib_cdsp) return;
-    pfn_remote_handle_control ctl = (pfn_remote_handle_control)dlsym(q->lib_cdsp, "remote_handle_control");
+static void request_unsigned_pd(qnn_rt *rt) {
+    rt->lib_cdsp = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL);
+    if (!rt->lib_cdsp) return;
+    pfn_remote_handle_control ctl = (pfn_remote_handle_control)dlsym(rt->lib_cdsp, "remote_handle_control");
     if (!ctl) return;
     struct {
         uint32_t domain;
@@ -128,14 +158,14 @@ static void request_unsigned_pd(vka_fsr4_qnn *q) {
     if (rc != 0) VLOG("FSR4 NPU: remote_handle_control unsigned PD returned %d (continuing)", rc);
 }
 
-static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
+static int extract_ahb_dmabuf(qnn_ahb *b, uint64_t min_bytes) {
     pfn_ahb_get_native_handle get_nh = (pfn_ahb_get_native_handle)dlsym(RTLD_DEFAULT, "AHardwareBuffer_getNativeHandle");
     if (!get_nh) {
-        q->lib_nativewin = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
-        if (q->lib_nativewin) get_nh = (pfn_ahb_get_native_handle)dlsym(q->lib_nativewin, "AHardwareBuffer_getNativeHandle");
+        b->lib_nativewin = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
+        if (b->lib_nativewin) get_nh = (pfn_ahb_get_native_handle)dlsym(b->lib_nativewin, "AHardwareBuffer_getNativeHandle");
     }
     if (get_nh) {
-        const fsr4_native_handle *nh = get_nh(q->ahb);
+        const fsr4_native_handle *nh = get_nh(b->ahb);
         if (nh && nh->numFds > 0 && nh->numFds <= 32) {
             for (int i = 0; i < nh->numFds; i++) {
                 int f = nh->data[i];
@@ -151,7 +181,7 @@ static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
     }
     int sv[2] = {-1, -1};
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
-    int s = AHardwareBuffer_sendHandleToUnixSocket(q->ahb, sv[0]);
+    int s = AHardwareBuffer_sendHandleToUnixSocket(b->ahb, sv[0]);
     if (s != 0) { close(sv[0]); close(sv[1]); return -1; }
     char payload[256], cbuf[CMSG_SPACE(sizeof(int) * 16)];
     struct iovec iov = {payload, sizeof payload};
@@ -181,14 +211,58 @@ static int extract_ahb_dmabuf(vka_fsr4_qnn *q, uint64_t min_bytes) {
     return out_fd;
 }
 
-static int apply_power_profile(vka_fsr4_qnn *q, const char *mode) {
+static void qnn_ahb_free(qnn_ahb *b) {
+    if (b->mapped) { munmap(b->mapped, b->bytes); b->mapped = NULL; }
+    if (b->dmabuf_fd >= 0) { close(b->dmabuf_fd); b->dmabuf_fd = -1; }
+    if (b->ahb) { AHardwareBuffer_release(b->ahb); b->ahb = NULL; }
+    if (b->lib_nativewin) { dlclose(b->lib_nativewin); b->lib_nativewin = NULL; }
+    b->bytes = 0;
+}
+
+static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline, const char *tag) {
+    memset(b, 0, sizeof *b);
+    b->dmabuf_fd = -1;
+    b->bytes = bytes;
+
+    AHardwareBuffer_Desc desc;
+    memset(&desc, 0, sizeof desc);
+    desc.width = (uint32_t)bytes;
+    desc.height = 1;
+    desc.layers = 1;
+    desc.format = AHARDWAREBUFFER_FORMAT_BLOB;
+    desc.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | (1ULL << 24);
+    if (AHardwareBuffer_allocate(&desc, &b->ahb) != 0 || !b->ahb) {
+        VRED_ONCE("%s: AHardwareBuffer_allocate(%zu B) failed", tag, bytes);
+        qnn_ahb_free(b);
+        return 0;
+    }
+
+    b->dmabuf_fd = extract_ahb_dmabuf(b, (uint64_t)bytes);
+    if (b->dmabuf_fd < 0) {
+        VRED_ONCE("%s: failed to extract AHardwareBuffer dmabuf fd", tag);
+        qnn_ahb_free(b);
+        return 0;
+    }
+    void *mp = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, b->dmabuf_fd, 0);
+    if (mp == MAP_FAILED) {
+        VRED_ONCE("%s: mmap dmabuf failed errno=%d", tag, errno);
+        qnn_ahb_free(b);
+        return 0;
+    }
+    b->mapped = (uint8_t *)mp;
+    memset(b->mapped, 0, bytes);
+    civac_range(b->mapped, bytes, dline);
+    return 1;
+}
+
+static int apply_power_profile(qnn_rt *rt, const char *mode) {
     const QnnHtpDevice_Infrastructure_t *infra = NULL;
-    if (!q->Q->deviceGetInfrastructure || q->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
+    if (!rt->Q->deviceGetInfrastructure || rt->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
         return -1;
-    q->perf = &infra->perfInfra;
-    if (!q->perf->createPowerConfigId || !q->perf->setPowerConfig) return -1;
-    if (q->perf->createPowerConfigId(0, 0, &q->power_id) != QNN_SUCCESS_CODE) return -1;
-    q->has_power_id = 1;
+    rt->perf = &infra->perfInfra;
+    if (!rt->perf->createPowerConfigId || !rt->perf->setPowerConfig) return -1;
+    if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
+    rt->has_power_id = 1;
 
     uint32_t corner = QNN_HTP_VCORNER_TURBO, hmx_corner = QNN_HTP_EXP_VCORNER_TUR;
     if (mode && !strcmp(mode, "burst")) {
@@ -204,7 +278,7 @@ static int apply_power_profile(vka_fsr4_qnn *q, const char *mode) {
     QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx;
     memset(&dcvs, 0, sizeof dcvs);
     dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
-    dcvs.dcvsV3Config.contextId = q->power_id;
+    dcvs.dcvsV3Config.contextId = rt->power_id;
     dcvs.dcvsV3Config.setDcvsEnable = 1;
     dcvs.dcvsV3Config.dcvsEnable = 1;
     dcvs.dcvsV3Config.powerMode = QNN_HTP_POWERMODE_PERF;
@@ -238,11 +312,134 @@ static int apply_power_profile(vka_fsr4_qnn *q, const char *mode) {
     hmx.hmxV2Config.hmxPerfMode = QNN_HTP_CLK_PERF_HIGH;
 
     const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &lat, &poll, &hmx, NULL};
-    if (q->perf->setPowerConfig(q->power_id, cfgs) != QNN_SUCCESS_CODE) {
+    if (rt->perf->setPowerConfig(rt->power_id, cfgs) != QNN_SUCCESS_CODE) {
         const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs3[] = {&dcvs, &lat, &poll, NULL};
-        if (q->perf->setPowerConfig(q->power_id, cfgs3) != QNN_SUCCESS_CODE) return -1;
+        if (rt->perf->setPowerConfig(rt->power_id, cfgs3) != QNN_SUCCESS_CODE) return -1;
     }
     return 0;
+}
+
+static void rt_teardown_locked(void) {
+    qnn_rt *rt = &g_rt;
+    if (rt->has_power_id && rt->perf) {
+        QnnHtpPerfInfrastructure_PowerConfig_t dcvs, hmx;
+        memset(&dcvs, 0, sizeof dcvs);
+        dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
+        dcvs.dcvsV3Config.contextId = rt->power_id;
+        dcvs.dcvsV3Config.setDcvsEnable = 1;
+        dcvs.dcvsV3Config.setSleepLatency = 1;
+        dcvs.dcvsV3Config.setSleepDisable = 1;
+        dcvs.dcvsV3Config.setBusParams = 1;
+        dcvs.dcvsV3Config.busVoltageCornerMin = QNN_HTP_VCORNER_DISABLE;
+        dcvs.dcvsV3Config.busVoltageCornerTarget = QNN_HTP_VCORNER_DISABLE;
+        dcvs.dcvsV3Config.busVoltageCornerMax = QNN_HTP_VCORNER_DISABLE;
+        dcvs.dcvsV3Config.setCoreParams = 1;
+        dcvs.dcvsV3Config.coreVoltageCornerMin = QNN_HTP_VCORNER_DISABLE;
+        dcvs.dcvsV3Config.coreVoltageCornerTarget = QNN_HTP_VCORNER_DISABLE;
+        dcvs.dcvsV3Config.coreVoltageCornerMax = QNN_HTP_VCORNER_DISABLE;
+        memset(&hmx, 0, sizeof hmx);
+        hmx.option = QNN_HTP_POWER_OPT_HMX_V2;
+        hmx.hmxV2Config.hmxVoltageCornerMin = QNN_HTP_EXP_VCORNER_DISABLE;
+        hmx.hmxV2Config.hmxVoltageCornerTarget = QNN_HTP_EXP_VCORNER_DISABLE;
+        hmx.hmxV2Config.hmxVoltageCornerMax = QNN_HTP_EXP_VCORNER_DISABLE;
+        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &hmx, NULL};
+        if (rt->perf->setPowerConfig) rt->perf->setPowerConfig(rt->power_id, cfgs);
+        if (rt->perf->destroyPowerConfigId) rt->perf->destroyPowerConfigId(rt->power_id);
+        rt->has_power_id = 0;
+    }
+    if (rt->device && rt->Q && rt->Q->deviceFree) rt->Q->deviceFree(rt->device);
+    if (rt->backend && rt->Q && rt->Q->backendFree) rt->Q->backendFree(rt->backend);
+    if (rt->logger && rt->Q && rt->Q->logFree) rt->Q->logFree(rt->logger);
+    if (rt->lib_htp) dlclose(rt->lib_htp);
+    if (rt->lib_sys) dlclose(rt->lib_sys);
+    if (rt->lib_cdsp) dlclose(rt->lib_cdsp);
+    memset(rt, 0, sizeof *rt);
+}
+
+static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
+    if (g_rt.refs > 0) {
+        g_rt.refs++;
+        return 1;
+    }
+    memset(&g_rt, 0, sizeof g_rt);
+    g_rt.dline = query_dcache_line();
+    snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
+
+    ensure_adsp_path(fsr4_dir);
+    request_unsigned_pd(&g_rt);
+
+    g_rt.lib_sys = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL);
+    g_rt.lib_htp = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
+    if (!g_rt.lib_sys || !g_rt.lib_htp) {
+        VRED_ONCE("FSR4 NPU: dlopen QNN failed: %s", dlerror());
+        rt_teardown_locked();
+        return 0;
+    }
+
+    pfn_qnn_sys_get_providers sys_gp = (pfn_qnn_sys_get_providers)dlsym(g_rt.lib_sys, "QnnSystemInterface_getProviders");
+    pfn_qnn_get_providers qnn_gp = (pfn_qnn_get_providers)dlsym(g_rt.lib_htp, "QnnInterface_getProviders");
+    const QnnSystemInterface_t **slist = NULL;
+    const QnnInterface_t **qlist = NULL;
+    uint32_t nsys = 0, nqnn = 0;
+    if (!sys_gp || !qnn_gp || sys_gp(&slist, &nsys) != QNN_SUCCESS_CODE || qnn_gp(&qlist, &nqnn) != QNN_SUCCESS_CODE) {
+        VRED_ONCE("FSR4 NPU: QNN provider discovery failed");
+        rt_teardown_locked();
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < nsys; i++) {
+        if (slist[i] && slist[i]->systemApiVersion.major == 1) { g_rt.S = &slist[i]->v1_11; break; }
+    }
+    for (uint32_t i = 0; i < nqnn; i++) {
+        if (qlist[i] && qlist[i]->apiVersion.coreApiVersion.major == 2) { g_rt.Q = &qlist[i]->v2_36; break; }
+    }
+    if (!g_rt.S || !g_rt.Q || !g_rt.S->systemContextCreate || !g_rt.S->systemContextGetBinaryInfo || !g_rt.S->systemContextFree ||
+        !g_rt.Q->backendCreate || !g_rt.Q->deviceCreate || !g_rt.Q->contextCreateFromBinary ||
+        !g_rt.Q->graphRetrieve || !g_rt.Q->graphExecute || !g_rt.Q->memRegister) {
+        VRED_ONCE("FSR4 NPU: missing required QNN interface functions");
+        rt_teardown_locked();
+        return 0;
+    }
+
+    if (g_rt.Q->logCreate) {
+        uint32_t qll = qnn_log_verbose() ? QNN_LOG_LEVEL_INFO : QNN_LOG_LEVEL_WARN;
+        g_rt.Q->logCreate(qnn_log_cb, qll, &g_rt.logger);
+    }
+    if (g_rt.Q->backendCreate(g_rt.logger, NULL, &g_rt.backend) != QNN_SUCCESS_CODE || !g_rt.backend) {
+        VRED_ONCE("FSR4 NPU: backendCreate failed");
+        rt_teardown_locked();
+        return 0;
+    }
+
+    QnnHtpDevice_CustomConfig_t pd_cfg;
+    memset(&pd_cfg, 0, sizeof pd_cfg);
+    pd_cfg.option = QNN_HTP_DEVICE_CONFIG_OPTION_SIGNEDPD;
+    pd_cfg.useSignedProcessDomain.deviceId = 0;
+    pd_cfg.useSignedProcessDomain.useSignedProcessDomain = false;
+    QnnDevice_Config_t dev_cfg;
+    memset(&dev_cfg, 0, sizeof dev_cfg);
+    dev_cfg.option = QNN_DEVICE_CONFIG_OPTION_CUSTOM;
+    dev_cfg.customConfig = &pd_cfg;
+    const QnnDevice_Config_t *dev_cfgs[] = {&dev_cfg, NULL};
+    Qnn_ErrorHandle_t de = g_rt.Q->deviceCreate(g_rt.logger, dev_cfgs, &g_rt.device);
+    if (de != QNN_SUCCESS_CODE || !g_rt.device) {
+        VRED_ONCE("FSR4 NPU: deviceCreate failed rc=0x%llx", (unsigned long long)de);
+        rt_teardown_locked();
+        return 0;
+    }
+
+    if (apply_power_profile(&g_rt, g_rt.power_mode) == 0)
+        VLOG("FSR4 NPU: HTP v81 runtime initialized (power=%s)", g_rt.power_mode);
+    else
+        VLOG("FSR4 NPU: HTP v81 runtime initialized without perf vote");
+
+    g_rt.refs = 1;
+    return 1;
+}
+
+static void rt_release_locked(void) {
+    if (g_rt.refs <= 0) return;
+    if (--g_rt.refs == 0) rt_teardown_locked();
 }
 
 static uint8_t *read_bin_file(const char *path, size_t *out_sz) {
@@ -327,48 +524,47 @@ static int clone_tensor(const Qnn_Tensor_t *src, Qnn_Tensor_t *dst, char **name_
     return 1;
 }
 
-static void preset_unload(vka_fsr4_qnn *q, int idx) {
-    qnn_preset *p = &q->presets[idx];
+static void graph_unload_locked(qnn_graph *g) {
     for (int s = 0; s < 2; s++) {
-        if (p->in_mh[s]) { if (q->Q && q->Q->memDeRegister) q->Q->memDeRegister(&p->in_mh[s], 1); p->in_mh[s] = NULL; }
-        if (p->out_mh[s]) { if (q->Q && q->Q->memDeRegister) q->Q->memDeRegister(&p->out_mh[s], 1); p->out_mh[s] = NULL; }
+        if (g->in_mh[s]) { if (g_rt.Q && g_rt.Q->memDeRegister) g_rt.Q->memDeRegister(&g->in_mh[s], 1); g->in_mh[s] = NULL; }
+        if (g->out_mh[s]) { if (g_rt.Q && g_rt.Q->memDeRegister) g_rt.Q->memDeRegister(&g->out_mh[s], 1); g->out_mh[s] = NULL; }
     }
-    if (p->ctx) { if (q->Q && q->Q->contextFree) q->Q->contextFree(p->ctx, NULL); p->ctx = NULL; }
+    if (g->ctx) { if (g_rt.Q && g_rt.Q->contextFree) g_rt.Q->contextFree(g->ctx, NULL); g->ctx = NULL; }
     for (int k = 0; k < 4; k++) {
-        free(p->names[k]); p->names[k] = NULL;
-        free(p->dims[k]); p->dims[k] = NULL;
-        free(p->dyns[k]); p->dyns[k] = NULL;
-        free(p->qextra[k]); p->qextra[k] = NULL;
+        free(g->names[k]); g->names[k] = NULL;
+        free(g->dims[k]); g->dims[k] = NULL;
+        free(g->dyns[k]); g->dyns[k] = NULL;
+        free(g->qextra[k]); g->qextra[k] = NULL;
     }
-    p->graph = NULL;
-    p->ready = 0;
+    g->graph = NULL;
+    g->nslots = 0;
+    g->ready = 0;
 }
 
-static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
-    if (preset < 0 || preset > 1) return 0;
-    qnn_preset *p = &q->presets[preset];
-    if (p->ready) return 1;
+static int graph_load_locked(qnn_graph *g, const char *dir, const char *file, const qnn_ahb *buf,
+                             int nslots, const uint64_t *in_offs, const uint64_t *out_offs, const char *tag) {
+    if (g->ready) return 1;
+    if (nslots < 1 || nslots > 2) return 0;
 
-    const char *file = (preset == VKA_FSR4_PRESET_ULTRAPERF) ? "v81/nf4up_k1h.bin" : "v81/nf4_k1h.bin";
     char path[600];
-    snprintf(path, sizeof path, "%s/%s", q->dir, file);
+    snprintf(path, sizeof path, "%s/%s", dir, file);
     size_t bin_sz = 0;
     uint8_t *bin = read_bin_file(path, &bin_sz);
     if (!bin) {
-        VRED_ONCE("FSR4 NPU: cannot read graph binary %s", path);
+        VRED_ONCE("%s: cannot read graph binary %s", tag, path);
         return 0;
     }
 
     QnnSystemContext_Handle_t sys_ctx = NULL;
-    if (q->S->systemContextCreate(&sys_ctx) != QNN_SUCCESS_CODE || !sys_ctx) {
+    if (g_rt.S->systemContextCreate(&sys_ctx) != QNN_SUCCESS_CODE || !sys_ctx) {
         free(bin);
         return 0;
     }
 
     const QnnSystemContext_BinaryInfo_t *bi = NULL;
     Qnn_ContextBinarySize_t bi_sz = 0;
-    if (q->S->systemContextGetBinaryInfo(sys_ctx, bin, (uint64_t)bin_sz, &bi, &bi_sz) != QNN_SUCCESS_CODE || !bi) {
-        q->S->systemContextFree(sys_ctx);
+    if (g_rt.S->systemContextGetBinaryInfo(sys_ctx, bin, (uint64_t)bin_sz, &bi, &bi_sz) != QNN_SUCCESS_CODE || !bi) {
+        g_rt.S->systemContextFree(sys_ctx);
         free(bin);
         return 0;
     }
@@ -379,7 +575,7 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
     else if (bi->version == 2) { ngraphs = bi->contextBinaryInfoV2.numGraphs; graphs = bi->contextBinaryInfoV2.graphs; }
     else if (bi->version == 3) { ngraphs = bi->contextBinaryInfoV3.numGraphs; graphs = bi->contextBinaryInfoV3.graphs; }
     if (!ngraphs || !graphs) {
-        q->S->systemContextFree(sys_ctx);
+        g_rt.S->systemContextFree(sys_ctx);
         free(bin);
         return 0;
     }
@@ -401,7 +597,7 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
         nout = graphs[0].graphInfoV3.numGraphOutputs; gout = graphs[0].graphInfoV3.graphOutputs;
     }
     if (!gname || nin < 1 || nout < 1 || !gin || !gout) {
-        q->S->systemContextFree(sys_ctx);
+        g_rt.S->systemContextFree(sys_ctx);
         free(bin);
         return 0;
     }
@@ -409,36 +605,34 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
     char gname_copy[256];
     snprintf(gname_copy, sizeof gname_copy, "%s", gname);
 
-    for (int s = 0; s < 2; s++) {
-        if (!clone_tensor(&gin[0], &p->in_t[s], &p->names[s], &p->dims[s], &p->dyns[s], &p->qextra[s]) ||
-            !clone_tensor(&gout[0], &p->out_t[s], &p->names[2 + s], &p->dims[2 + s], &p->dyns[2 + s], &p->qextra[2 + s])) {
-            q->S->systemContextFree(sys_ctx);
+    for (int s = 0; s < nslots; s++) {
+        if (!clone_tensor(&gin[0], &g->in_t[s], &g->names[s], &g->dims[s], &g->dyns[s], &g->qextra[s]) ||
+            !clone_tensor(&gout[0], &g->out_t[s], &g->names[2 + s], &g->dims[2 + s], &g->dyns[2 + s], &g->qextra[2 + s])) {
+            g_rt.S->systemContextFree(sys_ctx);
             free(bin);
-            preset_unload(q, preset);
+            graph_unload_locked(g);
             return 0;
         }
     }
-    q->S->systemContextFree(sys_ctx);
+    g_rt.S->systemContextFree(sys_ctx);
 
-    Qnn_ErrorHandle_t ce = q->Q->contextCreateFromBinary(q->backend, q->device, NULL, bin, (uint64_t)bin_sz, &p->ctx, NULL);
+    Qnn_ErrorHandle_t ce = g_rt.Q->contextCreateFromBinary(g_rt.backend, g_rt.device, NULL, bin, (uint64_t)bin_sz, &g->ctx, NULL);
     free(bin);
-    if (ce != QNN_SUCCESS_CODE || !p->ctx) {
-        VRED_ONCE("FSR4 NPU: contextCreateFromBinary(%s) failed rc=0x%llx", file, (unsigned long long)ce);
-        preset_unload(q, preset);
+    if (ce != QNN_SUCCESS_CODE || !g->ctx) {
+        VRED_ONCE("%s: contextCreateFromBinary(%s) failed rc=0x%llx", tag, file, (unsigned long long)ce);
+        graph_unload_locked(g);
         return 0;
     }
-    if (q->Q->graphRetrieve(p->ctx, gname_copy, &p->graph) != QNN_SUCCESS_CODE || !p->graph) {
-        VRED_ONCE("FSR4 NPU: graphRetrieve(%s) failed", gname_copy);
-        preset_unload(q, preset);
+    if (g_rt.Q->graphRetrieve(g->ctx, gname_copy, &g->graph) != QNN_SUCCESS_CODE || !g->graph) {
+        VRED_ONCE("%s: graphRetrieve(%s) failed", tag, gname_copy);
+        graph_unload_locked(g);
         return 0;
     }
 
-    for (int s = 0; s < 2; s++) {
-        uint64_t off_in = (uint64_t)s * VKA_FSR4_TENSOR_BYTES;
-        uint64_t off_out = (uint64_t)(2 + s) * VKA_FSR4_TENSOR_BYTES;
-        Qnn_Tensor_t *ts[2] = {&p->in_t[s], &p->out_t[s]};
-        Qnn_MemHandle_t *mhs[2] = {&p->in_mh[s], &p->out_mh[s]};
-        uint64_t offs[2] = {off_in, off_out};
+    for (int s = 0; s < nslots; s++) {
+        Qnn_Tensor_t *ts[2] = {&g->in_t[s], &g->out_t[s]};
+        Qnn_MemHandle_t *mhs[2] = {&g->in_mh[s], &g->out_mh[s]};
+        uint64_t offs[2] = {in_offs[s], out_offs[s]};
 
         for (int io = 0; io < 2; io++) {
             uint32_t rank = 0, dtype = 0;
@@ -447,8 +641,8 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
             QnnMemHtp_Descriptor_t hd;
             memset(&hd, 0, sizeof hd);
             hd.type = QNN_HTP_MEM_SHARED_BUFFER;
-            hd.size = VKA_FSR4_AHB_BYTES;
-            hd.sharedBufferConfig.fd = q->dmabuf_fd;
+            hd.size = (uint64_t)buf->bytes;
+            hd.sharedBufferConfig.fd = buf->dmabuf_fd;
             hd.sharedBufferConfig.offset = offs[io];
 
             Qnn_MemDescriptor_t md;
@@ -459,10 +653,10 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
             md.memType = QNN_MEM_TYPE_CUSTOM;
             md.customInfo = &hd;
 
-            Qnn_ErrorHandle_t mr = q->Q->memRegister(p->ctx, &md, 1, mhs[io]);
+            Qnn_ErrorHandle_t mr = g_rt.Q->memRegister(g->ctx, &md, 1, mhs[io]);
             if (mr != QNN_SUCCESS_CODE || !*mhs[io]) {
-                VRED_ONCE("FSR4 NPU: memRegister(%s slot=%d io=%d) failed rc=0x%llx", file, s, io, (unsigned long long)mr);
-                preset_unload(q, preset);
+                VRED_ONCE("%s: memRegister(%s slot=%d io=%d) failed rc=0x%llx", tag, file, s, io, (unsigned long long)mr);
+                graph_unload_locked(g);
                 return 0;
             }
             if (ts[io]->version == QNN_TENSOR_VERSION_2) {
@@ -475,152 +669,80 @@ static int load_preset_locked(vka_fsr4_qnn *q, int preset) {
         }
     }
 
-    p->ready = 1;
-    VLOG("FSR4 NPU: loaded HTP v81 graph %s (%s)", file, gname_copy);
+    g->nslots = nslots;
+    g->ready = 1;
+    VLOG("%s: loaded HTP v81 graph %s (%s)", tag, file, gname_copy);
     return 1;
+}
+
+static int load_sr_preset_locked(vka_fsr4_qnn *q, int preset) {
+    if (preset < 0 || preset > 1) return 0;
+    const char *file = (preset == VKA_FSR4_PRESET_ULTRAPERF) ? "v81/nf4up_k1h.bin" : "v81/nf4_k1h.bin";
+    uint64_t in_offs[2] = {0u, (uint64_t)VKA_FSR4_TENSOR_BYTES};
+    uint64_t out_offs[2] = {2u * (uint64_t)VKA_FSR4_TENSOR_BYTES, 3u * (uint64_t)VKA_FSR4_TENSOR_BYTES};
+    return graph_load_locked(&q->presets[preset], q->dir, file, &q->buf, 2, in_offs, out_offs, "FSR4 NPU");
 }
 
 vka_fsr4_qnn *vka_fsr4_qnn_init(const char *fsr4_dir, int preset, const char *power_mode) {
     if (!fsr4_dir || !*fsr4_dir) return NULL;
     vka_fsr4_qnn *q = calloc(1, sizeof *q);
     if (!q) return NULL;
-    pthread_mutex_init(&q->mu, NULL);
-    q->dmabuf_fd = -1;
+    q->buf.dmabuf_fd = -1;
     q->dline = query_dcache_line();
     snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
-    snprintf(q->power_mode, sizeof q->power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
 
-    ensure_adsp_path(fsr4_dir);
-    request_unsigned_pd(q);
-
-    AHardwareBuffer_Desc desc;
-    memset(&desc, 0, sizeof desc);
-    desc.width = VKA_FSR4_AHB_BYTES;
-    desc.height = 1;
-    desc.layers = 1;
-    desc.format = AHARDWAREBUFFER_FORMAT_BLOB;
-    desc.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | (1ULL << 24);
-    if (AHardwareBuffer_allocate(&desc, &q->ahb) != 0 || !q->ahb) {
-        VRED_ONCE("FSR4 NPU: AHardwareBuffer_allocate(%u B) failed", VKA_FSR4_AHB_BYTES);
+    if (!qnn_ahb_alloc(&q->buf, VKA_FSR4_AHB_BYTES, q->dline, "FSR4 NPU")) {
         vka_fsr4_qnn_free(q);
         return NULL;
     }
 
-    q->dmabuf_fd = extract_ahb_dmabuf(q, VKA_FSR4_AHB_BYTES);
-    if (q->dmabuf_fd < 0) {
-        VRED_ONCE("FSR4 NPU: failed to extract AHardwareBuffer dmabuf fd");
+    pthread_mutex_lock(&g_rt_mu);
+    if (!rt_acquire_locked(fsr4_dir, power_mode)) {
+        pthread_mutex_unlock(&g_rt_mu);
         vka_fsr4_qnn_free(q);
         return NULL;
     }
-    void *mp = mmap(NULL, VKA_FSR4_AHB_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, q->dmabuf_fd, 0);
-    if (mp == MAP_FAILED) {
-        VRED_ONCE("FSR4 NPU: mmap dmabuf failed errno=%d", errno);
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
-    q->mapped = (uint8_t *)mp;
-    memset(q->mapped, 0, VKA_FSR4_AHB_BYTES);
-    civac_range(q->mapped, VKA_FSR4_AHB_BYTES, q->dline);
+    q->has_rt = 1;
+    int ok = load_sr_preset_locked(q, preset);
+    pthread_mutex_unlock(&g_rt_mu);
 
-    q->lib_sys = dlopen("libQnnSystem.so", RTLD_NOW | RTLD_LOCAL);
-    q->lib_htp = dlopen("libQnnHtp.so", RTLD_NOW | RTLD_LOCAL);
-    if (!q->lib_sys || !q->lib_htp) {
-        VRED_ONCE("FSR4 NPU: dlopen QNN failed: %s", dlerror());
+    if (!ok) {
         vka_fsr4_qnn_free(q);
         return NULL;
     }
-
-    pfn_qnn_sys_get_providers sys_gp = (pfn_qnn_sys_get_providers)dlsym(q->lib_sys, "QnnSystemInterface_getProviders");
-    pfn_qnn_get_providers qnn_gp = (pfn_qnn_get_providers)dlsym(q->lib_htp, "QnnInterface_getProviders");
-    const QnnSystemInterface_t **slist = NULL;
-    const QnnInterface_t **qlist = NULL;
-    uint32_t nsys = 0, nqnn = 0;
-    if (!sys_gp || !qnn_gp || sys_gp(&slist, &nsys) != QNN_SUCCESS_CODE || qnn_gp(&qlist, &nqnn) != QNN_SUCCESS_CODE) {
-        VRED_ONCE("FSR4 NPU: QNN provider discovery failed");
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
-
-    for (uint32_t i = 0; i < nsys; i++) {
-        if (slist[i] && slist[i]->systemApiVersion.major == 1) { q->S = &slist[i]->v1_11; break; }
-    }
-    for (uint32_t i = 0; i < nqnn; i++) {
-        if (qlist[i] && qlist[i]->apiVersion.coreApiVersion.major == 2) { q->Q = &qlist[i]->v2_36; break; }
-    }
-    if (!q->S || !q->Q || !q->S->systemContextCreate || !q->S->systemContextGetBinaryInfo || !q->S->systemContextFree ||
-        !q->Q->backendCreate || !q->Q->deviceCreate || !q->Q->contextCreateFromBinary ||
-        !q->Q->graphRetrieve || !q->Q->graphExecute || !q->Q->memRegister) {
-        VRED_ONCE("FSR4 NPU: missing required QNN interface functions");
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
-
-    if (q->Q->logCreate) {
-        uint32_t qll = VKA_ENV("DM_VK_FSR4_LOG", 0) ? QNN_LOG_LEVEL_INFO : QNN_LOG_LEVEL_WARN;
-        q->Q->logCreate(qnn_log_cb, qll, &q->logger);
-    }
-    if (q->Q->backendCreate(q->logger, NULL, &q->backend) != QNN_SUCCESS_CODE || !q->backend) {
-        VRED_ONCE("FSR4 NPU: backendCreate failed");
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
-
-    QnnHtpDevice_CustomConfig_t pd_cfg;
-    memset(&pd_cfg, 0, sizeof pd_cfg);
-    pd_cfg.option = QNN_HTP_DEVICE_CONFIG_OPTION_SIGNEDPD;
-    pd_cfg.useSignedProcessDomain.deviceId = 0;
-    pd_cfg.useSignedProcessDomain.useSignedProcessDomain = false;
-    QnnDevice_Config_t dev_cfg;
-    memset(&dev_cfg, 0, sizeof dev_cfg);
-    dev_cfg.option = QNN_DEVICE_CONFIG_OPTION_CUSTOM;
-    dev_cfg.customConfig = &pd_cfg;
-    const QnnDevice_Config_t *dev_cfgs[] = {&dev_cfg, NULL};
-    Qnn_ErrorHandle_t de = q->Q->deviceCreate(q->logger, dev_cfgs, &q->device);
-    if (de != QNN_SUCCESS_CODE || !q->device) {
-        VRED_ONCE("FSR4 NPU: deviceCreate failed rc=0x%llx", (unsigned long long)de);
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
-
-    if (apply_power_profile(q, q->power_mode) == 0)
-        VLOG("FSR4 NPU: HTP v81 initialized (power=%s, ahb=%u B, dmabuf=%d)", q->power_mode, VKA_FSR4_AHB_BYTES, q->dmabuf_fd);
-    else
-        VLOG("FSR4 NPU: HTP v81 initialized without perf vote (ahb=%u B, dmabuf=%d)", VKA_FSR4_AHB_BYTES, q->dmabuf_fd);
-
-    if (!load_preset_locked(q, preset)) {
-        vka_fsr4_qnn_free(q);
-        return NULL;
-    }
+    VLOG("FSR4 NPU: SR ready (ahb=%u B, dmabuf=%d)", VKA_FSR4_AHB_BYTES, q->buf.dmabuf_fd);
     return q;
 }
 
 int vka_fsr4_qnn_load_preset(vka_fsr4_qnn *q, int preset) {
     if (!q) return 0;
-    pthread_mutex_lock(&q->mu);
-    int ok = load_preset_locked(q, preset);
-    pthread_mutex_unlock(&q->mu);
+    pthread_mutex_lock(&g_rt_mu);
+    int ok = load_sr_preset_locked(q, preset);
+    pthread_mutex_unlock(&g_rt_mu);
     return ok;
 }
 
-void *vka_fsr4_qnn_ahb(const vka_fsr4_qnn *q) { return q ? q->ahb : NULL; }
-int vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q) { return q ? q->dmabuf_fd : -1; }
+void *vka_fsr4_qnn_ahb(const vka_fsr4_qnn *q) { return q ? q->buf.ahb : NULL; }
+int vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q) { return q ? q->buf.dmabuf_fd : -1; }
 
 int vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms) {
     if (!q || preset < 0 || preset > 1 || (slot != 0 && slot != 1)) return 0;
-    pthread_mutex_lock(&q->mu);
-    qnn_preset *p = &q->presets[preset];
-    if (!p->ready && !load_preset_locked(q, preset)) {
-        pthread_mutex_unlock(&q->mu);
-        return 0;
-    }
     uint64_t off_in = (uint64_t)slot * VKA_FSR4_TENSOR_BYTES;
     uint64_t off_out = (uint64_t)(2 + slot) * VKA_FSR4_TENSOR_BYTES;
-    civac_range(q->mapped + off_in, VKA_FSR4_TENSOR_BYTES, q->dline);
+    civac_range(q->buf.mapped + off_in, VKA_FSR4_TENSOR_BYTES, q->dline);
+
+    pthread_mutex_lock(&g_rt_mu);
+    qnn_graph *p = &q->presets[preset];
+    if (!p->ready && !load_sr_preset_locked(q, preset)) {
+        pthread_mutex_unlock(&g_rt_mu);
+        return 0;
+    }
     double t0 = mono_ms();
-    Qnn_ErrorHandle_t qe = q->Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
+    Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(p->graph, &p->in_t[slot], 1, &p->out_t[slot], 1, NULL, NULL);
     double dt = mono_ms() - t0;
-    civac_range(q->mapped + off_out, VKA_FSR4_TENSOR_BYTES, q->dline);
-    pthread_mutex_unlock(&q->mu);
+    pthread_mutex_unlock(&g_rt_mu);
+
+    civac_range(q->buf.mapped + off_out, VKA_FSR4_TENSOR_BYTES, q->dline);
     if (out_ms) *out_ms = dt;
     if (qe != QNN_SUCCESS_CODE) {
         VRED_ONCE("FSR4 NPU: QnnGraph_execute failed rc=0x%llx", (unsigned long long)qe);
@@ -631,48 +753,100 @@ int vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms) {
 
 void vka_fsr4_qnn_free(vka_fsr4_qnn *q) {
     if (!q) return;
-    pthread_mutex_lock(&q->mu);
+    pthread_mutex_lock(&g_rt_mu);
     for (int i = 0; i < 2; i++) {
-        if (q->presets[i].ready || q->presets[i].ctx) preset_unload(q, i);
+        if (q->presets[i].ready || q->presets[i].ctx) graph_unload_locked(&q->presets[i]);
     }
-    if (q->has_power_id && q->perf) {
-        QnnHtpPerfInfrastructure_PowerConfig_t dcvs, hmx;
-        memset(&dcvs, 0, sizeof dcvs);
-        dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
-        dcvs.dcvsV3Config.contextId = q->power_id;
-        dcvs.dcvsV3Config.setDcvsEnable = 1;
-        dcvs.dcvsV3Config.setSleepLatency = 1;
-        dcvs.dcvsV3Config.setSleepDisable = 1;
-        dcvs.dcvsV3Config.setBusParams = 1;
-        dcvs.dcvsV3Config.busVoltageCornerMin = QNN_HTP_VCORNER_DISABLE;
-        dcvs.dcvsV3Config.busVoltageCornerTarget = QNN_HTP_VCORNER_DISABLE;
-        dcvs.dcvsV3Config.busVoltageCornerMax = QNN_HTP_VCORNER_DISABLE;
-        dcvs.dcvsV3Config.setCoreParams = 1;
-        dcvs.dcvsV3Config.coreVoltageCornerMin = QNN_HTP_VCORNER_DISABLE;
-        dcvs.dcvsV3Config.coreVoltageCornerTarget = QNN_HTP_VCORNER_DISABLE;
-        dcvs.dcvsV3Config.coreVoltageCornerMax = QNN_HTP_VCORNER_DISABLE;
-        memset(&hmx, 0, sizeof hmx);
-        hmx.option = QNN_HTP_POWER_OPT_HMX_V2;
-        hmx.hmxV2Config.hmxVoltageCornerMin = QNN_HTP_EXP_VCORNER_DISABLE;
-        hmx.hmxV2Config.hmxVoltageCornerTarget = QNN_HTP_EXP_VCORNER_DISABLE;
-        hmx.hmxV2Config.hmxVoltageCornerMax = QNN_HTP_EXP_VCORNER_DISABLE;
-        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &hmx, NULL};
-        if (q->perf->setPowerConfig) q->perf->setPowerConfig(q->power_id, cfgs);
-        if (q->perf->destroyPowerConfigId) q->perf->destroyPowerConfigId(q->power_id);
-        q->has_power_id = 0;
+    if (q->has_rt) {
+        rt_release_locked();
+        q->has_rt = 0;
     }
-    if (q->device && q->Q && q->Q->deviceFree) q->Q->deviceFree(q->device);
-    if (q->backend && q->Q && q->Q->backendFree) q->Q->backendFree(q->backend);
-    if (q->logger && q->Q && q->Q->logFree) q->Q->logFree(q->logger);
-    if (q->mapped) { munmap(q->mapped, VKA_FSR4_AHB_BYTES); q->mapped = NULL; }
-    if (q->dmabuf_fd >= 0) { close(q->dmabuf_fd); q->dmabuf_fd = -1; }
-    if (q->ahb) { AHardwareBuffer_release(q->ahb); q->ahb = NULL; }
-    if (q->lib_htp) dlclose(q->lib_htp);
-    if (q->lib_sys) dlclose(q->lib_sys);
-    if (q->lib_nativewin) dlclose(q->lib_nativewin);
-    if (q->lib_cdsp) dlclose(q->lib_cdsp);
-    pthread_mutex_unlock(&q->mu);
-    pthread_mutex_destroy(&q->mu);
+    pthread_mutex_unlock(&g_rt_mu);
+    qnn_ahb_free(&q->buf);
+    free(q);
+}
+
+vka_fsr4_qnn_fg *vka_fsr4_qnn_fg_init(const char *fsr4_dir, const char *power_mode) {
+    if (!fsr4_dir || !*fsr4_dir) return NULL;
+    vka_fsr4_qnn_fg *q = calloc(1, sizeof *q);
+    if (!q) return NULL;
+    q->buf.dmabuf_fd = -1;
+    q->dline = query_dcache_line();
+    snprintf(q->dir, sizeof q->dir, "%s", fsr4_dir);
+
+    if (!qnn_ahb_alloc(&q->buf, VKA_FSR4_FG_AHB_BYTES, q->dline, "FSR4 FG")) {
+        vka_fsr4_qnn_fg_free(q);
+        return NULL;
+    }
+
+    uint64_t s1_in = VKA_FSR4_FG_S1_IN_OFF, s1_out = VKA_FSR4_FG_S1_OUT_OFF;
+    uint64_t s3_in = VKA_FSR4_FG_S3_IN_OFF, s3_out = VKA_FSR4_FG_S3_OUT_OFF;
+
+    pthread_mutex_lock(&g_rt_mu);
+    if (!rt_acquire_locked(fsr4_dir, power_mode)) {
+        pthread_mutex_unlock(&g_rt_mu);
+        vka_fsr4_qnn_fg_free(q);
+        return NULL;
+    }
+    q->has_rt = 1;
+    int ok = graph_load_locked(&q->stages[VKA_FSR4_FG_STAGE_FLOW], q->dir, "v81/mlfi_s1.bin",
+                               &q->buf, 1, &s1_in, &s1_out, "FSR4 FG") &&
+             graph_load_locked(&q->stages[VKA_FSR4_FG_STAGE_FUSE], q->dir, "v81/mlfi_s3.bin",
+                               &q->buf, 1, &s3_in, &s3_out, "FSR4 FG");
+    pthread_mutex_unlock(&g_rt_mu);
+
+    if (!ok) {
+        vka_fsr4_qnn_fg_free(q);
+        return NULL;
+    }
+    VLOG("FSR4 FG: ready (ahb=%u B, dmabuf=%d)", VKA_FSR4_FG_AHB_BYTES, q->buf.dmabuf_fd);
+    return q;
+}
+
+void *vka_fsr4_qnn_fg_ahb(const vka_fsr4_qnn_fg *q) { return q ? q->buf.ahb : NULL; }
+int vka_fsr4_qnn_fg_dmabuf_fd(const vka_fsr4_qnn_fg *q) { return q ? q->buf.dmabuf_fd : -1; }
+
+int vka_fsr4_qnn_fg_exec(vka_fsr4_qnn_fg *q, int stage, double *out_ms) {
+    if (!q || (stage != VKA_FSR4_FG_STAGE_FLOW && stage != VKA_FSR4_FG_STAGE_FUSE)) return 0;
+    uint64_t in_off = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_IN_OFF : VKA_FSR4_FG_S3_IN_OFF;
+    size_t in_sz = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_IN_BYTES : VKA_FSR4_FG_S3_IN_BYTES;
+    uint64_t out_off = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_OUT_OFF : VKA_FSR4_FG_S3_OUT_OFF;
+    size_t out_sz = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_OUT_BYTES : VKA_FSR4_FG_S3_OUT_BYTES;
+
+    civac_range(q->buf.mapped + in_off, in_sz, q->dline);
+
+    pthread_mutex_lock(&g_rt_mu);
+    qnn_graph *g = &q->stages[stage];
+    if (!g->ready) {
+        pthread_mutex_unlock(&g_rt_mu);
+        return 0;
+    }
+    double t0 = mono_ms();
+    Qnn_ErrorHandle_t qe = g_rt.Q->graphExecute(g->graph, &g->in_t[0], 1, &g->out_t[0], 1, NULL, NULL);
+    double dt = mono_ms() - t0;
+    pthread_mutex_unlock(&g_rt_mu);
+
+    civac_range(q->buf.mapped + out_off, out_sz, q->dline);
+    if (out_ms) *out_ms = dt;
+    if (qe != QNN_SUCCESS_CODE) {
+        VRED_ONCE("FSR4 FG: QnnGraph_execute(stage=%d) failed rc=0x%llx", stage, (unsigned long long)qe);
+        return 0;
+    }
+    return 1;
+}
+
+void vka_fsr4_qnn_fg_free(vka_fsr4_qnn_fg *q) {
+    if (!q) return;
+    pthread_mutex_lock(&g_rt_mu);
+    for (int i = 0; i < 2; i++) {
+        if (q->stages[i].ready || q->stages[i].ctx) graph_unload_locked(&q->stages[i]);
+    }
+    if (q->has_rt) {
+        rt_release_locked();
+        q->has_rt = 0;
+    }
+    pthread_mutex_unlock(&g_rt_mu);
+    qnn_ahb_free(&q->buf);
     free(q);
 }
 
@@ -684,5 +858,11 @@ void *vka_fsr4_qnn_ahb(const vka_fsr4_qnn *q) { (void)q; return NULL; }
 int vka_fsr4_qnn_dmabuf_fd(const vka_fsr4_qnn *q) { (void)q; return -1; }
 int vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms) { (void)q; (void)preset; (void)slot; (void)out_ms; return 0; }
 void vka_fsr4_qnn_free(vka_fsr4_qnn *q) { (void)q; }
+
+vka_fsr4_qnn_fg *vka_fsr4_qnn_fg_init(const char *fsr4_dir, const char *power_mode) { (void)fsr4_dir; (void)power_mode; return NULL; }
+void *vka_fsr4_qnn_fg_ahb(const vka_fsr4_qnn_fg *q) { (void)q; return NULL; }
+int vka_fsr4_qnn_fg_dmabuf_fd(const vka_fsr4_qnn_fg *q) { (void)q; return -1; }
+int vka_fsr4_qnn_fg_exec(vka_fsr4_qnn_fg *q, int stage, double *out_ms) { (void)q; (void)stage; (void)out_ms; return 0; }
+void vka_fsr4_qnn_fg_free(vka_fsr4_qnn_fg *q) { (void)q; }
 
 #endif

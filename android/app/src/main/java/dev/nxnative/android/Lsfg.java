@@ -53,15 +53,29 @@ final class Lsfg {
 
     static File privateCopy(Context c) { return new File(c.getFilesDir(), "lsfg/Lossless.dll"); }
 
+    static final int ENG_LSFG = 0, ENG_FSR4 = 2;
+
+    /** True when this build ships FSR 4 NPU ML Frame Generation graphs in assets/fsr4/v81/ */
+    static boolean hasFsr4(Context c) { return Fsr4Assets.hasFrameGen(c); }
+    /** True when at least one frame generation engine (LSFG or FSR 4 NPU) is in this build */
+    static boolean available(Context c) { return BuildConfig.NX_LSFG || hasFsr4(c); }
+
     private static SharedPreferences prefs(Context c) { return Prefs.of(c); }
     // The settings: the main screen's defaults (Settings › Frame generation: "lsfg", "lsfg_mult", ...), then each game's own value of each (Game settings › Frame
     // generation, the in-game panel: "<key>@<title ID>"). A game without its own value takes the default; titleId null reads and writes the defaults
-    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality"};
+    static final String[] KEYS = {"lsfg", "lsfg_mult", "lsfg_target", "lsfg_flow", "lsfg_quality", "lsfg_engine"};
     private static String key(String k, String titleId) { return OwnSetting.key(k, titleId); }
     private static boolean bool(Context c, String k, String titleId, boolean d) { return OwnSetting.bool(Prefs.store(prefs(c)), k, titleId, d); }
     private static int num(Context c, String k, String titleId, int d) { return OwnSetting.num(Prefs.store(prefs(c)), k, titleId, d); }
     static boolean on(Context c) { return on(c, null); }
     static boolean on(Context c, String titleId) { return bool(c, "lsfg", titleId, false); }
+    /** Selected frame generation engine: ENG_LSFG (0) or ENG_FSR4 (2, FSR 4 ML FG on Hexagon NPU) */
+    static int engine(Context c) { return engine(c, null); }
+    static int engine(Context c, String titleId) {
+        if (!hasFsr4(c)) return ENG_LSFG;
+        if (!BuildConfig.NX_LSFG) return ENG_FSR4;
+        return num(c, "lsfg_engine", titleId, ENG_LSFG) == ENG_FSR4 ? ENG_FSR4 : ENG_LSFG;
+    }
     /** The multiplier and target in use: the saved choice, or the nearest one the screen can show (the saved one stays, for a faster refresh setting later) */
     static int multiplier(Context c) { return multiplier(c, null); }
     static int multiplier(Context c, String titleId) { return PanelRates.clamp(num(c, "lsfg_mult", titleId, 2), multipliers(c)); }
@@ -78,9 +92,10 @@ final class Lsfg {
     static boolean own(Context c, String titleId) { return OwnSetting.own(Prefs.store(prefs(c)), KEYS, titleId); }
     /** The game follows the main screen's frame generation again (every one of its settings) */
     static void ownClear(Context c, String titleId) { Prefs.remove(prefs(c), OwnSetting.ownKeys(KEYS, titleId)); }
-    /** A row's value: Off, or On with the multiplier (or the target rate) */
+    /** A row's value: Off, or On with the engine / multiplier / target rate */
     static String label(Context c, String titleId) {
         if (!on(c, titleId)) return Tx.s(R.string.game_off);
+        if (engine(c, titleId) == ENG_FSR4) return Tx.s(R.string.game_lsfg_on_fsr4);
         int t = target(c, titleId);
         return t > 0 ? Tx.s(R.string.game_lsfg_on_target, t) : Tx.s(R.string.home_on_multiplier, multiplier(c, titleId));
     }
@@ -142,8 +157,13 @@ final class Lsfg {
 
     /** The host's switches for a run of the game (its own settings, else the main screen's; env.txt lines come after these and win) */
     static void env(Context c, List<String> env, String titleId) {
-        File dll = find(c);
-        if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
+        int eng = engine(c, titleId);
+        if (BuildConfig.NX_LSFG) {
+            File dll = find(c);
+            if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
+        }
+        if (eng == ENG_FSR4) note = "FSR 4 (NPU)";
+        env.add("DM_FG_MENU=" + (eng == ENG_FSR4 ? "fsr4" : "lsfg"));
         env.add("DM_LSFG=" + (on(c, titleId) ? 1 : 0));
         env.add("DM_LSFG_MULT=" + multiplier(c, titleId));
         env.add("DM_LSFG_TARGET=" + target(c, titleId));
@@ -167,53 +187,77 @@ final class Lsfg {
 
     /**
      * The settings rows (the main screen's dialog: titleId null, the defaults; a game's Game settings and the in-game panel: that game's own values, each written as
-     * the game's own); apply runs after each change (in game: Native.frameGenSet). Returns the status line (null without LSFG in this build)
+     * the game's own); apply runs after each change (in game: Native.frameGenSet). Returns the status line (null without any frame generation engine in this build)
      */
     static TextView rows(Context c, LinearLayout box, String status, Runnable apply, String titleId) {
+        boolean fsr4Avail = hasFsr4(c);
         TextView head = new TextView(c);
-        head.setText(Tx.s(R.string.game_frame_generation_lossless_scaling_yo));
+        head.setText(Tx.s(fsr4Avail ? R.string.home_frame_generation : R.string.game_frame_generation_lossless_scaling_yo));
         head.setPadding(0, 24, 0, 0);
         box.addView(head);
-        if (!BuildConfig.NX_LSFG) { TextView t = new TextView(c); t.setText(Tx.s(R.string.game_not_in_this_build_built)); box.addView(t); return null; }
-        // The options only where they apply: everything below the switch only with frame generation on; the frames per game frame only with a fixed rate (with a
-        // target the multiplier follows the target)
-        LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c);
-        opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL);
-        Runnable vis = () -> { opts.setVisibility(on(c, titleId) ? View.VISIBLE : View.GONE); fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE); };
-        CheckBox on = new CheckBox(c);
-        on.setText(Tx.s(R.string.game_frame_generation_lsfg));
-        on.setChecked(on(c, titleId));
-        on.setOnCheckedChangeListener((b, v) -> { prefs(c).edit().putBoolean(key("lsfg", titleId), v).commit(); vis.run(); apply.run(); });
-        box.addView(on);
+        if (!available(c)) { TextView t = new TextView(c); t.setText(Tx.s(R.string.game_not_in_this_build_built)); box.addView(t); return null; }
+        // The options only where they apply: everything below the switch only with frame generation on; LSFG controls only with LSFG selected; the frames per game frame
+        // only with a fixed rate (with a target the multiplier follows the target)
+        LinearLayout opts = new LinearLayout(c), lsfgOpts = new LinearLayout(c), fixed = new LinearLayout(c);
+        opts.setOrientation(LinearLayout.VERTICAL); lsfgOpts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL);
         TextView st = new TextView(c);
         st.setText(status);
         st.setTextSize(12);
+        boolean dllStatus = !status.isEmpty();
+        TextView fsr4Note = fsr4Avail ? new TextView(c) : null;
+        if (fsr4Note != null) { fsr4Note.setText(Tx.s(R.string.game_fg_fsr4_note)); fsr4Note.setTextSize(12); }
+        Runnable vis = () -> {
+            boolean en = on(c, titleId);
+            boolean isFsr4 = engine(c, titleId) == ENG_FSR4;
+            opts.setVisibility(en ? View.VISIBLE : View.GONE);
+            lsfgOpts.setVisibility(isFsr4 ? View.GONE : View.VISIBLE);
+            fixed.setVisibility(!isFsr4 && target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
+            if (fsr4Note != null) fsr4Note.setVisibility(isFsr4 ? View.VISIBLE : View.GONE);
+            if (dllStatus) st.setVisibility(isFsr4 ? View.GONE : View.VISIBLE);
+        };
+        CheckBox on = new CheckBox(c);
+        on.setText(Tx.s(fsr4Avail ? R.string.home_frame_generation : R.string.game_frame_generation_lsfg));
+        on.setChecked(on(c, titleId));
+        on.setOnCheckedChangeListener((b, v) -> { prefs(c).edit().putBoolean(key("lsfg", titleId), v).commit(); vis.run(); apply.run(); });
+        box.addView(on);
         box.addView(st);
+        if (BuildConfig.NX_LSFG && fsr4Avail) {
+            TextView le = new TextView(c); le.setText(Tx.s(R.string.game_fg_engine)); opts.addView(le);
+            opts.addView(choice(c, new int[]{ENG_LSFG, ENG_FSR4}, engine(c, titleId),
+                                new String[]{Tx.s(R.string.game_fg_engine_lsfg), Tx.s(R.string.game_fg_engine_fsr4)},
+                                v -> { prefs(c).edit().putInt(key("lsfg_engine", titleId), v).commit(); vis.run(); apply.run(); }));
+        }
+        if (fsr4Note != null) opts.addView(fsr4Note);
         // Only the target rates and multipliers the main screen can show (PanelRates: its modes held to Android's peak refresh setting), with a line saying why when some are left out
         int hz = maxHz(c); int[] tv = targets(c), mv = multipliers(c);
         String[] tl = new String[tv.length], ml = new String[mv.length];
         for (int i = 0; i < tv.length; i++) tl[i] = tv[i] == 0 ? Tx.s(R.string.game_fixed) : String.valueOf(tv[i]);
         for (int i = 0; i < mv.length; i++) ml[i] = mv[i] + "x";
-        TextView l2 = new TextView(c); l2.setText(Tx.s(R.string.game_target_frame_rate)); opts.addView(l2);
-        opts.addView(choice(c, tv, target(c, titleId), tl, v -> { prefs(c).edit().putInt(key("lsfg_target", titleId), v).commit(); vis.run(); apply.run(); }));
+        TextView l2 = new TextView(c); l2.setText(Tx.s(R.string.game_target_frame_rate)); lsfgOpts.addView(l2);
+        lsfgOpts.addView(choice(c, tv, target(c, titleId), tl, v -> { prefs(c).edit().putInt(key("lsfg_target", titleId), v).commit(); vis.run(); apply.run(); }));
         TextView l1 = new TextView(c); l1.setText(Tx.s(R.string.game_frames_per_game_frame)); fixed.addView(l1);
         fixed.addView(choice(c, mv, multiplier(c, titleId), ml, v -> { prefs(c).edit().putInt(key("lsfg_mult", titleId), v).commit(); apply.run(); }));
-        opts.addView(fixed);
+        lsfgOpts.addView(fixed);
         if (hz > 0 && (mv.length < PanelRates.MULTS.length || tv.length < PanelRates.TARGETS.length + 1)) {
-            TextView lim = new TextView(c); lim.setText(Tx.s(R.string.game_lsfg_screen_limit, hz)); lim.setTextSize(12); opts.addView(lim);
+            TextView lim = new TextView(c); lim.setText(Tx.s(R.string.game_lsfg_screen_limit, hz)); lim.setTextSize(12); lsfgOpts.addView(lim);
         }
-        TextView l3 = new TextView(c); l3.setText(Tx.s(R.string.game_motion_estimation_resolution_lower_i)); opts.addView(l3);
-        opts.addView(choice(c, FLOWS, flow(c, titleId), new String[]{"25%", "50%", "75%", "100%"}, v -> { prefs(c).edit().putInt(key("lsfg_flow", titleId), v).commit(); apply.run(); }));
-        TextView l4 = new TextView(c); l4.setText(Tx.s(R.string.game_lsfg_shaders)); opts.addView(l4);   // the shader set (lsfg_chain.c: performance or quality)
-        opts.addView(choice(c, new int[]{0, 1}, quality(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_performance), Tx.s(R.string.game_lsfg_quality)},
+        TextView l3 = new TextView(c); l3.setText(Tx.s(R.string.game_motion_estimation_resolution_lower_i)); lsfgOpts.addView(l3);
+        lsfgOpts.addView(choice(c, FLOWS, flow(c, titleId), new String[]{"25%", "50%", "75%", "100%"}, v -> { prefs(c).edit().putInt(key("lsfg_flow", titleId), v).commit(); apply.run(); }));
+        TextView l4 = new TextView(c); l4.setText(Tx.s(R.string.game_lsfg_shaders)); lsfgOpts.addView(l4);   // the shader set (lsfg_chain.c: performance or quality)
+        lsfgOpts.addView(choice(c, new int[]{0, 1}, quality(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_performance), Tx.s(R.string.game_lsfg_quality)},
                             v -> { prefs(c).edit().putBoolean(key("lsfg_quality", titleId), v == 1).commit(); apply.run(); }));
+        opts.addView(lsfgOpts);
         box.addView(opts);
         vis.run();
         return st;
     }
 
     /** The running game's settings to the host (its own, else the main screen's) */
-    static void push(Context c, String titleId) { Native.frameGenQuality(quality(c, titleId)); Native.frameGenSet(on(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId)); }
+    static void push(Context c, String titleId) {
+        Native.frameGenEngine(engine(c, titleId));
+        Native.frameGenQuality(quality(c, titleId));
+        Native.frameGenSet(on(c, titleId), multiplier(c, titleId), target(c, titleId), flow(c, titleId));
+    }
 
     /**
      * While the game runs (GameActivity.hostSetup to onDestroy): the multiplier and target in use follow the screen. A saved 4x held to 2x on a screen at 60 Hz stayed 2x

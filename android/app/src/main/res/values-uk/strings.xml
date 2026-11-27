@@ -1442,4 +1442,9 @@
     <string name="home_moved_title">Оновлення переходять до нового головного супровідника</string>
     <string name="home_moved_body">Наступний випуск Banana Native відтепер збирає й підписує новий супровідник. Він встановлюється одноразово як нова програма й отримуватиме оновлення звідти. Попередні версії й надалі працюють. Стежте за сторінкою проєкту.</string>
     <string name="home_moved_open">Відкрити сторінку проєкту</string>
+    <string name="game_lsfg_on_fsr4">Увімкнено · FSR 4 (NPU) 2x</string>
+    <string name="game_fg_engine">Рушій</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4 (NPU)</string>
+    <string name="game_fg_fsr4_note">2x ML-генерація кадрів на Hexagon NPU. Lossless.dll не потрібна; зберігає чіткий HUD у підтримуваних іграх.</string>
 </resources>

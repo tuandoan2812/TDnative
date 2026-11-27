@@ -227,8 +227,11 @@ final class Overlay {
             else s.append(String.format(Locale.ROOT, "%.0f fps", rate[0]));
         }
         if (fps && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
-        if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, "LSFG");
-        if (fps && rate[3] < 0) line(s, "no LSFG");
+        if (fps && (rate[3] == 1 || rate[3] == 2 || rate[3] < 0)) {
+            String st = Native.frameGenStatus();
+            boolean fsr4 = Lsfg.engine(ctx, game) == Lsfg.ENG_FSR4 || (st != null && st.contains("FSR 4"));
+            line(s, rate[3] < 0 ? (fsr4 ? "no FSR4-FG" : "no LSFG") : (fsr4 ? "FSR4 FG" : "LSFG"));
+        }
         if (gpu && fresh && rate[5] >= 0) line(s, String.format(Locale.ROOT, "GPU %.1f ms", rate[5]));
         if (cpu) caps(s);
         if (bat && batLevel >= 0)

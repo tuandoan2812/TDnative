@@ -1426,4 +1426,9 @@
     <string name="home_moved_title">Güncellemeler yeni bir baş bakımcıya geçiyor</string>
     <string name="home_moved_body">Banana Native’in bir sonraki sürümü bundan sonra yeni bakımcı tarafından derlenip imzalanacak. Bir kez yeni uygulama olarak kurulur ve güncellemeleri oradan almaya devam eder. Önceki sürümler çalışmaya devam eder. Proje sayfasını takip edin.</string>
     <string name="home_moved_open">Proje sayfasını aç</string>
+    <string name="game_lsfg_on_fsr4">Açık · FSR 4 (NPU) 2x</string>
+    <string name="game_fg_engine">Motor</string>
+    <string name="game_fg_engine_lsfg">LSFG</string>
+    <string name="game_fg_engine_fsr4">FSR 4 (NPU)</string>
+    <string name="game_fg_fsr4_note">Hexagon NPU üzerinde 2x ML kare üretimi. Lossless.dll gerekmez; desteklenen oyunlarda HUD\'ı keskin tutar.</string>
 </resources>

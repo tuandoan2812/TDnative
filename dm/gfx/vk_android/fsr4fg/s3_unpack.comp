@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0, std430) readonly buffer S3Out { uint s3_out[]; };
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D w_img;
+// Unpacks [1, 272, 480, 5] fp16 softmax weights to 480x270 RGBA16F (w0..w3; w4 = 1 - sum(w0..w3)).
+float rd(uint e) {
+    vec2 p = unpackHalf2x16(s3_out[e >> 1u]);
+    return (e & 1u) == 0u ? p.x : p.y;
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= 480 || p.y >= 270) return;
+    uint e0 = uint(p.y * 480 + p.x) * 5u;
+    float w0 = rd(e0 + 0u), w1 = rd(e0 + 1u), w2 = rd(e0 + 2u), w3 = rd(e0 + 3u), w4 = rd(e0 + 4u);
+    if (isnan(w0) || isinf(w0)) w0 = 0.0; else w0 = clamp(w0, 0.0, 1.0);
+    if (isnan(w1) || isinf(w1)) w1 = 0.0; else w1 = clamp(w1, 0.0, 1.0);
+    if (isnan(w2) || isinf(w2)) w2 = 0.0; else w2 = clamp(w2, 0.0, 1.0);
+    if (isnan(w3) || isinf(w3)) w3 = 0.0; else w3 = clamp(w3, 0.0, 1.0);
+    if (isnan(w4) || isinf(w4)) w4 = 0.0; else w4 = clamp(w4, 0.0, 1.0);
+    float s = w0 + w1 + w2 + w3 + w4;
+    if (s > 1e-5) {
+        float inv = 1.0 / s;
+        w0 *= inv; w1 *= inv; w2 *= inv; w3 *= inv;
+    } else {
+        w0 = 0.0; w1 = 0.0; w2 = 0.5; w3 = 0.5;
+    }
+    imageStore(w_img, p, vec4(w0, w1, w2, w3));
+}

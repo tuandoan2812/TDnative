@@ -112,6 +112,8 @@ final class Native {
     static native void frameGenSet(boolean on, int multiplier, int targetRate, int flowPct);
     /** Frame generation's shader set (nxhost_framegen_quality): true quality, false performance; the chain is made again at the next frame. */
     static native void frameGenQuality(boolean quality);
+    /** Frame generation's engine (nxhost_framegen_engine): 0 LSFG, 1 Native FG, 2 FSR 4 (NPU). */
+    static native void frameGenEngine(int engine);
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();

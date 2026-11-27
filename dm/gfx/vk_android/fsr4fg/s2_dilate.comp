@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D mv_in;
+layout(set = 0, binding = 1) uniform sampler2D depth_in;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D dil_mv;
+layout(set = 0, binding = 3, std430) writeonly buffer DilD { uint dil_d[]; };
+layout(push_constant) uniform PC {
+    uint iw, ih, dw, dh;
+    float mvx, mvy;
+    uint has_depth, depth_inv;
+} pc;
+// 3x3 nearest-depth motion vector dilation into 960x540 UV-space current->previous MVs.
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= 960u || p.y >= 540u) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(960.0, 540.0);
+    ivec2 mc = clamp(ivec2(floor(uv * vec2(float(pc.iw), float(pc.ih)))), ivec2(0), ivec2(int(pc.iw) - 1, int(pc.ih) - 1));
+    ivec2 best_m = mc;
+    uint best_k = 1u;
+    if (pc.has_depth != 0u) {
+        best_k = 0u;
+        ivec2 dc = clamp(ivec2(floor(uv * vec2(float(pc.dw), float(pc.dh)))), ivec2(0), ivec2(int(pc.dw) - 1, int(pc.dh) - 1));
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                ivec2 dp = clamp(dc + ivec2(dx, dy), ivec2(0), ivec2(int(pc.dw) - 1, int(pc.dh) - 1));
+                float d = texelFetch(depth_in, dp, 0).r;
+                if (isnan(d) || isinf(d)) d = 0.0;
+                float near1 = clamp(pc.depth_inv != 0u ? d : (1.0 - d), 0.0, 1.0);
+                uint k = near1 <= 0.0 ? 1u : floatBitsToUint(near1);
+                if (k > best_k) {
+                    best_k = k;
+                    best_m = clamp(mc + ivec2(dx, dy), ivec2(0), ivec2(int(pc.iw) - 1, int(pc.ih) - 1));
+                }
+            }
+        }
+    }
+    vec2 raw = texelFetch(mv_in, best_m, 0).xy;
+    vec2 mv_uv = vec2(0.0);
+    float valid = 1.0;
+    if (any(isnan(raw)) || any(isinf(raw))) {
+        valid = 0.0;
+        best_k = 0u;
+    } else {
+        mv_uv = raw * vec2(pc.mvx, pc.mvy) / vec2(float(pc.iw), float(pc.ih));
+        if (any(isnan(mv_uv)) || any(isinf(mv_uv)) || abs(mv_uv.x) > 0.5 || abs(mv_uv.y) > 0.5) {
+            mv_uv = vec2(0.0);
+            valid = 0.0;
+            best_k = 0u;
+        }
+    }
+    imageStore(dil_mv, ivec2(p), vec4(mv_uv, valid, 0.0));
+    dil_d[p.y * 960u + p.x] = best_k;
+}

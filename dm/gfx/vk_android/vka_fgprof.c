@@ -3,7 +3,7 @@
 // over the core defaults below, and the engine choice. Each DM_FG_* switch the environment, env.txt or a live control line sets wins over its row; a call site passes the
 // profile's value as its default (VKA_ENV(key, vka_fgprof_get()->...)). Without fg_* rows: no pre-UI or UI layer keys (the engine shows the game frames only), every rule off,
 // the tuning values below.
-// The engine: DM_FG_ENGINE=mv|lsfg when set; else the launcher's choice (Frame generation: Off, Native FG, LSFG), DM_FG_MENU=mv|lsfg at start and nxhost_framegen_engine
+// The engine: DM_FG_ENGINE=mv|lsfg|fsr4 when set; else the launcher's choice (Frame generation: Off, LSFG, FSR 4 NPU), DM_FG_MENU=mv|lsfg|fsr4 at start and nxhost_framegen_engine
 // while the game runs, where Native FG is the engine only on a game with the fg_mv row (else LSFG); else LSFG.
 #if defined(__ANDROID__)
 #include "vka.h"
@@ -35,24 +35,32 @@ const vka_fgprof *vka_fgprof_get(void) {
     return &g_prof;
 }
 
-// The launcher's live choice (the in-game panel): -1 none yet (DM_FG_MENU), 0 LSFG, 1 the motion-vector engine
+// The launcher's live choice (the in-game panel): -1 none yet (DM_FG_MENU), 0 LSFG, 1 the motion-vector engine, 2 FSR 4 (NPU)
 static _Atomic int g_menu = -1;
-__attribute__((visibility("default"))) void nxhost_framegen_engine(int mv) {
-    if (atomic_exchange(&g_menu, mv ? 1 : 0) == (mv ? 1 : 0)) return;
-    VLOG("frame generation: the launcher picks %s", mv ? "Native FG (the motion-vector engine)" : "LSFG");
-    atomic_fetch_add(&vka_env_gen, 1);   // (every switch's call site reads again: vka_fgmv.c keys)
+static int parse_eng(const char *s) {
+    if (!strcmp(s, "fsr4")) return VKA_FG_ENG_FSR4;
+    if (!strcmp(s, "mv")) return VKA_FG_ENG_MV;
+    return VKA_FG_ENG_LSFG;
+}
+__attribute__((visibility("default"))) void nxhost_framegen_engine(int engine) {
+    int v = (engine == VKA_FG_ENG_FSR4) ? VKA_FG_ENG_FSR4 : (engine == VKA_FG_ENG_MV) ? VKA_FG_ENG_MV : VKA_FG_ENG_LSFG;
+    if (atomic_exchange(&g_menu, v) == v) return;
+    static const char *const nm[] = {"LSFG", "Native FG (the motion-vector engine)", "FSR 4 (NPU)"};
+    VLOG("frame generation: the launcher picks %s", nm[v]);
+    atomic_fetch_add(&vka_env_gen, 1);   // (every switch's call site reads again: vka_fgui.c keys)
 }
 // Native FG on a game whose profile has no fg_mv row is LSFG (with the launcher's LSFG settings; off without Lossless.dll, vka_framegen.c): decided on the profile at
-// each choice (start, a live switch), never per frame. DM_FG_ENGINE=mv runs the engine on any game
+// each choice (start, a live switch), never per frame. DM_FG_ENGINE=mv|fsr4 runs the engine on any game
 static _Atomic int g_fallback = -1;
 int vka_fgprof_fallback(void) { return atomic_load(&g_fallback) > 0; }
 int vka_fgprof_engine(int *from_env) {
     char b[32]; int m, fb;
     *from_env = 0;
-    if (vka_env_str("DM_FG_ENGINE", b, sizeof b)) { *from_env = 1; atomic_store(&g_fallback, 0); return !strcmp(b, "mv"); }
-    if ((m = atomic_load(&g_menu)) < 0) m = vka_env_str("DM_FG_MENU", b, sizeof b) && !strcmp(b, "mv");
-    fb = m && !vka_fgprof_get()->mv;
+    if (vka_env_str("DM_FG_ENGINE", b, sizeof b)) { *from_env = 1; atomic_store(&g_fallback, 0); return parse_eng(b); }
+    if ((m = atomic_load(&g_menu)) < 0) m = vka_env_str("DM_FG_MENU", b, sizeof b) ? parse_eng(b) : VKA_FG_ENG_LSFG;
+    if (m == VKA_FG_ENG_FSR4) { atomic_store(&g_fallback, 0); return VKA_FG_ENG_FSR4; }
+    fb = (m == VKA_FG_ENG_MV) && !vka_fgprof_get()->mv;
     if (atomic_exchange(&g_fallback, fb) != fb && fb) VLOG("frame generation: Native FG is not available for this game (its profile has no fg_mv row): using LSFG with the launcher's LSFG settings");
-    return m && !fb;
+    return (m == VKA_FG_ENG_MV && !fb) ? VKA_FG_ENG_MV : VKA_FG_ENG_LSFG;
 }
 #endif
