@@ -75,6 +75,7 @@ static VkImageView g_sview[MAXIMG];   // the swapchain images as colour attachme
 static uint32_t g_dev_want_w, g_dev_want_h; static _Atomic int g_dev_on; static int g_win_ew, g_win_eh, g_dev_refused;   // g_dev_refused: the surface took no such extent (not asked again)
 static int g_sview_fsr;   // this swapchain made its views for FSR or a one-pass scaler: a missing view then failed, and a new swapchain would not have it either
 static int g_fps_set; static unsigned g_refresh_n;
+static _Atomic int64_t g_fg_out_ns;   // presented frame period while frame generation is on (0 = off); read by vka_perf.c for the ADPF target
 static _Atomic int g_place_x = 5000, g_place_y = 5000;   // nxhost_picture_place, in 1/10000 of the free space
 void nxhost_picture_place(float x, float y) {
     x = x < 0 ? 0 : x > 1 ? 1 : x; y = y < 0 ? 0 : y > 1 ? 1 : y;
@@ -733,6 +734,7 @@ static void window_take(void) {   // g_pmu held
     swap_destroy(1);
     if (g_win) ANativeWindow_release(g_win);
     g_win = w; g_fps_set = 0; g_dev_want_w = g_dev_want_h = 0; g_win_ew = g_win_eh = 0; atomic_store(&g_dev_on, 0);
+    if (!w) atomic_store_explicit(&g_fg_out_ns, 0, memory_order_relaxed);
     if (w && V.has_android_surface) {
         VkAndroidSurfaceCreateInfoKHR si = {VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = w};
 #ifdef NX_LINUX
@@ -811,6 +813,7 @@ static void frame_rate(double period) {
     g_fps_set = fps; g_refresh_n = 1;   // the panel may switch within a few frames
 }
 void vka_present_rates(int *fps, double *hz) { if (fps) *fps = g_fps_set; if (hz) *hz = g_refresh_ns ? 1e9 / (double)g_refresh_ns : 0; }   // the pace line (vka_perf.c)
+int64_t vka_present_fg_period_ns(void) { return atomic_load_explicit(&g_fg_out_ns, memory_order_relaxed); }   // ADPF target while frame generation is on (vka_perf.c)
 static int g_fg_on;   // frame generation on (present thread): its generated frames follow the panel's refresh (vka_framegen.c), so the refresh is read on while it runs
 static void refresh_poll(void) {
     if (!V.display_timing || !vk.vkGetRefreshCycleDurationGOOGLE) return;
@@ -1063,6 +1066,7 @@ static void *present_main(void *arg) {
         int ng = g_surf ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence && present_order(it.fence) ? 0 : it.fence, (int)it.t.d.format, gen, &hold, &out_period, game_t) : 0;
         double game_period = it.period;
         g_fg_on = out_period > 0;
+        atomic_store_explicit(&g_fg_out_ns, out_period > 0.004 && out_period < 0.2 ? (int64_t)(out_period * 1e9 + 0.5) : 0, memory_order_relaxed);
         if (out_period > 0) it.period = out_period;
         for (int g = 0; g < ng; g++) { pq_item gi = it; gi.src = gen[g]; gi.fit_w = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[2] : (int)it.t.d.width; gi.fit_h = it.has_crop && it.crop[2] > 0 && it.crop[3] > 0 ? it.crop[3] : (int)it.t.d.height; gi.has_crop = 0; gi.ticket = 0; gi.fence = 0; gi.hold = hold; gi.first = !g; vka_fps_note(present_one(&gi), 1); }
         it.first = !ng;

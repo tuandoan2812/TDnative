@@ -146,22 +146,43 @@ void vka_perf_frame(double period_s) {
             break;
         }
     }
-    int64_t tgt = pct ? span_target(period_s, pct) : period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667;
-    if (!pct) { int dm_fps_cap_get(void); int cap = dm_fps_cap_get(); if (cap > 0) { int64_t c = 1000000000ll / cap; if (tgt < c) tgt = c; } }
+    int64_t base_tgt = pct ? span_target(period_s, pct) : period_s > 0.004 && period_s < 0.2 ? (int64_t)(period_s * 1e9) : 16666667;
+    if (!pct) { int dm_fps_cap_get(void); int cap = dm_fps_cap_get(); if (cap > 0) { int64_t c = 1000000000ll / cap; if (base_tgt < c) base_tgt = c; } }
+    // With frame generation on, the graphics pipeline presents multiple buffers per game frame (out_period < game period). On Android 16/17 platforms whose power HAL /
+    // compositor pacing reads the ADPF graphics-pipeline target work duration (Qualcomm/Xiaomi Dolphin sets mTargetFps = 1e9 / target), keeping the target at the game's
+    // 33.3 ms (30 fps) throttles swapchain presentation to 30 buffers/s and halves a 2x 30->60 game to 15->30 fps. Clamp the target to the presented output period and
+    // scale the per-game-frame durations proportionally so the reported utilisation ratio stays unchanged
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns(), tgt = fg_ns >= 4000000 && fg_ns < base_tgt ? fg_ns : base_tgt;
+    double fg_scale = tgt < base_tgt && base_tgt > 0 ? (double)tgt / (double)base_tgt : 1.0;
     pthread_mutex_lock(&g_mu);
     session_update();
     if (g_s && tgt != g_target) { g_target = tgt; H.target(g_s, tgt); VLOG("ADPF target %.2f ms", tgt / 1e6); }
     if (g_s && pct) {
         if (gpu > 0 && s_total > 0 && s_start > 0) {
+            int64_t rt = fg_scale < 1.0 ? (int64_t)(s_total * fg_scale) : s_total;
+            int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+            int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+            if (rt < 1) rt = 1;
+            if (rg < 1) rg = 1;
             static void *wd; if (!wd) wd = H.wd_create();
-            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, s_total); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", s_total / 1e6, gpu / 1e6, tgt / 1e6, pct); }
+            if (wd) { H.wd_start(wd, s_start); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                      int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report of the frame's span: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their span (%.2f ms, GPU %.2f ms) against %.2f ms (DM_VK_ADPF_SPAN=%d)", rt / 1e6, rg / 1e6, tgt / 1e6, pct); }
         }
     } else if (g_s && gpu > 0 && w0 && w > w0) {
+        int64_t rt = fg_scale < 1.0 ? (int64_t)((w - w0) * fg_scale) : (w - w0);
+        int64_t rc = work > 0 ? (fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work) : 0;
+        int64_t rg = fg_scale < 1.0 ? (int64_t)(gpu * fg_scale) : gpu;
+        if (rt < 1) rt = 1;
+        if (rg < 1) rg = 1;
+        int64_t rs = fg_scale < 1.0 ? w - rt : w0;
         static void *wd; if (!wd) wd = H.wd_create();
-        if (wd) { H.wd_start(wd, w0); H.wd_total(wd, w - w0); H.wd_cpu(wd, work > 0 ? work : 0); H.wd_gpu(wd, gpu);
-                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", gpu / 1e6); }
-    } else if (g_s && work > 0) H.report(g_s, work);
+        if (wd) { H.wd_start(wd, rs); H.wd_total(wd, rt); H.wd_cpu(wd, rc); H.wd_gpu(wd, rg);
+                  int r = H.report2(g_s, wd); static int nl; if (r && nl++ < 3) VRED("ADPF report with GPU time: %d", r); else if (!r && !nl++) VLOG("ADPF: frames report their GPU time (%.2f ms)", rg / 1e6); }
+    } else if (g_s && work > 0) {
+        int64_t rc = fg_scale < 1.0 ? (int64_t)(work * fg_scale) : work;
+        if (rc > 0) H.report(g_s, rc);
+    }
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (vka_pace.h) ----------
@@ -278,6 +299,9 @@ void dm_perf_time_constraint(uint64_t period_ns, uint64_t comp_ns) {
     if (!avail()) return;
     int dm_fps_cap_get(void); int cap = dm_fps_cap_get();
     if (cap > 0) { uint64_t c = (uint64_t)(1000000000ll / cap); if (period_ns < c) period_ns = c; }
+    int64_t vka_present_fg_period_ns(void);
+    int64_t fg_ns = vka_present_fg_period_ns();
+    if (fg_ns >= 4000000 && (uint64_t)fg_ns < period_ns) period_ns = (uint64_t)fg_ns;
     pthread_mutex_lock(&g_mu);
     if (!(H.report2 && span_pct()) && period_ns >= 4000000 && period_ns <= 200000000 && (int64_t)period_ns != g_target) { g_target = (int64_t)period_ns; if (g_s) H.target(g_s, g_target); }   // (with DM_VK_ADPF_SPAN vka_perf_frame sets it)
     pthread_mutex_unlock(&g_mu);
