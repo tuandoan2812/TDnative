@@ -68,6 +68,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private static int secondScreenMode = 0;   // DM_SECOND_SCREEN in env.txt or the game's lines (Settings > Advanced, Game holds the other screen): 0 (the default) the other screen stays the system's, 1 a two-screen phone's own panel only, 2 any display (SecondScreenActivity)
     private TouchControls controls;
     private SidePanel panel;
+    private SecondScreen secondScreen;
     private View handle;   // the panel's strip along the right edge (clean mode hides it too; Back still opens the menu, and the panel from it)
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
     private PadOrder order;   // which gamepad gets a player, and which is player 1 (hostSetup)
@@ -1460,6 +1461,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         TextInput.gone(this);
         UserPicker.gone(this);
         CtrlScreen.gone(this);
+        if (secondScreen != null) { secondScreen.destroy(); secondScreen = null; }
         ui.removeCallbacksAndMessages(null);
         if (rumble != null) rumble.stopAll();
         if (padMotion != null) { padMotion.release(); padMotion = null; }
@@ -1684,6 +1686,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             else ui.post(() -> routeReady = true);
         }, "audio-route");
         rt.start();
+        if (Prefs.secondScreen(this) && secondScreen == null) {
+            String name = getIntent().getStringExtra("name");
+            secondScreen = new SecondScreen(this, ui, name != null ? name : "", this::paused,
+                    () -> { if (paused) unpause(); else pause(); },
+                    () -> { if (panel != null) { if (panel.isOpen()) panel.close(); else panel.open(); } });
+            if (!stopped) secondScreen.start();
+        }
     }
 
     // ---- Paused: the game suspended while its screen shows (nxhost_lifecycle 4 / 5); on its return from the background with pause-on-return on (the game's setting, on by
@@ -1861,6 +1870,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             else Native.note("audio focus asked for again on the return: refused");
         }
         Native.lifecycle(2);
+        if (secondScreen != null) secondScreen.start();
     }
     private void syncMotionRotation(Display display) {
         if (display == null) return;
@@ -1906,6 +1916,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     @Override protected void onStop() {
         onScreen = false;
+        if (secondScreen != null) secondScreen.stop();
         if (started) { stopped = true; if (!isChangingConfigurations()) hostInBackground = true; Native.lifecycle(1); }
         if (!isChangingConfigurations()) SecondScreenActivity.close();   // the game in the background (Home, the screen off): the other screen shows its home again
         super.onStop();

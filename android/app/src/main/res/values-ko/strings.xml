@@ -1512,4 +1512,15 @@
     <string name="prepare_survey_running">게임 파일 읽는 중…</string>
     <string name="prepare_tool_stalled">준비 도구가 더 이상 진행되지 않습니다.</string>
     <string name="prepare_step_log_detail">자세한 내용은 해당 단계의 로그를 확인하세요.</string>
+    <string name="settings_second_screen">보조 화면</string>
+    <string name="settings_second_screen_note">게임 실행 중 보조 디스플레이에 실시간 프레임 속도와 빠른 제어를 표시합니다. 끄면 아무 작업도 실행되지 않습니다.</string>
+    <string name="second_screen_paused">일시 정지됨</string>
+    <string name="second_screen_waiting">프레임 대기 중…</string>
+    <string name="second_screen_frame_time">프레임 시간</string>
+    <string name="second_screen_low_fps">1% 최저</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">프레임 생성</string>
+    <string name="second_screen_pause">일시 정지</string>
+    <string name="second_screen_resume">계속</string>
+    <string name="second_screen_menu">메뉴</string>
 </resources>

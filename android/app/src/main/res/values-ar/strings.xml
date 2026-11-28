@@ -1567,4 +1567,15 @@
     <string name="prepare_survey_running">جارٍ قراءة ملفات اللعبة…</string>
     <string name="prepare_tool_stalled">توقفت أداة التحضير عن إحراز تقدم.</string>
     <string name="prepare_step_log_detail">راجع سجل الخطوة للتفاصيل.</string>
+    <string name="settings_second_screen">الشاشة الثانية</string>
+    <string name="settings_second_screen_note">عرض معدل الإطارات المباشر وعناصر التحكم السريعة على شاشة ثانوية أثناء تشغيل اللعبة. الإيقاف لا يشغل شيئاً.</string>
+    <string name="second_screen_paused">متوقف مؤقتاً</string>
+    <string name="second_screen_waiting">في انتظار الإطارات…</string>
+    <string name="second_screen_frame_time">زمن الإطار</string>
+    <string name="second_screen_low_fps">أدنى 1%</string>
+    <string name="second_screen_gpu">معالج الرسوميات</string>
+    <string name="second_screen_framegen">توليد الإطارات</string>
+    <string name="second_screen_pause">إيقاف مؤقت</string>
+    <string name="second_screen_resume">استئناف</string>
+    <string name="second_screen_menu">القائمة</string>
 </resources>

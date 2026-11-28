@@ -1607,4 +1607,15 @@
     <string name="saves_root_err_in_app">The folder %1$s is inside the app\'s packs, games, or temporary folders. Pick a folder outside them.</string>
     <string name="saves_root_err_in_game">The folder %1$s is inside a game folder. Pick a separate folder.</string>
     <string name="prepare_added_to_queue">Added to the Prepare queue.</string>
+    <string name="settings_second_screen">Second screen</string>
+    <string name="settings_second_screen_note">Show live frame rate and quick controls on a secondary display while a game runs. Off does nothing.</string>
+    <string name="second_screen_paused">Paused</string>
+    <string name="second_screen_waiting">Waiting for frames…</string>
+    <string name="second_screen_frame_time">Frame time</string>
+    <string name="second_screen_low_fps">1% low</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">Frame gen</string>
+    <string name="second_screen_pause">Pause</string>
+    <string name="second_screen_resume">Resume</string>
+    <string name="second_screen_menu">Menu</string>
 </resources>

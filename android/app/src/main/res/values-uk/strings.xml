@@ -1545,4 +1545,15 @@
     <string name="prepare_survey_running">Читання файлів гри…</string>
     <string name="prepare_tool_stalled">Інструмент підготовки перестав просуватися.</string>
     <string name="prepare_step_log_detail">Подробиці дивіться в журналі етапу.</string>
+    <string name="settings_second_screen">Другий екран</string>
+    <string name="settings_second_screen_note">Показувати частоту кадрів наживо та швидке керування на додатковому дисплеї під час гри. Коли вимкнено, нічого не запускається.</string>
+    <string name="second_screen_paused">Призупинено</string>
+    <string name="second_screen_waiting">Очікування кадрів…</string>
+    <string name="second_screen_frame_time">Час кадру</string>
+    <string name="second_screen_low_fps">1% низьких</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">Ген. кадрів</string>
+    <string name="second_screen_pause">Пауза</string>
+    <string name="second_screen_resume">Продовжити</string>
+    <string name="second_screen_menu">Меню</string>
 </resources>

@@ -864,6 +864,11 @@ public final class MainActivity extends Activity {
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         rot.value(rotationLabel(Prefs.rotationAuto(this)));
         play.addView(rot.view);
+        play.addView(new Ui.Setting(this, "🖥️", Tx.s(R.string.settings_second_screen), null)
+                .toggle(this, Prefs.secondScreen(this), (b, on) -> {
+                    if (!Prefs.secondScreen(this, on)) Native.note("prefs: failed to save second_screen");
+                })
+                .value(Tx.s(R.string.settings_second_screen_note)).view);
         ctl.addView(new Ui.Setting(this, "🔘", Tx.s(R.string.settings_show_hide_button), null).toggle(this, TouchControls.toggleButton(this), (b, on) -> TouchControls.toggleButton(this, on))
                 .value(Tx.s(R.string.settings_the_small_button_at_the)).view);
         // How a controller opens the in-game panel (PadPanel); the panel opens by touch with a swipe in from the right edge or Back

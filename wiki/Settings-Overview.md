@@ -50,6 +50,7 @@ Which games recommend what is on each game's page in [Games](Games).
 | Display | **Overlay** | the text over the game: [Settings: Performance](Settings-Performance#overlay) |
 | Display | **Show startup log** | on: the boot log shows over the black screen until the game draws its first frame; off: one "starting" line instead. Crashes still show either way, and the log is always saved ([Troubleshooting](Troubleshooting)). Default off |
 | Display | **Screen rotation** | [Settings: Controls](Settings-Controls) |
+| Display | **Second screen** | off by default: when on, shows live frame rate telemetry and non-focusable Pause/Resume and Menu controls on a built-in or attached secondary display while a game runs |
 | Controls | **On-screen controls**, **Show / hide button**, **Controller: in-game panel**, **Rumble**, **Xbox button label swap**, **Button mapping** | [Settings: Controls](Settings-Controls) |
 | Defaults for all games (closed group; tap to open; each game's page can override them) | **Resolution**, **Frame rate cap**, **Use fast cores**, **Upscaler**, **FSR sharpness**, **Dynamic resolution**, **Frame generation**, **Picture size**, **Touch controls style**, **In-game panel look** | [Settings: Performance](Settings-Performance) |
 | Performance and picture | **Frame generation** | [Settings: Performance](Settings-Performance) |

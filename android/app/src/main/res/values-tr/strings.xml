@@ -1523,4 +1523,15 @@
     <string name="prepare_survey_running">Oyun dosyaları okunuyor…</string>
     <string name="prepare_tool_stalled">Hazırlama aracı ilerlemeyi durdurdu.</string>
     <string name="prepare_step_log_detail">Ayrıntılar için adım günlüğüne bak.</string>
+    <string name="settings_second_screen">İkinci ekran</string>
+    <string name="settings_second_screen_note">Oyun çalışırken ikincil ekranda canlı kare hızı ve hızlı kontroller gösterir. Kapalıyken hiçbir şey çalışmaz.</string>
+    <string name="second_screen_paused">Duraklatıldı</string>
+    <string name="second_screen_waiting">Kare bekleniyor…</string>
+    <string name="second_screen_frame_time">Kare süresi</string>
+    <string name="second_screen_low_fps">%1 düşük</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">Kare üretimi</string>
+    <string name="second_screen_pause">Duraklat</string>
+    <string name="second_screen_resume">Sürdür</string>
+    <string name="second_screen_menu">Menü</string>
 </resources>

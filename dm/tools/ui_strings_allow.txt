@@ -92,6 +92,10 @@ main/java/dev/nxnative/android/ReleasePage.java	1. A numbered item\n2) Another o
 main/java/dev/nxnative/android/ReleasePage.java	<img src=\"https://raw.githubusercontent.com/github/explore/main/topics/java/java.png\" alt=\"The second picture (HTML)\">\n\n
 main/java/dev/nxnative/android/ReleasePage.java	![A picture that is not there](https://raw.githubusercontent.com/github/explore/main/does-not-exist.png)\n\n
 main/java/dev/nxnative/android/ReleasePage.java	![Refused host](https://example.org/x.png)\n\nThe end of the sample.
+main/java/dev/nxnative/android/SecondScreen.java	%.1f FPS
+main/java/dev/nxnative/android/SecondScreen.java	%s: %.1f FPS
+main/java/dev/nxnative/android/SecondScreen.java	%s: %.1f FPS (x%.0f)
+main/java/dev/nxnative/android/SecondScreen.java	%s: %.1f ms
 main/java/dev/nxnative/android/SelftestActivity.java	FAIL: cannot open the log 
 main/java/dev/nxnative/android/ShaderLibs.java	(?s).*\"accepted\"\\s*:\\s*true.*
 main/java/dev/nxnative/android/TextInput.java	: the maximum is used as the minimum

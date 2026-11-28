@@ -823,4 +823,7 @@ final class Prefs {
     /** Test builds: Home shows sample games (MainActivity.refreshDemo) */
     static boolean demoGames(Context c) { return of(c).getBoolean("demo_games", false); }
     static void demoGames(Context c, boolean on) { of(c).edit().putBoolean("demo_games", on).commit(); }
+    /** Settings › Display › Second screen: show live telemetry and quick controls on a secondary display while a game runs; off by default */
+    static boolean secondScreen(Context c) { return of(c).getBoolean("second_screen", false); }
+    static boolean secondScreen(Context c, boolean on) { return of(c).edit().putBoolean("second_screen", on).commit(); }
 }

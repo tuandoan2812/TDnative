@@ -1534,4 +1534,15 @@
     <string name="prepare_survey_running">Lecture des fichiers du jeu…</string>
     <string name="prepare_tool_stalled">L’outil de préparation ne progresse plus.</string>
     <string name="prepare_step_log_detail">Consultez le journal de l’étape pour plus de détails.</string>
+    <string name="settings_second_screen">Second écran</string>
+    <string name="settings_second_screen_note">Affiche la fréquence d\'images en direct et des contrôles rapides sur un écran secondaire pendant une partie. Désactivé, rien ne s\'exécute.</string>
+    <string name="second_screen_paused">En pause</string>
+    <string name="second_screen_waiting">En attente d\'images…</string>
+    <string name="second_screen_frame_time">Temps d\'image</string>
+    <string name="second_screen_low_fps">1% bas</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">Gén. d\'images</string>
+    <string name="second_screen_pause">Pause</string>
+    <string name="second_screen_resume">Reprendre</string>
+    <string name="second_screen_menu">Menu</string>
 </resources>

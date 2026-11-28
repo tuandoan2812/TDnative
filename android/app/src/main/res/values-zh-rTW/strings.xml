@@ -1512,4 +1512,15 @@
     <string name="prepare_survey_running">正在讀取遊戲檔案…</string>
     <string name="prepare_tool_stalled">準備工具已停止推進。</string>
     <string name="prepare_step_log_detail">詳細資料請參閱該步驟的記錄。</string>
+    <string name="settings_second_screen">副螢幕顯示</string>
+    <string name="settings_second_screen_note">遊戲執行時在副螢幕顯示即時幀率與快捷控制。關閉時不會執行任何動作。</string>
+    <string name="second_screen_paused">已暫停</string>
+    <string name="second_screen_waiting">等待畫面幀…</string>
+    <string name="second_screen_frame_time">幀時間</string>
+    <string name="second_screen_low_fps">1% 低幀</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">補幀</string>
+    <string name="second_screen_pause">暫停</string>
+    <string name="second_screen_resume">繼續</string>
+    <string name="second_screen_menu">選單</string>
 </resources>

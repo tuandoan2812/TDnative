@@ -1523,4 +1523,15 @@
     <string name="prepare_survey_running">Spieldateien werden gelesen…</string>
     <string name="prepare_tool_stalled">Die Vorbereitung macht keine Fortschritte mehr.</string>
     <string name="prepare_step_log_detail">Details stehen im Protokoll des Schritts.</string>
+    <string name="settings_second_screen">Zweiter Bildschirm</string>
+    <string name="settings_second_screen_note">Live-Bildrate und Schnellsteuerung während eines Spiels auf einem Zweitbildschirm anzeigen. Aus führt nichts aus.</string>
+    <string name="second_screen_paused">Pausiert</string>
+    <string name="second_screen_waiting">Warte auf Frames…</string>
+    <string name="second_screen_frame_time">Framezeit</string>
+    <string name="second_screen_low_fps">1%-Low</string>
+    <string name="second_screen_gpu">GPU</string>
+    <string name="second_screen_framegen">Frame-Gen</string>
+    <string name="second_screen_pause">Pause</string>
+    <string name="second_screen_resume">Fortsetzen</string>
+    <string name="second_screen_menu">Menü</string>
 </resources>
