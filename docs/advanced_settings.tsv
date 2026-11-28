@@ -572,6 +572,7 @@ DM_VK_FSR3_OUT_W	developer	Graphics			text			both
 DM_VK_FSR3_RESET	developer	Diagnostics			text			both							
 DM_VK_FSR3_SHARP	developer	Graphics			text			both							
 DM_VK_FSR3_WAVE	developer	Diagnostics			text		1 (quad shuffles) with Turnip, 0 with other drivers	both							
+DM_VK_FSR4_CIVAC	developer	Diagnostics			text			both							
 DM_VK_FSR4_FG_DUMP	developer	Diagnostics			text			both							
 DM_VK_FSR4_FG_GAMEMV	developer	Performance			text			both							
 DM_VK_FSR4_FG_LOG	developer	Diagnostics			text			both							
@@ -601,6 +602,7 @@ DM_VK_GPU_FLOOR_KGSL	developer	Graphics			text			both
 DM_VK_GPU_FLOOR_LO	developer	Graphics			text			both							
 DM_VK_GPU_FLOOR_LOG	developer	Diagnostics			text			both							
 DM_VK_GPU_FLOOR_PERIOD	developer	Graphics			text			both							
+DM_VK_GPU_FLOOR_THERMAL	developer	Graphics			text			both							
 DM_VK_GSR2_BOXMOTW	developer	Diagnostics			text			both							
 DM_VK_GSR2_BSMOV	developer	Diagnostics			text			both							
 DM_VK_GSR2_CLARITY	developer	Graphics			text			both							

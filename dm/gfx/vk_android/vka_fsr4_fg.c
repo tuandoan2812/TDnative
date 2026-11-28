@@ -391,7 +391,7 @@ static int init_now(void) {
         snprintf(G.unavail_reason, sizeof G.unavail_reason, "DM_FSR4_DIR is not set");
         return 0;
     }
-    char pwr[32] = "turbo";
+    char pwr[32] = "auto";
     vka_env_str("DM_VK_FSR4_POWER", pwr, sizeof pwr);
     G.qnn = vka_fsr4_qnn_fg_init(dir, pwr);
     if (!G.qnn) {

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -32,9 +33,20 @@ typedef const fsr4_native_handle *(*pfn_ahb_get_native_handle)(const AHardwareBu
 // Shared process-wide QNN HTP v81 runtime (one unsigned PD, one backend/device, one perf vote)
 // so FSR 4 Super Resolution (vk-replay thread) and FSR 4 ML Frame Gen (vk-present thread)
 // can execute concurrently without double-initializing Hexagon FastRPC.
+enum {
+    FSR4_PWR_BURST    = 0,
+    FSR4_PWR_TURBO    = 1,
+    FSR4_PWR_BALANCED = 2,
+    FSR4_PWR_LOW      = 3,
+};
+
 typedef struct {
     int refs;
     char power_mode[32];
+    int cur_tier;
+    int auto_mode;
+    double last_pwr_ms;
+    uint32_t last_env_gen;
     void *lib_cdsp, *lib_sys, *lib_htp;
     const QnnSystemInterface_ImplV1_11_t *S;
     const QnnInterface_ImplV2_36_t *Q;
@@ -255,68 +267,175 @@ static int qnn_ahb_alloc(qnn_ahb *b, size_t bytes, size_t dline, const char *tag
     return 1;
 }
 
-static int apply_power_profile(qnn_rt *rt, const char *mode) {
-    const QnnHtpDevice_Infrastructure_t *infra = NULL;
-    if (!rt->Q->deviceGetInfrastructure || rt->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
-        return -1;
-    rt->perf = &infra->perfInfra;
-    if (!rt->perf->createPowerConfigId || !rt->perf->setPowerConfig) return -1;
-    if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
-    rt->has_power_id = 1;
-
-    uint32_t corner = QNN_HTP_VCORNER_TURBO, hmx_corner = QNN_HTP_EXP_VCORNER_TUR;
-    if (mode && !strcmp(mode, "burst")) {
-        corner = QNN_HTP_VCORNER_MAX;
-        hmx_corner = QNN_HTP_EXP_VCORNER_MAX;
-    } else if (mode && (!strcmp(mode, "balanced") || !strcmp(mode, "nom"))) {
-        corner = QNN_HTP_VCORNER_NOM;
-        hmx_corner = QNN_HTP_EXP_VCORNER_NOM;
-    } else if (mode && !strcmp(mode, "low")) {
-        corner = QNN_HTP_VCORNER_SVS;
-        hmx_corner = QNN_HTP_EXP_VCORNER_SVS;
+static const char *tier_name(int tier) {
+    switch (tier) {
+    case FSR4_PWR_BURST: return "burst";
+    case FSR4_PWR_TURBO: return "turbo";
+    case FSR4_PWR_BALANCED: return "balanced";
+    case FSR4_PWR_LOW: return "low";
+    default: return "unset";
     }
-    QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx;
+}
+
+static int apply_power_tier_locked(qnn_rt *rt, int tier) {
+    if (!rt->perf) {
+        const QnnHtpDevice_Infrastructure_t *infra = NULL;
+        if (!rt->Q->deviceGetInfrastructure || rt->Q->deviceGetInfrastructure(&infra) != QNN_SUCCESS_CODE || !infra || infra->infraType != QNN_HTP_DEVICE_INFRA_TYPE_PERF)
+            return -1;
+        rt->perf = &infra->perfInfra;
+    }
+    if (!rt->perf->createPowerConfigId || !rt->perf->setPowerConfig) return -1;
+    if (!rt->has_power_id) {
+        if (rt->perf->createPowerConfigId(0, 0, &rt->power_id) != QNN_SUCCESS_CODE) return -1;
+        rt->has_power_id = 1;
+    }
+
+    uint32_t pmode = QNN_HTP_POWERMODE_ADJUST_UP_DOWN;
+    uint32_t sleep_dis = 0, sleep_lat = 200;
+    uint32_t c_min = QNN_HTP_VCORNER_SVS, c_tgt = QNN_HTP_VCORNER_TURBO, c_max = QNN_HTP_VCORNER_TURBO;
+    uint32_t rpc_lat = 100, rpc_poll = 0;
+    uint32_t h_min = QNN_HTP_EXP_VCORNER_SVS, h_tgt = QNN_HTP_EXP_VCORNER_TUR, h_max = QNN_HTP_EXP_VCORNER_TUR;
+    uint32_t h_perf = QNN_HTP_CLK_PERF_HIGH;
+    uint32_t hmx_timeout_us = 1000;
+
+    if (tier == FSR4_PWR_BURST) {
+        pmode = QNN_HTP_POWERMODE_PERF;
+        sleep_dis = 1; sleep_lat = 100;
+        c_min = c_tgt = c_max = QNN_HTP_VCORNER_MAX;
+        rpc_lat = 100; rpc_poll = 9999;
+        h_min = h_tgt = h_max = QNN_HTP_EXP_VCORNER_MAX;
+        h_perf = QNN_HTP_CLK_PERF_HIGH;
+        hmx_timeout_us = 0;
+    } else if (tier == FSR4_PWR_BALANCED) {
+        pmode = QNN_HTP_POWERMODE_POWER_SAVER;
+        sleep_dis = 0; sleep_lat = 500;
+        c_min = QNN_HTP_VCORNER_SVS2; c_tgt = QNN_HTP_VCORNER_NOM; c_max = QNN_HTP_VCORNER_NOM;
+        rpc_lat = 200; rpc_poll = 0;
+        h_min = QNN_HTP_EXP_VCORNER_LOW_SVS; h_tgt = QNN_HTP_EXP_VCORNER_NOM; h_max = QNN_HTP_EXP_VCORNER_NOM;
+        h_perf = QNN_HTP_CLK_PERF_HIGH;
+        hmx_timeout_us = 500;
+    } else if (tier == FSR4_PWR_LOW) {
+        pmode = QNN_HTP_POWERMODE_POWER_SAVER_AGG;
+        sleep_dis = 0; sleep_lat = 1000;
+        c_min = QNN_HTP_VCORNER_SVS2; c_tgt = QNN_HTP_VCORNER_SVS; c_max = QNN_HTP_VCORNER_NOM;
+        rpc_lat = 400; rpc_poll = 0;
+        h_min = QNN_HTP_EXP_VCORNER_LOW_SVS; h_tgt = QNN_HTP_EXP_VCORNER_SVS; h_max = QNN_HTP_EXP_VCORNER_NOM;
+        h_perf = QNN_HTP_CLK_PERF_LOW;
+        hmx_timeout_us = 300;
+    }
+
+    QnnHtpPerfInfrastructure_PowerConfig_t dcvs, lat, poll, hmx, hmx_to;
     memset(&dcvs, 0, sizeof dcvs);
     dcvs.option = QNN_HTP_POWER_OPT_DCVS_V3;
     dcvs.dcvsV3Config.contextId = rt->power_id;
     dcvs.dcvsV3Config.setDcvsEnable = 1;
     dcvs.dcvsV3Config.dcvsEnable = 1;
-    dcvs.dcvsV3Config.powerMode = QNN_HTP_POWERMODE_PERF;
+    dcvs.dcvsV3Config.powerMode = pmode;
     dcvs.dcvsV3Config.setSleepLatency = 1;
-    dcvs.dcvsV3Config.sleepLatency = 100;
+    dcvs.dcvsV3Config.sleepLatency = sleep_lat;
     dcvs.dcvsV3Config.setSleepDisable = 1;
-    dcvs.dcvsV3Config.sleepDisable = 1;
+    dcvs.dcvsV3Config.sleepDisable = sleep_dis;
     dcvs.dcvsV3Config.setBusParams = 1;
-    dcvs.dcvsV3Config.busVoltageCornerMin = corner;
-    dcvs.dcvsV3Config.busVoltageCornerTarget = corner;
-    dcvs.dcvsV3Config.busVoltageCornerMax = corner;
+    dcvs.dcvsV3Config.busVoltageCornerMin = c_min;
+    dcvs.dcvsV3Config.busVoltageCornerTarget = c_tgt;
+    dcvs.dcvsV3Config.busVoltageCornerMax = c_max;
     dcvs.dcvsV3Config.setCoreParams = 1;
-    dcvs.dcvsV3Config.coreVoltageCornerMin = corner;
-    dcvs.dcvsV3Config.coreVoltageCornerTarget = corner;
-    dcvs.dcvsV3Config.coreVoltageCornerMax = corner;
+    dcvs.dcvsV3Config.coreVoltageCornerMin = c_min;
+    dcvs.dcvsV3Config.coreVoltageCornerTarget = c_tgt;
+    dcvs.dcvsV3Config.coreVoltageCornerMax = c_max;
 
     memset(&lat, 0, sizeof lat);
     lat.option = QNN_HTP_POWER_OPT_RPC_CONTROL_LATENCY;
-    lat.rpcControlLatencyConfig = 100;
+    lat.rpcControlLatencyConfig = rpc_lat;
 
     memset(&poll, 0, sizeof poll);
     poll.option = QNN_HTP_POWER_OPT_RPC_POLLING_TIME;
-    poll.rpcPollingTimeConfig = 9999;
+    poll.rpcPollingTimeConfig = rpc_poll;
 
     memset(&hmx, 0, sizeof hmx);
     hmx.option = QNN_HTP_POWER_OPT_HMX_V2;
     hmx.hmxV2Config.hmxPickDefault = 0;
-    hmx.hmxV2Config.hmxVoltageCornerMin = hmx_corner;
-    hmx.hmxV2Config.hmxVoltageCornerTarget = hmx_corner;
-    hmx.hmxV2Config.hmxVoltageCornerMax = hmx_corner;
-    hmx.hmxV2Config.hmxPerfMode = QNN_HTP_CLK_PERF_HIGH;
+    hmx.hmxV2Config.hmxVoltageCornerMin = h_min;
+    hmx.hmxV2Config.hmxVoltageCornerTarget = h_tgt;
+    hmx.hmxV2Config.hmxVoltageCornerMax = h_max;
+    hmx.hmxV2Config.hmxPerfMode = h_perf;
 
-    const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs[] = {&dcvs, &lat, &poll, &hmx, NULL};
-    if (rt->perf->setPowerConfig(rt->power_id, cfgs) != QNN_SUCCESS_CODE) {
-        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs3[] = {&dcvs, &lat, &poll, NULL};
-        if (rt->perf->setPowerConfig(rt->power_id, cfgs3) != QNN_SUCCESS_CODE) return -1;
+    memset(&hmx_to, 0, sizeof hmx_to);
+    hmx_to.option = QNN_HTP_POWER_OPT_HMX_TIMEOUT;
+    hmx_to.hmxTimeoutIntervalUsConfig = hmx_timeout_us;
+
+    if (hmx_timeout_us > 0) {
+        const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs5[] = {&dcvs, &lat, &poll, &hmx, &hmx_to, NULL};
+        if (rt->perf->setPowerConfig(rt->power_id, cfgs5) == QNN_SUCCESS_CODE) { rt->cur_tier = tier; return 0; }
     }
-    return 0;
+    const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs4[] = {&dcvs, &lat, &poll, &hmx, NULL};
+    if (rt->perf->setPowerConfig(rt->power_id, cfgs4) == QNN_SUCCESS_CODE) { rt->cur_tier = tier; return 0; }
+    const QnnHtpPerfInfrastructure_PowerConfig_t *cfgs3[] = {&dcvs, &lat, &poll, NULL};
+    if (rt->perf->setPowerConfig(rt->power_id, cfgs3) == QNN_SUCCESS_CODE) { rt->cur_tier = tier; return 0; }
+    VRED_ONCE("FSR4 NPU: setPowerConfig(tier=%s) failed", tier_name(tier));
+    return -1;
+}
+
+static int parse_power_mode(const char *mode, int *is_auto) {
+    if (is_auto) *is_auto = 0;
+    if (mode && !strcasecmp(mode, "burst")) return FSR4_PWR_BURST;
+    if (mode && !strcasecmp(mode, "turbo")) return FSR4_PWR_TURBO;
+    if (mode && (!strcasecmp(mode, "balanced") || !strcasecmp(mode, "nom"))) return FSR4_PWR_BALANCED;
+    if (mode && !strcasecmp(mode, "low")) return FSR4_PWR_LOW;
+    if (is_auto) *is_auto = 1;
+    float hr = 0.0f;
+    int th = vka_thermal_cached(&hr);
+    if (th >= 2 || (hr == hr && hr >= 0.90f)) return FSR4_PWR_LOW;
+    if (th >= 1 || (hr == hr && hr >= 0.78f)) return FSR4_PWR_BALANCED;
+    return FSR4_PWR_TURBO;
+}
+
+static void qnn_power_tick_locked(qnn_rt *rt) {
+    uint32_t egen = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    double now = mono_ms();
+    if (egen == rt->last_env_gen && rt->last_pwr_ms > 0.0 && now - rt->last_pwr_ms < 1000.0) return;
+    rt->last_env_gen = egen;
+    rt->last_pwr_ms = now;
+
+    char mode[32] = "auto";
+    vka_env_str("DM_VK_FSR4_POWER", mode, sizeof mode);
+    if (!mode[0]) snprintf(mode, sizeof mode, "auto");
+    int is_auto = 0;
+    int target_tier = parse_power_mode(mode, &is_auto);
+    rt->auto_mode = is_auto;
+    snprintf(rt->power_mode, sizeof rt->power_mode, "%s", mode);
+
+    if (!is_auto) {
+        if (target_tier != rt->cur_tier) {
+            int prev = rt->cur_tier;
+            if (apply_power_tier_locked(rt, target_tier) == 0)
+                VLOG("FSR4 NPU: power tier %s -> %s (DM_VK_FSR4_POWER=%s)", tier_name(prev), tier_name(target_tier), mode);
+        }
+        return;
+    }
+
+    float hr = 0.0f;
+    int th = vka_thermal_cached(&hr);
+    int cur = rt->cur_tier;
+    int next = cur;
+    if (cur < 0) {
+        next = target_tier;
+    } else if (cur == FSR4_PWR_TURBO) {
+        if (th >= 2 || (hr == hr && hr >= 0.90f)) next = FSR4_PWR_LOW;
+        else if (th >= 1 || (hr == hr && hr >= 0.78f)) next = FSR4_PWR_BALANCED;
+    } else if (cur == FSR4_PWR_BALANCED) {
+        if (th >= 2 || (hr == hr && hr >= 0.90f)) next = FSR4_PWR_LOW;
+        else if (th <= 0 && (!(hr == hr) || hr <= 0.72f)) next = FSR4_PWR_TURBO;
+    } else if (cur == FSR4_PWR_LOW) {
+        if (th <= 0 && (!(hr == hr) || hr <= 0.72f)) next = FSR4_PWR_TURBO;
+        else if (th <= 1 && (!(hr == hr) || hr <= 0.82f)) next = FSR4_PWR_BALANCED;
+    } else {
+        next = target_tier;
+    }
+    if (next != cur) {
+        if (apply_power_tier_locked(rt, next) == 0)
+            VLOG("FSR4 NPU: thermal power tier %s -> %s (thermal=%d headroom=%.2f)", tier_name(cur), tier_name(next), th, (double)hr);
+    }
 }
 
 static void rt_teardown_locked(void) {
@@ -363,7 +482,8 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
     }
     memset(&g_rt, 0, sizeof g_rt);
     g_rt.dline = query_dcache_line();
-    snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "turbo");
+    g_rt.cur_tier = -1;
+    snprintf(g_rt.power_mode, sizeof g_rt.power_mode, "%s", (power_mode && *power_mode) ? power_mode : "auto");
 
     ensure_adsp_path(fsr4_dir);
     request_unsigned_pd(&g_rt);
@@ -428,8 +548,13 @@ static int rt_acquire_locked(const char *fsr4_dir, const char *power_mode) {
         return 0;
     }
 
-    if (apply_power_profile(&g_rt, g_rt.power_mode) == 0)
-        VLOG("FSR4 NPU: HTP v81 runtime initialized (power=%s)", g_rt.power_mode);
+    int is_auto = 0;
+    int init_tier = parse_power_mode(g_rt.power_mode, &is_auto);
+    g_rt.auto_mode = is_auto;
+    g_rt.last_pwr_ms = mono_ms();
+    g_rt.last_env_gen = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    if (apply_power_tier_locked(&g_rt, init_tier) == 0)
+        VLOG("FSR4 NPU: HTP v81 runtime initialized (power=%s, tier=%s)", g_rt.power_mode, tier_name(g_rt.cur_tier));
     else
         VLOG("FSR4 NPU: HTP v81 runtime initialized without perf vote");
 
@@ -729,9 +854,11 @@ int vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms) {
     if (!q || preset < 0 || preset > 1 || (slot != 0 && slot != 1)) return 0;
     uint64_t off_in = (uint64_t)slot * VKA_FSR4_TENSOR_BYTES;
     uint64_t off_out = (uint64_t)(2 + slot) * VKA_FSR4_TENSOR_BYTES;
-    civac_range(q->buf.mapped + off_in, VKA_FSR4_TENSOR_BYTES, q->dline);
+    int do_civac = VKA_ENV("DM_VK_FSR4_CIVAC", 0);
+    if (do_civac) civac_range(q->buf.mapped + off_in, VKA_FSR4_TENSOR_BYTES, q->dline);
 
     pthread_mutex_lock(&g_rt_mu);
+    qnn_power_tick_locked(&g_rt);
     qnn_graph *p = &q->presets[preset];
     if (!p->ready && !load_sr_preset_locked(q, preset)) {
         pthread_mutex_unlock(&g_rt_mu);
@@ -742,7 +869,7 @@ int vka_fsr4_qnn_exec(vka_fsr4_qnn *q, int preset, int slot, double *out_ms) {
     double dt = mono_ms() - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
-    civac_range(q->buf.mapped + off_out, VKA_FSR4_TENSOR_BYTES, q->dline);
+    if (do_civac) civac_range(q->buf.mapped + off_out, VKA_FSR4_TENSOR_BYTES, q->dline);
     if (out_ms) *out_ms = dt;
     if (qe != QNN_SUCCESS_CODE) {
         VRED_ONCE("FSR4 NPU: QnnGraph_execute failed rc=0x%llx", (unsigned long long)qe);
@@ -813,9 +940,11 @@ int vka_fsr4_qnn_fg_exec(vka_fsr4_qnn_fg *q, int stage, double *out_ms) {
     uint64_t out_off = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_OUT_OFF : VKA_FSR4_FG_S3_OUT_OFF;
     size_t out_sz = (stage == VKA_FSR4_FG_STAGE_FLOW) ? VKA_FSR4_FG_S1_OUT_BYTES : VKA_FSR4_FG_S3_OUT_BYTES;
 
-    civac_range(q->buf.mapped + in_off, in_sz, q->dline);
+    int do_civac = VKA_ENV("DM_VK_FSR4_CIVAC", 0);
+    if (do_civac) civac_range(q->buf.mapped + in_off, in_sz, q->dline);
 
     pthread_mutex_lock(&g_rt_mu);
+    qnn_power_tick_locked(&g_rt);
     qnn_graph *g = &q->stages[stage];
     if (!g->ready) {
         pthread_mutex_unlock(&g_rt_mu);
@@ -826,7 +955,7 @@ int vka_fsr4_qnn_fg_exec(vka_fsr4_qnn_fg *q, int stage, double *out_ms) {
     double dt = mono_ms() - t0;
     pthread_mutex_unlock(&g_rt_mu);
 
-    civac_range(q->buf.mapped + out_off, out_sz, q->dline);
+    if (do_civac) civac_range(q->buf.mapped + out_off, out_sz, q->dline);
     if (out_ms) *out_ms = dt;
     if (qe != QNN_SUCCESS_CODE) {
         VRED_ONCE("FSR4 FG: QnnGraph_execute(stage=%d) failed rc=0x%llx", stage, (unsigned long long)qe);

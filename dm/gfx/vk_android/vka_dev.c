@@ -1229,20 +1229,35 @@ void vka_floor_span(uint64_t frame, uint64_t ns) {           // the completion t
     if (ns > atomic_load(&g_fspan[k])) atomic_store(&g_fspan[k], ns);
 }
 uint64_t vka_floor_span_of(uint64_t frame) { unsigned k = frame % FSPAN; return atomic_load(&g_fspan_f[k]) == frame ? atomic_load(&g_fspan[k]) : 0; }   // 0 = not in (vka_perf.c DM_VK_ADPF_SPAN)
+double mtl_gpu_ms(uint64_t f);
 static int cmp_u64(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
-static int floor_auto(int top, uint64_t f) {
+static int floor_auto(int top, uint64_t f, double period_override_ms) {
     static int cur = -1; static uint64_t last_f, changed_f;
     if (cur < 0 || cur > top) cur = top;
     if (f == last_f) return cur;
     last_f = f;
     uint64_t v[30]; int n = 0;
-    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) { unsigned k = g % FSPAN; if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) v[n++] = atomic_load(&g_fspan[k]); }
+    double gv[30]; int ng = 0;
+    for (uint64_t g = f > 3 ? f - 3 : 0; g > 0 && g + 34 > f && n < 30; g--) {
+        unsigned k = g % FSPAN;
+        if (atomic_load(&g_fspan_f[k]) == g && atomic_load(&g_fspan[k])) v[n++] = atomic_load(&g_fspan[k]);
+        if (ng < 30) { double gm = mtl_gpu_ms(g); if (gm > 0.0) gv[ng++] = gm; }
+    }
     if (n < 20) return cur;
     qsort(v, n, sizeof *v, cmp_u64);
-    double p90 = v[n * 9 / 10] / 1e6, per = vka_floor_period_ns() / 1e6;
+    double span_p90 = v[n * 9 / 10] / 1e6;
+    double per = period_override_ms > 0.0 ? period_override_ms : vka_floor_period_ns() / 1e6;
+    double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", 2.0), lo = VKA_ENVF("DM_VK_GPU_FLOOR_LO", 5.0);   // ms below the period: raise above per - hi, lower below per - lo
+    double p90 = span_p90;
+    if (ng >= 15) {
+        for (int i = 0; i < ng - 1; i++)
+            for (int j = i + 1; j < ng; j++)
+                if (gv[j] < gv[i]) { double t = gv[i]; gv[i] = gv[j]; gv[j] = t; }
+        double gpu_p90 = gv[ng * 9 / 10];
+        if (span_p90 > per - hi && gpu_p90 < per * 0.72 && (span_p90 - gpu_p90) > per * 0.45) p90 = gpu_p90;
+    }
     int was = cur;
     g_p90_sum += p90; g_p90_n++;
-    double hi = VKA_ENVF("DM_VK_GPU_FLOOR_HI", 2.0), lo = VKA_ENVF("DM_VK_GPU_FLOOR_LO", 5.0);   // ms below the period: raise above per - hi, lower below per - lo
     // A step down that has to be taken back within 60 frames is not tried again for a while (300 frames, doubling up to 4,800 each time it fails again): on the Adreno
     // 840 a floor of 75 instead of 100 added 5-15 ms to the level's span at once, and the controller went up and down every few frames
     static uint64_t hold_until, backoff = 300, lowered_f;
@@ -1251,7 +1266,7 @@ static int floor_auto(int top, uint64_t f) {
     else if (p90 < per - lo && f - changed_f >= 60 && f >= hold_until) { cur = cur - 25 < 0 ? 0 : cur - 25; lowered_f = f; }
     if (cur > was && lowered_f && f - lowered_f < 60) { hold_until = f + backoff; backoff = backoff * 2 > 4800 ? 4800 : backoff * 2; lowered_f = 0; }
     if (lowered_f && f - lowered_f > 600) { backoff = 300; lowered_f = 0; }   // a step down that held
-    if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms of %.1f", was, cur, (unsigned long long)f, p90, per); }
+    if (cur != was) { changed_f = f; if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0)) VLOG("GPU clock floor %d -> %d %%: frame %llu, span p90 %.1f ms (eff %.1f) of %.1f", was, cur, (unsigned long long)f, span_p90, p90, per); }
     g_floor_frames[cur / 25 < 5 ? cur / 25 : 4]++;
     return cur;
 }
@@ -1469,7 +1484,31 @@ void vka_gpu_floor(void) {
     int s = VKA_ENV("DM_VK_GPU_FLOOR", 100); if (s < 0) s = 0; if (s > 100) s = 100;
     uint64_t vka_frame(void);
     uint64_t f = vka_frame();
-    if (mode == 1) s = floor_auto(s, f);
+    float hr = 0.0f;
+    int th = vka_thermal_cached(&hr);
+    static int was_trelief;
+    int trelief = VKA_ENV("DM_VK_GPU_FLOOR_THERMAL", 1) && s > 0 &&
+                  (was_trelief ? (th >= 1 || (hr == hr && hr >= 0.72f))
+                               : (th >= 1 || (hr == hr && hr >= 0.80f)));
+    if (trelief) {
+        double emp = VKA_ENVF("DM_VK_GPU_FLOOR_PERIOD", 0.0);
+        int64_t cur_ns = vka_period_cur_ns_get();
+        double cur_per_ms = (emp >= 4.0 && emp <= 200.0) ? emp
+                          : (cur_ns >= 4000000 && cur_ns <= 200000000) ? cur_ns / 1e6
+                          : vka_floor_period_ns() / 1e6;
+        int tcap = s > 75 ? 75 : s;
+        if (!was_trelief) {
+            was_trelief = 1;
+            VLOG("GPU clock floor: thermal relief on (thermal=%d headroom=%.2f cap=%d%% period=%.1f ms)", th, (double)hr, tcap, cur_per_ms);
+        }
+        s = floor_auto(tcap, f, mode == 1 ? 0.0 : cur_per_ms);
+    } else {
+        if (was_trelief) {
+            was_trelief = 0;
+            VLOG("GPU clock floor: thermal relief off (thermal=%d headroom=%.2f)", th, (double)hr);
+        }
+        if (mode == 1) s = floor_auto(s, f, 0.0);
+    }
     static uint64_t sent_f;   // the KGSL rule again every 30 frames (it is lost when the GMU registers the context again)
     int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f);
     if (again) sent_f = f;

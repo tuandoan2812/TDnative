@@ -570,6 +570,7 @@ DM_VK_FSR3_OUT_W	player	`=<pixels>` (Android, unset) FSR 3.1 upscales to this wi
 DM_VK_FSR3_RESET	diagnostic	`1` (Android, live) FSR 3.1 drops its history every frame (no accumulation)
 DM_VK_FSR3_SHARP	player	`=<0-1>` (Android, live, 0.5) FSR 3.1's sharpening (RCAS): 1 the most, 0 off; the launcher's Sharpness slider sets it (its step / 30). 0.5 by default: still characters' outlines shimmer less than at 0.8 (Fortune's Weave), with most of the detail
 DM_VK_FSR3_WAVE	diagnostic	`=0|1` (Android, at the first FSR 3.1 evaluation; default 1 on Turnip, 0 on other drivers) FSR 3.1's luma and shading pyramids reduce with quad shuffles (1, where compute reports them) or with the wave-free shader build (0); other drivers default to wave-free, since the quad-shuffle build was only tested on Turnip
+DM_VK_FSR4_CIVAC	diagnostic	`0` / `1` (Android, live, default 0) flushes CPU data cache lines (`dc civac`) around every QNN HTP zero-copy tensor execution (`vka_fsr4_qnn.c`); `0` relies on initial AHB allocation flush and GPU/HTP hardware coherency
 DM_VK_FSR4_FG_DUMP	diagnostic	`=<n>` (Android, live, 0 = off) dumps the next n FSR 4 ML Frame Generation (`vka_fsr4_fg.c`) game frames as PNGs (`fsr4fg-<count>-{in0,in1,gen0,flow,w}.png`) into the `DM_CTL` folder
 DM_VK_FSR4_FG_GAMEMV	switch	`0` / `1` (Android, live, default 1) controls Stage 2 game motion-vector + depth splatting in FSR 4 ML Frame Generation (`vka_fsr4_fg.c`, `vka_fgui.c`): `1` fuses DLSS motion vectors and depth with the NPU optical-flow network when available; `0` runs ML optical flow only (A/B)
 DM_VK_FSR4_FG_LOG	diagnostic	`1` (Android, live, off) logs FSR 4 ML Frame Generation (`vka_fsr4_fg.c`) per-second/periodic NPU Stage 1, Stage 3, and GPU timings, and enables QNN `INFO` log level when set at startup
@@ -578,7 +579,7 @@ DM_VK_FSR4_JY	diagnostic	see DM_VK_FSR4_JX
 DM_VK_FSR4_LOG	diagnostic	`1` (Android, live, off) logs per-frame FSR 4.1.1 Vulkan/HTP timing in `vka_fsr4.c` live, and enables QNN `INFO` log level when set at startup
 DM_VK_FSR4_MX	diagnostic	see DM_VK_FSR4_JX
 DM_VK_FSR4_MY	diagnostic	see DM_VK_FSR4_JX
-DM_VK_FSR4_POWER	switch	`=turbo|burst|balanced|low` (Android, restart, default `turbo`; `nom` accepted as alias for `balanced`) HTP v81 DCVS + HMX voltage corner vote for FSR 4.1.1 NPU execution (`vka_fsr4_qnn.c`)
+DM_VK_FSR4_POWER	switch	`=auto|turbo|burst|balanced|low` (Android, live, default `auto`; `nom` accepted as alias for `balanced`) HTP v81 DCVS + HMX voltage corner vote and inter-frame sleep policy for FSR 4.1.1 NPU execution (`vka_fsr4_qnn.c`); `auto` steps between `turbo`, `balanced`, and `low` from thermal status/headroom
 DM_VK_FSR4_PRESET	switch	`=performance|ultraperf|auto` (Android, live, default `auto`) selects the FSR 4.1.1 NPU quality preset (`auto` chooses `ultraperf` when upscale ratio >= 2.5x, i.e. `rw <= 768` for 1080p output, else `performance`)
 DM_VK_FSR4_RESET	diagnostic	`1` (Android, live, 0) resets FSR 4.1.1 temporal history on every frame
 DM_VK_FSR_SHARP	player	`=<stops>` (Android, live, 0.25) `DM_VK_FSR`'s RCAS sharpening in stops: 0 is the strongest, each stop halves it (AMD's scale, `FsrRcasCon`)
@@ -599,6 +600,7 @@ DM_VK_GPU_FLOOR_KGSL	switch	`0` (Android, restart, default 1) no GPU clock floor
 DM_VK_GPU_FLOOR_LO	switch	`=<ms>` (Android, live, default 5) `DM_VK_GPU_FLOOR_AUTO=1` lowers the floor a step when the span's p90 is more than that many ms below the period (at most every 60 frames)
 DM_VK_GPU_FLOOR_LOG	diagnostic	`1` / `2` (Android, live, off) `1` logs each change of the automatic GPU clock floor (frame, span p90, period); `2` also every floor the queue is given
 DM_VK_GPU_FLOOR_PERIOD	switch	`=<ms>` (Android, live, default 0 = the game's shortest period: the shortest present period it asked for, at most 16.7 ms) the period every GPU clock floor aims at (`DM_VK_GPU_FLOOR_AUTO=1`, the ADPF floor); `33.3` the cap before 2026-11-05
+DM_VK_GPU_FLOOR_THERMAL	switch	`0` / `1` (Android, live, default 1) when Android thermal status reaches LIGHT or headroom >= 0.80, caps GPU clock floor at 75 % and adapts it against the game's current present period (`vka_dev.c`)
 DM_VK_GSR2_BOXMOTW	diagnostic	`=<w>` (Android, live) overrides the GSR2 tune's motion -> history box shrink (dev A/B on top of the row)
 DM_VK_GSR2_BSMOV	diagnostic	`=<0..1>` (Android, live) overrides the GSR2 tune's history box shrink along the motion ramp
 DM_VK_GSR2_CLARITY	player	`=<0..4>` (Android, live, default 2) the GSR2 stand-in's Motion clarity step: `0` Steadiest .. `2` Balanced (tune m2) .. `4` Clearest (less ghosting, more flicker); the launcher's slider for `dlss_standin` games

@@ -119,11 +119,15 @@ void vka_perf_thread(int nice) {
 static int span_pct(void) { int vka_floor_on(void), vka_floor_adpf(void); return vkpace_span_pct(VKA_ENV("DM_VK_ADPF_SPAN", -1), VKA_ENV("DM_VK_ADPF_SPAN_ANY", 0), vka_floor_on(), vka_floor_adpf()); }
 static int64_t span_target(double period_s, int pct) { (void)period_s; int64_t vka_floor_period_ns(void); return vka_floor_period_ns() * pct / 100; }
 uint64_t vka_floor_span_of(uint64_t f); uint64_t vka_frame_start_ns(uint64_t f); uint64_t now_ns(void);
+static _Atomic int64_t g_period_cur_ns;
+int64_t vka_period_cur_ns_get(void) { return atomic_load_explicit(&g_period_cur_ns, memory_order_relaxed); }
 static void pace_tick(double period_s);
 void vka_perf_frame(double period_s) {
     pace_tick(period_s);
     if (period_s > 0.004 && period_s < 0.2) {   // the shortest period the game asked for (vka_dev.c vka_floor_period_ns)
-        extern _Atomic int64_t vka_period_min_ns; int64_t p = (int64_t)(period_s * 1e9), m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
+        int64_t p = (int64_t)(period_s * 1e9);
+        atomic_store_explicit(&g_period_cur_ns, p, memory_order_relaxed);
+        extern _Atomic int64_t vka_period_min_ns; int64_t m = atomic_load_explicit(&vka_period_min_ns, memory_order_relaxed);
         if (!m || p < m) atomic_store_explicit(&vka_period_min_ns, p, memory_order_relaxed);
     }
     if (!avail()) return;
@@ -195,13 +199,46 @@ void vka_perf_frame(double period_s) {
 // panel's refresh show whether the panel runs below the game's rate (vka_present.c frame_rate, DM_VK_FRAME_RATE_HOLD)
 void vka_worker_waits(uint64_t *room_ns, uint64_t *sub_ns); uint64_t vka_worker_sub_cpu(void); void mtl_stats(uint64_t *passes, uint64_t *draws);
 const char *vka_floor_state(int *pct, int *res); void vka_present_rates(int *fps, double *hz);
-static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
+int vka_thermal_cached(float *headroom_out) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none), cached 1 s
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static _Atomic uint64_t last_ns;
+    static _Atomic int cached_st = -1;
+    static _Atomic uint32_t cached_hr_bits = 0x7fc00000u;   // NaN
     static int looked; static void *mgr; static int (*st)(void *); static float (*hr)(void *, int);
-    if (!looked) { looked = 1; void *h = dlopen("libandroid.so", RTLD_NOW); void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
-                   if (acq) { mgr = acq(); st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus"); hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom"); } }
-    *headroom = mgr && hr ? hr(mgr, 0) : __builtin_nanf("");
-    return mgr && st ? st(mgr) : -1;
+    uint64_t now = now_ns();
+    uint64_t prev = atomic_load_explicit(&last_ns, memory_order_acquire);
+    if (!prev || now - prev >= 1000000000ull) {
+        if (pthread_mutex_trylock(&mu) == 0) {
+            prev = atomic_load_explicit(&last_ns, memory_order_relaxed);
+            if (!prev || now - prev >= 1000000000ull) {
+                if (!looked) {
+                    looked = 1;
+                    void *h = dlopen("libandroid.so", RTLD_NOW);
+                    void *(*acq)(void) = h ? (void *(*)(void))dlsym(h, "AThermal_acquireManager") : NULL;
+                    if (acq) {
+                        mgr = acq();
+                        st = (int (*)(void *))dlsym(h, "AThermal_getCurrentThermalStatus");
+                        hr = (float (*)(void *, int))dlsym(h, "AThermal_getThermalHeadroom");
+                    }
+                }
+                int s = mgr && st ? st(mgr) : -1;
+                float hval = mgr && hr ? hr(mgr, 0) : __builtin_nanf("");
+                uint32_t bits = 0;
+                memcpy(&bits, &hval, sizeof bits);
+                atomic_store_explicit(&cached_st, s, memory_order_relaxed);
+                atomic_store_explicit(&cached_hr_bits, bits, memory_order_relaxed);
+                atomic_store_explicit(&last_ns, now ? now : 1ull, memory_order_release);
+            }
+            pthread_mutex_unlock(&mu);
+        }
+    }
+    if (headroom_out) {
+        uint32_t bits = atomic_load_explicit(&cached_hr_bits, memory_order_relaxed);
+        memcpy(headroom_out, &bits, sizeof bits);
+    }
+    return atomic_load_explicit(&cached_st, memory_order_relaxed);
 }
+static int pace_thermal(float *headroom) { return vka_thermal_cached(headroom); }
 static void pace_cpu(char *b, size_t n) {   // "now/cap" MHz of each cpufreq policy
     size_t o = 0; b[0] = 0;
     for (int k = 0; k < 16 && o < n; k++) {

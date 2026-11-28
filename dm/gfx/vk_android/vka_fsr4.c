@@ -400,7 +400,7 @@ static int f4_ready(int initial_preset) {
     }
     snprintf(F.dir, sizeof F.dir, "%s", dir);
 
-    char pwr[32] = "turbo";
+    char pwr[32] = "auto";
     vka_env_str("DM_VK_FSR4_POWER", pwr, sizeof pwr);
     F.qnn = vka_fsr4_qnn_init(F.dir, initial_preset, pwr);
     if (!F.qnn) { F.state = -1; return 0; }
