@@ -250,6 +250,7 @@ final class Community {
             want.put("gpu_driver", s.driver.label());
             want.put("driver", s.driver.label());
             want.put("driver_version", s.driver.system() ? "System" : s.driver.version);
+            want.put("dynamic_driver_version", s.driver.system() ? "System" : s.driver.version);   // the name most Switch emulators on EmuReady use
             want.put("driver_id", s.driver.driverId);
             want.put("gpu_device", s.driver.gpuDevice);
         }

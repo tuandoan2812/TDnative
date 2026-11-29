@@ -63,6 +63,7 @@ class CommunitySource(unittest.TestCase):
         snap = re.search(r'static Community\.Snapshot snapshot\(.*?\n    }', self.ui, re.S).group(0)
         self.assertNotIn('Folder', snap)
         self.assertNotIn('Dir', snap)
+        self.assertIn('removeIf("unset"::equals)', snap, 'a cap the player never set is not shared')
 
     def test_settings_vocabulary(self):
         self.assertIn('new ArrayList<>(Recommend.SETTINGS)', self.comm)

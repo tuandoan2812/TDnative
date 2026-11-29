@@ -430,7 +430,8 @@ public final class EmuReadyJvmTest {
                 new EmuReady.FieldDef("f5", "fps_cap", "Frame cap", "SELECT", Arrays.asList("own", "60", "30")),
                 new EmuReady.FieldDef("f6", "upscaler", "Upscaler", "SELECT", Arrays.asList("nearest", "bilinear")),
                 new EmuReady.FieldDef("f7", "option_DM_X", "X", "BOOLEAN", Collections.emptyList()),
-                new EmuReady.FieldDef("f8", "gpu_driver", "Driver", "TEXT", Collections.emptyList())));
+                new EmuReady.FieldDef("f8", "gpu_driver", "Driver", "TEXT", Collections.emptyList()),
+                new EmuReady.FieldDef("f10", "dynamic_driver_version", "Driver Version", "TEXT", Collections.emptyList())));
         boolean[] held = {true};
         List<Map<String, Object>> out = Community.fieldValues(defs, s, m("average_fps", "29.5", "game_version", "1.0.1"), held);
         Map<String, Object> by = new LinkedHashMap<>();
@@ -443,6 +444,7 @@ public final class EmuReadyJvmTest {
         yes(!by.containsKey("f6"), "and nothing else");
         eq(Boolean.TRUE, by.get("f7"), "a BOOLEAN takes on/off");
         eq("Turnip v26 (26.0.0)", by.get("f8"), "the driver's label");
+        eq("26.0.0", by.get("f10"), "the driver's version, by the Switch emulators' name for it");
         yes(!held[0], "no bn_settings field: the notes carry the snapshot");
         defs.add(new EmuReady.FieldDef("f9", Community.FIELD, "Banana Native settings", "TEXTAREA", Collections.emptyList()));
         out = Community.fieldValues(defs, s, null, held);

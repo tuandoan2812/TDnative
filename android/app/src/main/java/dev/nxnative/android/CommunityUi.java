@@ -255,7 +255,9 @@ final class CommunityUi {
     }
 
     static Community.Snapshot snapshot(Context c, Game g) {
-        return new Community.Snapshot(BuildConfig.VERSION_NAME, BuildConfig.NX_DMSH_VK_CHAIN, g.titleId, null, currentDriver(c, g.titleId), current(c, g.titleId));
+        Map<String, String> settings = current(c, g.titleId);
+        settings.values().removeIf("unset"::equals);   // a cap the player never set follows their own Settings: nothing of theirs to share
+        return new Community.Snapshot(BuildConfig.VERSION_NAME, BuildConfig.NX_DMSH_VK_CHAIN, g.titleId, null, currentDriver(c, g.titleId), settings);
     }
 
     /** The installed drivers: folder → {name, version} */
