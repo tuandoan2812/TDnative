@@ -798,7 +798,7 @@ final class CommunityUi {
     interface Picked { void with(List<EmuReady.Device> devices); }
 
     /** Picks the player's devices among the site's, one or several (each model of a handheld is its own device there), with a search that follows the typing,
-     *  prefilled with what Android says this device is; kept for every game with each device's SoC */
+     *  prefilled the first time with what Android says this device is; kept for every game with each device's SoC */
     static void pickDevices(MainActivity a, Picked done) {
         List<EmuReady.Device> chosen = new ArrayList<>(myDevices(a));
         List<EmuReady.Device> shown = new ArrayList<>();
@@ -809,7 +809,8 @@ final class CommunityUi {
         mine.setOrientation(LinearLayout.VERTICAL);
         EditText q = Ui.add(box, field(a, Tx.s(R.string.community_phone_search), InputType.TYPE_CLASS_TEXT), 8);
         q.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        q.setText(chosen.isEmpty() ? Build.MODEL : chosen.get(0).model);
+        // First time: what Android calls this device. Later the field starts empty: a picked model's full name would find only that model, not its siblings
+        if (chosen.isEmpty()) q.setText(Build.MODEL);
         LinearLayout found = Ui.add(box, new LinearLayout(a), 8);
         found.setOrientation(LinearLayout.VERTICAL);
         AlertDialog d = Ui.sheet(a, Tx.s(R.string.community_pick_phone), box)
