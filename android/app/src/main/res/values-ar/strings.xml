@@ -1477,7 +1477,7 @@
     <string name="community_my_chip">شريحة جهازي</string>
     <string name="community_my_devices">أجهزتي</string>
     <string name="community_your_devices">أجهزتك: %1$s. اضغط للتغيير.</string>
-    <string name="community_your_chips">شرائح أجهزتك: %1$s. اضغط لتغيير الأجهزة.</string>
+    <string name="community_your_chips">الشرائح التي يُبحث عنها: %1$s</string>
     <string name="community_none_devices">لا توجد تقارير من أجهزتك بعد. «شريحة جهازي» أو «كل الأجهزة» تعرض المزيد.</string>
     <string name="community_no_devices_yet">لم تختر شيئًا بعد. اضغط على جهاز أدناه لإضافته، واضغط عليه مرة أخرى لإزالته.</string>
     <string name="community_share_device">على أي جهاز كان هذا؟</string>

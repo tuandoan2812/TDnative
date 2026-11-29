@@ -1461,7 +1461,7 @@
     <string name="community_my_chip">Układ mojego urządzenia</string>
     <string name="community_my_devices">Moje urządzenia</string>
     <string name="community_your_devices">Twoje urządzenia: %1$s. Dotknij, aby zmienić.</string>
-    <string name="community_your_chips">Układy twoich urządzeń: %1$s. Dotknij, aby zmienić urządzenia.</string>
+    <string name="community_your_chips">Szukane układy: %1$s</string>
     <string name="community_none_devices">Brak jeszcze raportów z twoich urządzeń. „Układ mojego urządzenia” lub „Wszystkie urządzenia” pokażą więcej.</string>
     <string name="community_no_devices_yet">Jeszcze nic nie wybrano. Dotknij urządzenia poniżej, aby je dodać; dotknij ponownie, aby je usunąć.</string>
     <string name="community_share_device">Na jakim urządzeniu to było?</string>

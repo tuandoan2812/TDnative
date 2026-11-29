@@ -1453,7 +1453,7 @@
     <string name="community_my_chip">Puce de mon appareil</string>
     <string name="community_my_devices">Mes appareils</string>
     <string name="community_your_devices">Vos appareils : %1$s. Touchez pour les changer.</string>
-    <string name="community_your_chips">Puces de vos appareils : %1$s. Touchez pour changer d\'appareils.</string>
+    <string name="community_your_chips">Puces recherchées : %1$s</string>
     <string name="community_none_devices">Pas encore de rapports de vos appareils. « Puce de mon appareil » ou « Tous les appareils » en montrent plus.</string>
     <string name="community_no_devices_yet">Aucun choisi pour l\'instant. Touchez un appareil ci-dessous pour l\'ajouter, et encore une fois pour le retirer.</string>
     <string name="community_share_device">Sur quel appareil était-ce ?</string>

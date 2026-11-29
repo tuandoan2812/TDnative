@@ -1437,7 +1437,7 @@
     <string name="community_my_chip">我的裝置晶片</string>
     <string name="community_my_devices">我的裝置</string>
     <string name="community_your_devices">你的裝置：%1$s。輕觸即可變更。</string>
-    <string name="community_your_chips">你的裝置的晶片：%1$s。輕觸即可變更裝置。</string>
+    <string name="community_your_chips">搜尋的晶片：%1$s</string>
     <string name="community_none_devices">還沒有來自你的裝置的報告。「我的裝置晶片」或「全部裝置」中有更多。</string>
     <string name="community_no_devices_yet">還沒有選擇。輕觸下方的裝置即可新增，再輕觸一次即可移除。</string>
     <string name="community_share_device">這是在哪台裝置上？</string>

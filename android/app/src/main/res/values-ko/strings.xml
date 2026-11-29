@@ -1437,7 +1437,7 @@
     <string name="community_my_chip">내 기기 칩</string>
     <string name="community_my_devices">내 기기</string>
     <string name="community_your_devices">내 기기: %1$s. 탭하여 변경.</string>
-    <string name="community_your_chips">내 기기의 칩: %1$s. 탭하여 기기 변경.</string>
+    <string name="community_your_chips">검색하는 칩: %1$s</string>
     <string name="community_none_devices">아직 내 기기의 보고서가 없습니다. ‘내 기기 칩’이나 ‘모든 기기’에서 더 볼 수 있습니다.</string>
     <string name="community_no_devices_yet">아직 고른 기기가 없습니다. 아래 기기를 탭하면 추가되고, 다시 탭하면 빠집니다.</string>
     <string name="community_share_device">어느 기기에서였나요?</string>

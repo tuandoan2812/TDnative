@@ -1453,7 +1453,7 @@
     <string name="community_my_chip">Chip de mi dispositivo</string>
     <string name="community_my_devices">Mis dispositivos</string>
     <string name="community_your_devices">Tus dispositivos: %1$s. Toca para cambiarlos.</string>
-    <string name="community_your_chips">Chips de tus dispositivos: %1$s. Toca para cambiar los dispositivos.</string>
+    <string name="community_your_chips">Chips buscados: %1$s</string>
     <string name="community_none_devices">Aún no hay informes de tus dispositivos. «Chip de mi dispositivo» o «Todos los dispositivos» muestran más.</string>
     <string name="community_no_devices_yet">Aún no has elegido ninguno. Toca un dispositivo abajo para añadirlo; tócalo otra vez para quitarlo.</string>
     <string name="community_share_device">¿En qué dispositivo fue?</string>

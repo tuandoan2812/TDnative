@@ -1529,7 +1529,7 @@
     <string name="community_my_chip">My device\'s chip</string>
     <string name="community_my_devices">My devices</string>
     <string name="community_your_devices">Your devices: %1$s. Tap to change.</string>
-    <string name="community_your_chips">Your devices\' chips: %1$s. Tap to change devices.</string>
+    <string name="community_your_chips">Chips searched: %1$s</string>
     <string name="community_none_devices">No reports from your devices yet. My device\'s chip or All devices shows more.</string>
     <string name="community_no_devices_yet">None picked yet. Tap a device below to add it; tap it again to take it off.</string>
     <string name="community_share_device">Which device was this on?</string>

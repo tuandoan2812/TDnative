@@ -453,10 +453,11 @@ final class CommunityUi {
             scope = k; restart(); again.run();
         }), 12);
         if (!devs.isEmpty()) {
+            // My device's chip only says which chips it searches (from the picked devices); the devices are changed under My devices
             String what = scope == CHIP ? Tx.s(R.string.community_your_chips, names(devs, true)) : Tx.s(R.string.community_your_devices, names(devs, false));
             TextView t = Ui.add(content, Ui.small(a, what), 6);
             t.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
-            t.setOnClickListener(v -> pickDevices(a, l -> { restart(); again.run(); }));
+            if (scope != CHIP) t.setOnClickListener(v -> pickDevices(a, l -> { restart(); again.run(); }));
         }
 
         LinearLayout list = Ui.add(content, new LinearLayout(a), 8);

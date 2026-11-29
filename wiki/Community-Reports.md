@@ -13,7 +13,7 @@ Until EmuReady has an entry for Banana Native, the tab shows reports filed under
 ## Reading reports
 
 - **All devices** lists every report of the game. **My devices** lists only reports from the devices you picked, and **My device's chip** only reports from devices with the same chip as one of yours.
-- You pick your devices from the site's list once, and they are kept for every game. Pick every one you play on: the site lists each model of a device on its own (for example each Odin 3 model). The list follows what you type; tap a device to add it, tap it again to take it off, then **Done**. To change them later, tap the line under the tabs.
+- You pick your devices from the site's list once, and they are kept for every game. Pick every one you play on: the site lists each model of a device on its own (for example each Odin 3 model). The list follows what you type; tap a device to add it, tap it again to take it off, then **Done**. To change them later, tap the line under **My devices**. **My device's chip** finds the chips from your devices by itself and shows which ones it searches.
 - Reports from a phone with the **Same GPU and driver** as yours come first, then the **Same GPU**, then the **Same chip**. After that, better ratings, more up votes and newer reports come first.
 - A card shows the rating (from Perfect to Nothing), the phone and its chip, the GPU driver, the app version, the day, the author, the votes and the notes. **Details** shows the whole report.
 

@@ -1445,7 +1445,7 @@
     <string name="community_my_chip">Cihazımın çipi</string>
     <string name="community_my_devices">Cihazlarım</string>
     <string name="community_your_devices">Cihazların: %1$s. Değiştirmek için dokun.</string>
-    <string name="community_your_chips">Cihazlarının çipleri: %1$s. Cihazları değiştirmek için dokun.</string>
+    <string name="community_your_chips">Aranan çipler: %1$s</string>
     <string name="community_none_devices">Cihazlarından henüz rapor yok. “Cihazımın çipi” veya “Tüm cihazlar” daha fazlasını gösterir.</string>
     <string name="community_no_devices_yet">Henüz seçilmedi. Eklemek için aşağıdan bir cihaza dokun; çıkarmak için tekrar dokun.</string>
     <string name="community_share_device">Bu hangi cihazdaydı?</string>

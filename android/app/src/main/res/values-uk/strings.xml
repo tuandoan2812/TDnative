@@ -1461,7 +1461,7 @@
     <string name="community_my_chip">Чіп мого пристрою</string>
     <string name="community_my_devices">Мої пристрої</string>
     <string name="community_your_devices">Ваші пристрої: %1$s. Торкніться, щоб змінити.</string>
-    <string name="community_your_chips">Чіпи ваших пристроїв: %1$s. Торкніться, щоб змінити пристрої.</string>
+    <string name="community_your_chips">Чіпи для пошуку: %1$s</string>
     <string name="community_none_devices">Ще немає звітів із ваших пристроїв. «Чіп мого пристрою» або «Усі пристрої» покажуть більше.</string>
     <string name="community_no_devices_yet">Ще нічого не вибрано. Торкніться пристрою нижче, щоб додати його; ще раз — щоб прибрати.</string>
     <string name="community_share_device">На якому пристрої це було?</string>

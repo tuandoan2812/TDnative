@@ -1445,7 +1445,7 @@
     <string name="community_my_chip">Chip meines Geräts</string>
     <string name="community_my_devices">Meine Geräte</string>
     <string name="community_your_devices">Deine Geräte: %1$s. Tippen zum Ändern.</string>
-    <string name="community_your_chips">Chips deiner Geräte: %1$s. Tippen, um die Geräte zu ändern.</string>
+    <string name="community_your_chips">Gesuchte Chips: %1$s</string>
     <string name="community_none_devices">Noch keine Berichte von deinen Geräten. „Chip meines Geräts“ oder „Alle Geräte“ zeigt mehr.</string>
     <string name="community_no_devices_yet">Noch keins gewählt. Tippe unten auf ein Gerät, um es hinzuzufügen, und noch einmal, um es zu entfernen.</string>
     <string name="community_share_device">Auf welchem Gerät war das?</string>

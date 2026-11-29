@@ -1437,7 +1437,7 @@
     <string name="community_my_chip">我的设备芯片</string>
     <string name="community_my_devices">我的设备</string>
     <string name="community_your_devices">你的设备：%1$s。点按可更改。</string>
-    <string name="community_your_chips">你的设备的芯片：%1$s。点按可更改设备。</string>
+    <string name="community_your_chips">搜索的芯片：%1$s</string>
     <string name="community_none_devices">还没有来自你的设备的报告。“我的设备芯片”或“全部设备”中有更多。</string>
     <string name="community_no_devices_yet">还没有选择。点按下方的设备即可添加，再点一次即可移除。</string>
     <string name="community_share_device">这是在哪台设备上？</string>
