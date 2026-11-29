@@ -2,7 +2,7 @@
 
 Players have sent logs and reports for Banana Native from many phones and handhelds. This page lists them by GPU, with what each one reached, so you can see how a phone like yours did. It is a record of what was reported, not a promise: the same phone can behave differently on another app version, driver or game save.
 
-For the short list of devices, see [Tested devices](Tested-Devices). For what to do when something fails, see [Troubleshooting](Troubleshooting) and [GPU drivers](GPU-Drivers).
+For the short list of devices, see [Tested devices](Tested-Devices). Players also share their settings for each game on EmuReady, which the app's Community tab shows: see [Community reports](Community-Reports). For what to do when something fails, see [Troubleshooting](Troubleshooting) and [GPU drivers](GPU-Drivers).
 
 ## How to read the tables
 

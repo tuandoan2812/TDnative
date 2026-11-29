@@ -1,0 +1,20 @@
+{
+ "result": {
+  "data": {
+   "json": [
+    {
+     "id": "43bfc023-ec22-422d-8324-048a8ec9f28f",
+     "name": "Eden"
+    },
+    {
+     "id": "2d9d6f95-8058-4dc3-9300-ec9a3622cb99",
+     "name": "Citron"
+    },
+    {
+     "id": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "NX"
+    }
+   ]
+  }
+ }
+}

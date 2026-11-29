@@ -1,0 +1,1 @@
+{"error":{"json":{"message":"[\n  {\n    \"validation\": \"uuid\",\n    \"code\": \"invalid_string\",\n    \"message\": \"Invalid uuid\",\n    \"path\": [\n      \"emulatorIds\",\n      0\n    ]\n  }\n]","code":-32600,"data":{"code":"BAD_REQUEST","httpStatus":400,"path":"listings.get","appError":null,"zodError":{"formErrors":[],"fieldErrors":{"emulatorIds":["Invalid uuid"]}}}}}}

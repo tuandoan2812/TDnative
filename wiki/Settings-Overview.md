@@ -9,7 +9,7 @@ Banana Native has settings in three places: the **Settings** page on the home sc
 | Place | How to open it | What it holds | When a change applies |
 |---|---|---|---|
 | **Settings** (home screen) | the settings button on Home | defaults for every game, plus app-wide items (GPU driver, folders, users, help) | at the next game start |
-| **Game page** | the **...** on a game's card, or a long press on it | that one game's values. Tabs: **Performance**, **Game**, **Saves**, **Storage** | at the next game start (a few rows are marked as live) |
+| **Game page** | the **...** on a game's card, or a long press on it | that one game's values. Tabs: **Performance**, **Game**, **Community** ([Community reports](Community-Reports)), **Saves**, **Storage** | at the next game start (a few rows are marked as live) |
 | **In-game panel** | swipe in from the right edge, the phone's Back, a long press on the on-screen controls' show / hide button, or a controller (Home, or hold - and +) | the settings that can change while the game runs | at once, and kept for the next start |
 
 Details: [Settings: Performance](Settings-Performance) · [Settings: Game](Settings-Game) · [Settings: Controls](Settings-Controls) · [Settings: Advanced](Settings-Advanced) · [The in-game panel](Side-Panel-In-Game) · [Cheats](Cheats).

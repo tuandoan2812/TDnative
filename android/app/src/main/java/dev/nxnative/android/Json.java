@@ -6,7 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A small JSON reader, plain Java (no Android), so the updater's parsing of the releases APIs (UpdateCheck.parse) runs on the JVM tests as on the phone. Objects
+ * A small JSON reader and writer, plain Java (no Android), so the updater's parsing of the releases APIs (UpdateCheck.parse) and EmuReady's requests and answers
+ * (EmuReady, Community) run on the JVM tests as on the phone. Objects
  * become Map&lt;String, Object&gt;, arrays List&lt;Object&gt;, strings String, numbers Long (or Double with a fraction or exponent), true/false Boolean, null null.
  * Malformed input throws IllegalArgumentException.
  */
@@ -121,7 +122,69 @@ final class Json {
         catch (NumberFormatException x) { throw err("bad number " + n); }
     }
 
+    // ---- Writing (EmuReady's requests and the shared settings snapshot) ----
+
+    /** The value as compact JSON: a Map (its keys as strings, in its order), a List or array of Object, a String, a Number, a Boolean or null; anything else as its string */
+    static String write(Object v) { StringBuilder b = new StringBuilder(); write(b, v, 0); return b.toString(); }
+
+    private static void write(StringBuilder b, Object v, int depth) {
+        if (depth > MAX_DEPTH) throw new IllegalArgumentException("JSON: too deep to write");
+        if (v == null) b.append("null");
+        else if (v instanceof Boolean) b.append(v);
+        else if (v instanceof Double || v instanceof Float) {
+            double d = ((Number) v).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) b.append("null");
+            else if (d == Math.rint(d) && Math.abs(d) < 1e15) b.append((long) d);
+            else b.append(d);
+        }
+        else if (v instanceof Number) b.append(((Number) v).longValue());
+        else if (v instanceof Map) {
+            b.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
+                if (!first) b.append(',');
+                first = false;
+                quote(b, String.valueOf(e.getKey()));
+                b.append(':');
+                write(b, e.getValue(), depth + 1);
+            }
+            b.append('}');
+        }
+        else if (v instanceof List || v instanceof Object[]) {
+            List<?> l = v instanceof List ? (List<?>) v : java.util.Arrays.asList((Object[]) v);
+            b.append('[');
+            for (int k = 0; k < l.size(); k++) { if (k > 0) b.append(','); write(b, l.get(k), depth + 1); }
+            b.append(']');
+        }
+        else quote(b, v.toString());
+    }
+
+    private static void quote(StringBuilder b, String s) {
+        b.append('"');
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20 || c == 0x2028 || c == 0x2029) b.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        b.append('"');
+    }
+
     // ---- Typed reads with defaults (a field of another type counts as absent) ----
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> obj(Object v) { return v instanceof Map ? (Map<String, Object>) v : null; }
+    @SuppressWarnings("unchecked")
+    static List<Object> list(Object v) { return v instanceof List ? (List<Object>) v : java.util.Collections.emptyList(); }
+    static Map<String, Object> obj(Map<?, ?> m, String k) { return m == null ? null : obj(m.get(k)); }
+    static List<Object> list(Map<?, ?> m, String k) { return m == null ? java.util.Collections.emptyList() : list(m.get(k)); }
 
     static String str(Map<?, ?> m, String k) { Object v = m.get(k); return v instanceof String ? (String) v : null; }
     static boolean bool(Map<?, ?> m, String k) { Object v = m.get(k); return v instanceof Boolean && (Boolean) v; }

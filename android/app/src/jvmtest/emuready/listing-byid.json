@@ -1,0 +1,69 @@
+{
+ "result": {
+  "data": {
+   "json": {
+    "id": "c962dd22-3529-4aa5-9690-73a7e0fa3493",
+    "gameId": "fddf34f8-672c-4478-8b13-5177954e28dc",
+    "game": {
+     "id": "fddf34f8-672c-4478-8b13-5177954e28dc",
+     "title": "Fading Afternoon"
+    },
+    "device": {
+     "id": "b126ecd3-db3a-4d9e-b38e-b4beac749b73",
+     "modelName": "Galaxy A32 4G",
+     "brand": {
+      "name": "Samsung"
+     },
+     "soc": {
+      "id": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+      "name": "Helio G80"
+     }
+    },
+    "performance": {
+     "id": 55,
+     "label": "Loadable",
+     "rank": 7,
+     "description": "Loads but does not play or crashes relatively quickly."
+    },
+    "notes": "Recorded report (notes replaced).",
+    "author": {
+     "id": "00000000-0000-4000-8000-000000000009",
+     "name": "player9"
+    },
+    "createdAt": "2026-11-29T01:55:14.127Z",
+    "status": "APPROVED",
+    "upvoteCount": 0,
+    "downvoteCount": 0,
+    "successRate": 0.5,
+    "userVote": null,
+    "isVerifiedDeveloper": false,
+    "customFieldValues": [
+     {
+      "id": "beb31907-3aed-495d-b84a-570671ee2561",
+      "customFieldDefinitionId": "8f734b1e-662a-41d4-9a68-5c5977d603fd",
+      "value": "0.0.4-rc3",
+      "customFieldDefinition": {
+       "id": "8f734b1e-662a-41d4-9a68-5c5977d603fd",
+       "type": "TEXT",
+       "label": "Emulator Version",
+       "name": "emulator_version",
+       "options": null
+      }
+     },
+     {
+      "id": "046bc266-6567-4316-b637-b572c9bf75a7",
+      "customFieldDefinitionId": "fea89c05-01ac-48a4-8e81-45e026f7bc6c",
+      "value": "Default System Driver",
+      "customFieldDefinition": {
+       "id": "fea89c05-01ac-48a4-8e81-45e026f7bc6c",
+       "type": "TEXT",
+       "label": "Driver Version",
+       "name": "dynamic_driver_version",
+       "options": null
+      }
+     }
+    ]
+   }
+  }
+ }
+}

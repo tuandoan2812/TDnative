@@ -1,0 +1,137 @@
+{
+ "result": {
+  "data": {
+   "json": {
+    "listings": [
+     {
+      "id": "c962dd22-3529-4aa5-9690-73a7e0fa3493",
+      "gameId": "fddf34f8-672c-4478-8b13-5177954e28dc",
+      "game": {
+       "id": "fddf34f8-672c-4478-8b13-5177954e28dc",
+       "title": "Fading Afternoon"
+      },
+      "device": {
+       "id": "b126ecd3-db3a-4d9e-b38e-b4beac749b73",
+       "modelName": "Galaxy A32 4G",
+       "socId": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+       "brand": {
+        "id": "0d9a0c7b-db97-42db-bf41-f64d4f6100ef",
+        "name": "Samsung"
+       },
+       "soc": {
+        "id": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+        "name": "Helio G80",
+        "manufacturer": "MediaTek"
+       }
+      },
+      "performance": {
+       "id": 55,
+       "label": "Loadable",
+       "rank": 7,
+       "description": "Loads but does not play or crashes relatively quickly."
+      },
+      "notes": "Recorded report 1 (notes replaced).",
+      "author": {
+       "id": "00000000-0000-4000-8000-000000000000",
+       "name": "player1"
+      },
+      "createdAt": "2026-11-29T01:55:14.127Z",
+      "status": "APPROVED",
+      "upvoteCount": 0,
+      "downvoteCount": 0,
+      "successRate": 0.5,
+      "userVote": null,
+      "isVerifiedDeveloper": false
+     },
+     {
+      "id": "e260fb65-bddb-45dd-ba34-afb916c35edf",
+      "gameId": "d1ffa288-ca24-45fb-ae2d-a6c9744ea604",
+      "game": {
+       "id": "d1ffa288-ca24-45fb-ae2d-a6c9744ea604",
+       "title": "Celeste"
+      },
+      "device": {
+       "id": "b126ecd3-db3a-4d9e-b38e-b4beac749b73",
+       "modelName": "Galaxy A32 4G",
+       "socId": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+       "brand": {
+        "id": "0d9a0c7b-db97-42db-bf41-f64d4f6100ef",
+        "name": "Samsung"
+       },
+       "soc": {
+        "id": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+        "name": "Helio G80",
+        "manufacturer": "MediaTek"
+       }
+      },
+      "performance": {
+       "id": 50,
+       "label": "Great",
+       "rank": 2,
+       "description": "Plays with very few non\u2013game-breaking issues."
+      },
+      "notes": "Recorded report 2 (notes replaced).",
+      "author": {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "name": "player2"
+      },
+      "createdAt": "2026-11-29T01:25:29.525Z",
+      "status": "APPROVED",
+      "upvoteCount": 0,
+      "downvoteCount": 0,
+      "successRate": 0.5,
+      "userVote": null,
+      "isVerifiedDeveloper": false
+     },
+     {
+      "id": "e5a5ce81-4e9c-4c79-b3cb-16a42ab0273e",
+      "gameId": "1bb680ff-d24f-4bb8-9cd7-ea20806389f1",
+      "game": {
+       "id": "1bb680ff-d24f-4bb8-9cd7-ea20806389f1",
+       "title": "Hollow Knight"
+      },
+      "device": {
+       "id": "b126ecd3-db3a-4d9e-b38e-b4beac749b73",
+       "modelName": "Galaxy A32 4G",
+       "socId": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+       "brand": {
+        "id": "0d9a0c7b-db97-42db-bf41-f64d4f6100ef",
+        "name": "Samsung"
+       },
+       "soc": {
+        "id": "1b881c64-b679-4e7b-ae67-dbc7f1e67fa1",
+        "name": "Helio G80",
+        "manufacturer": "MediaTek"
+       }
+      },
+      "performance": {
+       "id": 53,
+       "label": "Ingame",
+       "rank": 5,
+       "description": "Plays but has major issues."
+      },
+      "notes": "Recorded report 3 (notes replaced).",
+      "author": {
+       "id": "00000000-0000-4000-8000-000000000002",
+       "name": "player3"
+      },
+      "createdAt": "2026-11-28T17:51:17.684Z",
+      "status": "APPROVED",
+      "upvoteCount": 0,
+      "downvoteCount": 0,
+      "successRate": 0.5,
+      "userVote": null,
+      "isVerifiedDeveloper": false
+     }
+    ],
+    "pagination": {
+     "total": 6017,
+     "page": 1,
+     "limit": 3,
+     "pages": 2006,
+     "hasNextPage": true
+    }
+   }
+  }
+ }
+}

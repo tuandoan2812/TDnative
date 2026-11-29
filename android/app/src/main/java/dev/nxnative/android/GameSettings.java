@@ -22,7 +22,8 @@ import java.util.List;
  * settings for speed and picture: resolution, upscaler, frame rate cap, GPU driver and the testers' settings; **Game** the profile's options, Game language and
  * controls. All are stored per title ID (Prefs.gameKey,
  * GpuDriver.choice). Each starts as "Default", which follows the main screen's Settings (global), or this phone's recommendation (Recommend); a value set here wins
- * for this game only. The in-game panel's frame rate cap is this game's too. GameActivity reads them at start. **Saves** and **Storage** are the game's
+ * for this game only. The in-game panel's frame rate cap is this game's too. GameActivity reads them at start. **Community** is other players' reports of the
+ * game from EmuReady, whose settings can be applied here, and the player's own (CommunityUi). **Saves** and **Storage** are the game's
  * actions (MainActivity.gameTab).
  * <p>
  * Performance: a chip with the GPU and the driver the game starts with, Recommended / Custom where the profile recommends settings for this phone, then the
@@ -33,7 +34,10 @@ import java.util.List;
 final class GameSettings {
     private GameSettings() {}
 
-    static final String PERFORMANCE = "performance", GAME = "game", SAVES = "saves", STORAGE = "storage";
+    static final String PERFORMANCE = "performance", GAME = "game", COMMUNITY = "community", SAVES = "saves", STORAGE = "storage";
+
+    /** The page's tabs: a game this app has a profile for has settings and community reports (CommunityUi); any game has Saves and Storage */
+    static String[] tabKeys(boolean profile) { return profile ? new String[] {PERFORMANCE, GAME, COMMUNITY, SAVES, STORAGE} : new String[] {SAVES, STORAGE}; }
 
     /** The tab, the section the rail shows on a wide window, and whether Advanced is open on a narrow one: kept while the app runs, so the page built again after a choice keeps its place */
     private static String tab = PERFORMANCE;
@@ -259,7 +263,7 @@ final class GameSettings {
 
     /** A controller's L1 / R1: the next (+1) or previous (-1) tab of the game's page, round; false when there is nothing to switch to */
     static boolean stepTab(Game g, int delta) {
-        String[] keys = Profile.missing(g.titleId, g.name) == null ? new String[] {PERFORMANCE, GAME, SAVES, STORAGE} : new String[] {SAVES, STORAGE};
+        String[] keys = tabKeys(Profile.missing(g.titleId, g.name) == null);
         int cur = Math.max(0, Arrays.asList(keys).indexOf(tab));
         int next = PadPanel.tab(cur, delta, keys.length);
         if (next == cur) return false;
@@ -287,8 +291,8 @@ final class GameSettings {
         if (!id.equals(customFor)) { customFor = id; custom = Prefs.customPicked(a, id); }
         boolean wide = a.getResources().getConfiguration().screenWidthDp >= 600;
         String missing = Profile.missing(id, g.name);
-        String[] keys = missing == null ? new String[] {PERFORMANCE, GAME, SAVES, STORAGE} : new String[] {SAVES, STORAGE};
-        String[] labels = missing == null ? new String[] {Tx.s(R.string.game_performance), Tx.s(R.string.game_game), Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)} : new String[] {Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)};
+        String[] keys = tabKeys(missing == null);
+        String[] labels = missing == null ? new String[] {Tx.s(R.string.game_performance), Tx.s(R.string.game_game), Tx.s(R.string.game_community), Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)} : new String[] {Tx.s(R.string.game_saves), Tx.s(R.string.game_storage)};
         int t = Math.max(0, Arrays.asList(keys).indexOf(tab));
         tab = keys[t];
         final LinearLayout content;
@@ -308,6 +312,7 @@ final class GameSettings {
             ed.addView(s.view);
         }
         shaderUpdateCard(a, content, g, again);
+        if (tab.equals(COMMUNITY)) { CommunityUi.page(a, content, g, again); return; }
         if (!tab.equals(PERFORMANCE) && !tab.equals(GAME)) { a.gameTab(content, g, tab.equals(SAVES)); return; }
         boolean perf = tab.equals(PERFORMANCE);
         if (perf) Ui.add(content, Ui.statusChip(a, chipText(a, id)), 12, Ui.wrap());
@@ -658,7 +663,7 @@ final class GameSettings {
         }
         for (int k = 0; k < keys.length; k++) {
             int i2 = k;
-            String e = keys[k].equals(PERFORMANCE) ? "\u26A1" : keys[k].equals(GAME) ? "\uD83C\uDFAE" : keys[k].equals(SAVES) ? "\uD83D\uDCBE" : "\uD83D\uDCE6";
+            String e = keys[k].equals(PERFORMANCE) ? "\u26A1" : keys[k].equals(GAME) ? "\uD83C\uDFAE" : keys[k].equals(COMMUNITY) ? "\uD83C\uDF10" : keys[k].equals(SAVES) ? "\uD83D\uDCBE" : "\uD83D\uDCE6";
             TextView n = Ui.navItem(a, e, labels[k], k == sel, v -> { tab = keys[i2]; a.gameSettingsTop(); });
             n.setMinHeight(Ui.dp(a, 38));
             Ui.add(left, n, k == 0 ? 10 : 0);

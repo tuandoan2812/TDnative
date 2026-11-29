@@ -70,7 +70,7 @@ class GameSettingsPage(unittest.TestCase):
         ma = (SRC / 'MainActivity.java').read_text(encoding='utf-8')
         self.assertIn('private void manage(Game g) { GameSettings.open(this, g); }', ma, 'no floating menu')
         self.assertNotIn('Ui.sheet(this, null, box)', ma)
-        self.assertIn('{"Performance", "Game", "Saves", "Storage"}', self.gs)
+        self.assertIn('{"Performance", "Game", "Community", "Saves", "Storage"}', self.gs)
         self.assertIn('Ui.tabs(a, labels, t, ', self.gs)
         bar = self.gs.split('private static void topBar(')[1].split('\n    }\n')[0]
         self.assertIn('v -> a.launch(g)', bar, 'Play in the top bar (a round button on a narrow window, the left column has it on a wide one)')

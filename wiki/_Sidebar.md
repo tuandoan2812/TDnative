@@ -34,6 +34,7 @@
 - [Multiplayer (Pokopia)](Multiplayer)
 
 **Devices**
+- [Community reports](Community-Reports)
 - [Device reports](Device-Reports)
 - [Tested devices](Tested-Devices)
 

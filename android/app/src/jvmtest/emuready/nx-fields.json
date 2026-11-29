@@ -1,0 +1,53 @@
+{
+ "result": {
+  "data": {
+   "json": [
+    {
+     "id": "7c426abd-7855-4eab-a6e7-f4df4d8c6f6c",
+     "emulatorId": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "youtube",
+     "label": "YouTube",
+     "type": "URL",
+     "options": null,
+     "isRequired": false
+    },
+    {
+     "id": "ee4d8f3f-d2d8-42c8-9f13-7bc80ba629b4",
+     "emulatorId": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "media_url",
+     "label": "Screenshots, Blog Post, etc",
+     "type": "URL",
+     "options": null,
+     "isRequired": false
+    },
+    {
+     "id": "342dae75-6d5e-4d6b-a7d1-ab2a0f60821b",
+     "emulatorId": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "emulator_version",
+     "label": "Emulator Version",
+     "type": "TEXT",
+     "options": null,
+     "isRequired": true
+    },
+    {
+     "id": "74409b4c-53af-4d36-92a1-21b2dacb663a",
+     "emulatorId": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "average_fps",
+     "label": "Average FPS",
+     "type": "TEXT",
+     "options": null,
+     "isRequired": false
+    },
+    {
+     "id": "027df677-0e8b-42d3-8ba1-06fbaa5a8a2b",
+     "emulatorId": "2b1bc2cd-577a-4866-a610-55c1d040ed9b",
+     "name": "game_version",
+     "label": "Game Version",
+     "type": "TEXT",
+     "options": null,
+     "isRequired": false
+    }
+   ]
+  }
+ }
+}

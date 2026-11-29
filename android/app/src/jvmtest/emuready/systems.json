@@ -1,0 +1,113 @@
+{
+ "result": {
+  "data": {
+   "json": [
+    {
+     "id": "136293a1-5cf8-4e33-b63e-6e72990ca582",
+     "name": "Apple iOS",
+     "key": "apple_ios"
+    },
+    {
+     "id": "1ed45a96-5845-4ae4-aa70-86cdb1ee1333",
+     "name": "Microsoft Windows",
+     "key": "microsoft_windows"
+    },
+    {
+     "id": "c4fa7170-16a2-404e-911e-d8cb3780a5c3",
+     "name": "Microsoft Xbox",
+     "key": "microsoft_xbox"
+    },
+    {
+     "id": "50d1f0af-d1b9-4eed-94f0-90e90be1d64e",
+     "name": "Microsoft Xbox 360",
+     "key": "microsoft_xbox_360"
+    },
+    {
+     "id": "f9d10f5e-9a2d-421a-b1c2-9565d74b83d4",
+     "name": "Nintendo 3DS",
+     "key": "nintendo_3ds"
+    },
+    {
+     "id": "07a9dc68-eb8d-4638-92f5-d01330bffe46",
+     "name": "Nintendo 64",
+     "key": "nintendo_64"
+    },
+    {
+     "id": "4f13d2f0-19df-4e87-84c8-a01700b1ab78",
+     "name": "Nintendo DS",
+     "key": "nintendo_ds"
+    },
+    {
+     "id": "7650dd6e-0ece-4747-b098-408f1bc90e30",
+     "name": "Nintendo GameCube",
+     "key": "nintendo_gamecube"
+    },
+    {
+     "id": "90d549f4-dcd8-493d-9ea2-5e0ddf6364bf",
+     "name": "Nintendo Switch",
+     "key": "nintendo_switch"
+    },
+    {
+     "id": "625d651a-3cd5-452d-a745-d6d1b1813eaf",
+     "name": "Nintendo Switch 2",
+     "key": "nintendo_switch_2"
+    },
+    {
+     "id": "174ab7b1-ae7a-4ac5-8ae2-cded68c66809",
+     "name": "Nintendo Wii",
+     "key": "nintendo_wii"
+    },
+    {
+     "id": "0a2fa08e-9d4d-4ade-937d-1f1aded8cb53",
+     "name": "Nintendo Wii U",
+     "key": "nintendo_wii_u"
+    },
+    {
+     "id": "52b90616-b9c3-42c6-a2da-4e1903949e92",
+     "name": "Sega Dreamcast",
+     "key": "sega_dreamcast"
+    },
+    {
+     "id": "d5c34807-6827-4d0f-b37d-1b51d9ef7f68",
+     "name": "Sega Saturn",
+     "key": "sega_saturn"
+    },
+    {
+     "id": "52cfc70f-cf66-4f2f-a99a-ca1765803747",
+     "name": "Sony PlayStation",
+     "key": "sony_playstation"
+    },
+    {
+     "id": "4d69fe1a-6ad0-4689-b7ac-eba3278b12cb",
+     "name": "Sony PlayStation 2",
+     "key": "sony_playstation_2"
+    },
+    {
+     "id": "3e021aeb-24c5-4c9c-a228-009f4b029d02",
+     "name": "Sony PlayStation 3",
+     "key": "sony_playstation_3"
+    },
+    {
+     "id": "0415e93d-fc65-4b79-8959-b07dda5bfd55",
+     "name": "Sony PlayStation 4",
+     "key": "sony_playstation_4"
+    },
+    {
+     "id": "f05e1c22-dd20-4d93-aa16-6c5160d4d81d",
+     "name": "Sony PlayStation 5",
+     "key": "sony_playstation_5"
+    },
+    {
+     "id": "826dd9cd-38b6-4491-87b5-5a2b5fc29127",
+     "name": "Sony PlayStation Portable",
+     "key": "sony_playstation_portable"
+    },
+    {
+     "id": "d2bd3e1f-2ddb-4ec7-9d10-8fc300b69539",
+     "name": "Sony PlayStation Vita",
+     "key": "sony_playstation_vita"
+    }
+   ]
+  }
+ }
+}
