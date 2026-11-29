@@ -66,7 +66,8 @@ final class CommunityUi {
 
     // Kept while the app runs (UI thread only)
     private static String shownFor;            // the game the results below belong to
-    private static boolean allPhones;
+    static final int ALL = 0, DEVICES = 1, CHIP = 2;   // the tabs: every report, the player's devices, their devices' chips
+    private static int scope;
     private static boolean loading;
     private static String error;
     private static EmuReady.Entry entry;
@@ -159,17 +160,47 @@ final class CommunityUi {
     static boolean on(Context c) { return Prefs.of(c).getBoolean("community_on", false); }
     static void on(Context c, boolean v) { Prefs.of(c).edit().putBoolean("community_on", v).commit(); }
 
-    /** The player's phone among the site's devices, null until picked */
-    static EmuReady.Device myDevice(Context c) {
-        String s = Prefs.of(c).getString("emuready_device", null);
-        if (s == null) return null;
+    /** The player's devices among the site's (one or several: the site lists each model of a handheld on its own), empty until picked.
+     *  An earlier build kept one device under "emuready_device": it is read as a list of one */
+    static List<EmuReady.Device> myDevices(Context c) {
+        SharedPreferences p = Prefs.of(c);
+        String s = p.getString("emuready_devices", null);
+        List<EmuReady.Device> out = new ArrayList<>();
         try {
-            Map<String, Object> m = Json.obj(Json.parse(s));
-            return m == null ? null : new EmuReady.Device(Json.str(m, "id"), Json.str(m, "brand"), Json.str(m, "model"), Json.str(m, "socId"), Json.str(m, "soc"));
-        } catch (IllegalArgumentException e) { return null; }
+            List<Object> l = s != null ? Json.list(Json.parse(s)) : null;
+            if (l == null) { String one = p.getString("emuready_device", null); l = one == null ? Collections.emptyList() : Collections.singletonList(Json.parse(one)); }
+            for (Object o : l) {
+                Map<String, Object> m = Json.obj(o);
+                if (m != null && Json.str(m, "id") != null) out.add(new EmuReady.Device(Json.str(m, "id"), Json.str(m, "brand"), Json.str(m, "model"), Json.str(m, "socId"), Json.str(m, "soc")));
+            }
+        } catch (IllegalArgumentException e) { out.clear(); }
+        return out;
     }
-    static void myDevice(Context c, EmuReady.Device d) {
-        Prefs.of(c).edit().putString("emuready_device", Json.write(EmuReady.map("id", d.id, "brand", d.brand, "model", d.model, "socId", d.socId, "soc", d.soc))).commit();
+    static void myDevices(Context c, List<EmuReady.Device> ds) {
+        List<Object> l = new ArrayList<>();
+        for (EmuReady.Device d : ds) l.add(EmuReady.map("id", d.id, "brand", d.brand, "model", d.model, "socId", d.socId, "soc", d.soc));
+        Prefs.of(c).edit().putString("emuready_devices", Json.write(l)).remove("emuready_device").commit();
+    }
+    static List<String> deviceIds(List<EmuReady.Device> ds) { List<String> o = new ArrayList<>(); for (EmuReady.Device d : ds) o.add(d.id); return o; }
+    static List<String> socIds(List<EmuReady.Device> ds) {
+        Set<String> o = new LinkedHashSet<>();
+        for (EmuReady.Device d : ds) if (d.socId != null) o.add(d.socId);
+        return new ArrayList<>(o);
+    }
+    static String names(List<EmuReady.Device> ds, boolean chips) {
+        Set<String> o = new LinkedHashSet<>();
+        for (EmuReady.Device d : ds) { String n = chips ? d.soc : d.name(); if (n != null && !n.isEmpty()) o.add(n); }
+        return String.join(", ", o);
+    }
+    static String label(EmuReady.Device d) { return d.name() + (d.soc == null ? "" : " · " + d.soc); }
+    /** The devices with their SoC's ID, which the site's device search leaves out (devices.byId has it) */
+    static List<EmuReady.Device> filled(EmuReady api, List<EmuReady.Device> ds) throws IOException {
+        List<EmuReady.Device> out = new ArrayList<>();
+        for (EmuReady.Device d : ds) {
+            if (d.socId == null) { EmuReady.Device f = api.device(d.id); if (f != null && f.socId != null) d = f; }
+            out.add(d);
+        }
+        return out;
     }
 
     /** The site's game for a title ID, picked or found once: {id, title}; null when not yet */
@@ -415,16 +446,18 @@ final class CommunityUi {
 
         Ui.add(content, Ui.button(a, Tx.s(R.string.community_share), Ui.Kind.PRIMARY, v -> share(a, g, again)), 12, Ui.wrap());
 
-        EmuReady.Device dev = myDevice(a);
-        Ui.add(content, Ui.tabs(a, new String[] {Tx.s(R.string.community_all_phones), Tx.s(R.string.community_my_chip)}, allPhones || dev == null ? 0 : 1, k -> {
-            if (k == 1 && myDevice(a) == null) { pickDevice(a, d -> { allPhones = false; restart(); again.run(); }); return; }
-            allPhones = k == 0; restart(); again.run();
+        List<EmuReady.Device> devs = myDevices(a);
+        if (devs.isEmpty()) scope = ALL;
+        Ui.add(content, Ui.tabs(a, new String[] {Tx.s(R.string.community_all_phones), Tx.s(R.string.community_my_devices), Tx.s(R.string.community_my_chip)}, scope, k -> {
+            if (k != ALL && myDevices(a).isEmpty()) { pickDevices(a, l -> { scope = l.isEmpty() ? ALL : k; restart(); again.run(); }); return; }
+            scope = k; restart(); again.run();
         }), 12);
-        if (dev != null) {
-            TextView t = Ui.add(content, Ui.small(a, Tx.s(R.string.community_your_phone, dev.name() + (dev.soc == null ? "" : " · " + dev.soc))), 6);
+        if (!devs.isEmpty()) {
+            String what = scope == CHIP ? Tx.s(R.string.community_your_chips, names(devs, true)) : Tx.s(R.string.community_your_devices, names(devs, false));
+            TextView t = Ui.add(content, Ui.small(a, what), 6);
             t.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), 0);
-            t.setOnClickListener(v -> pickDevice(a, d -> { restart(); again.run(); }));
-        } else allPhones = true;
+            t.setOnClickListener(v -> pickDevices(a, l -> { restart(); again.run(); }));
+        }
 
         LinearLayout list = Ui.add(content, new LinearLayout(a), 8);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -439,9 +472,10 @@ final class CommunityUi {
         if (entry != null && entry.shared()) Ui.add(list, Ui.small(a, Tx.s(R.string.community_shared_entry, entry.name)), 4);
 
         Map<String, String> myFacts = Prefs.facts(a, Prefs.driverChoice(a, id));
-        for (EmuReady.Listing l : Community.rank(results, myFacts, dev == null ? null : dev.socId)) card(a, list, g, l, myFacts, dev, again);
+        List<String> mySocs = socIds(devs);
+        for (EmuReady.Listing l : Community.rank(results, myFacts, mySocs)) card(a, list, g, l, myFacts, mySocs, again);
         if (loading) { Ui.add(list, busy(a), 12); }
-        else if (results.isEmpty() && page > 0) Ui.add(list, Ui.small(a, Tx.s(allPhones ? R.string.community_none : R.string.community_none_chip)), 8);
+        else if (results.isEmpty() && page > 0) Ui.add(list, Ui.small(a, Tx.s(scope == ALL ? R.string.community_none : scope == DEVICES ? R.string.community_none_devices : R.string.community_none_chip)), 8);
         else if (more) Ui.add(list, Ui.button(a, Tx.s(R.string.community_more), Ui.Kind.SOFT, v -> load(a, g, again)), 10, Ui.wrap());
         if (!loading && page == 0) { load(a, g, again); Ui.add(list, busy(a), 12); }
     }
@@ -456,8 +490,8 @@ final class CommunityUi {
         if (loading) return;
         loading = true;
         String id = g.titleId;
-        boolean all = allPhones;
-        EmuReady.Device dev = myDevice(a);
+        int sc = scope;
+        List<EmuReady.Device> devs = myDevices(a);
         int want = page + 1;
         EmuReady api = api(a);
         bg(() -> {
@@ -472,7 +506,9 @@ final class CommunityUi {
                 siteGame(a, id, m);
                 sg = new String[] {m.id, m.title};
             }
-            return api.listings(entry.id, sg[0], all || dev == null ? null : dev.socId, want);
+            List<EmuReady.Device> ds = devs;
+            if (sc == CHIP && socIds(ds).size() < ds.size()) { ds = filled(api, ds); myDevices(a, ds); }   // kept before the chip's ID was
+            return api.listings(entry.id, sg[0], sc == DEVICES ? deviceIds(ds) : null, sc == CHIP ? socIds(ds) : null, want);
         }, (Object v, IOException e) -> {
             if (!id.equals(shownFor)) return;
             loading = false;
@@ -652,14 +688,14 @@ final class CommunityUi {
         return k == 3 ? Tx.s(R.string.community_same_gpu_driver) : k == 2 ? Tx.s(R.string.community_same_gpu) : k == 1 ? Tx.s(R.string.community_same_chip) : null;
     }
 
-    private static void card(MainActivity a, LinearLayout list, Game g, EmuReady.Listing l, Map<String, String> myFacts, EmuReady.Device dev, Runnable again) {
+    private static void card(MainActivity a, LinearLayout list, Game g, EmuReady.Listing l, Map<String, String> myFacts, List<String> mySocs, Runnable again) {
         Community.Snapshot s = Community.of(l);
         LinearLayout card = Ui.add(list, Ui.card(a), 10);
         card.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 10));
         LinearLayout head = Ui.row(a);
         card.addView(head);
         head.addView(Ui.text(a, l.performance == null ? "?" : l.performance.label, 15, R.color.bn_text, 700), Ui.weight());
-        String close = closenessTag(Community.closeness(s, l.device == null ? null : l.device.socId, myFacts, dev == null ? null : dev.socId));
+        String close = closenessTag(Community.closeness(s, l.device == null ? null : l.device.socId, myFacts, mySocs));
         if (close != null) head.addView(Ui.tag(a, close, false), Ui.wrap());
         String phone = l.device == null ? "?" : l.device.name() + (l.device.soc == null ? "" : " · " + l.device.soc);
         Ui.add(card, Ui.body(a, phone), 2);
@@ -757,38 +793,82 @@ final class CommunityUi {
         Ui.add(box, Ui.small(a, Tx.s(R.string.community_apply_note)), 4);
     }
 
-    // ---- The player's phone on the site ----
+    // ---- The player's devices on the site ----
 
-    interface Picked { void with(EmuReady.Device d); }
+    interface Picked { void with(List<EmuReady.Device> devices); }
 
-    /** Finds the player's phone among the site's devices (a search, prefilled with what Android says the phone is) and keeps it */
-    static void pickDevice(MainActivity a, Picked done) {
+    /** Picks the player's devices among the site's, one or several (each model of a handheld is its own device there), with a search that follows the typing,
+     *  prefilled with what Android says this device is; kept for every game with each device's SoC */
+    static void pickDevices(MainActivity a, Picked done) {
+        List<EmuReady.Device> chosen = new ArrayList<>(myDevices(a));
+        List<EmuReady.Device> shown = new ArrayList<>();
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         Ui.add(box, Ui.small(a, Tx.s(R.string.community_pick_phone_text, Build.MANUFACTURER + " " + Build.MODEL)), 4);
+        LinearLayout mine = Ui.add(box, new LinearLayout(a), 8);
+        mine.setOrientation(LinearLayout.VERTICAL);
         EditText q = Ui.add(box, field(a, Tx.s(R.string.community_phone_search), InputType.TYPE_CLASS_TEXT), 8);
-        EmuReady.Device cur = myDevice(a);
-        q.setText(cur != null ? cur.model : Build.MODEL);
+        q.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        q.setText(chosen.isEmpty() ? Build.MODEL : chosen.get(0).model);
         LinearLayout found = Ui.add(box, new LinearLayout(a), 8);
         found.setOrientation(LinearLayout.VERTICAL);
-        AlertDialog d = Ui.sheet(a, Tx.s(R.string.community_pick_phone), box).setNegativeButton(Tx.s(R.string.common_cancel), null).create();
+        AlertDialog d = Ui.sheet(a, Tx.s(R.string.community_pick_phone), box)
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).setPositiveButton(Tx.s(R.string.common_done), null).create();
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            mine.removeAllViews();
+            if (chosen.isEmpty()) Ui.add(mine, Ui.small(a, Tx.s(R.string.community_no_devices_yet)), 0);
+            else {
+                LinearLayout card = Ui.add(mine, Ui.listCard(a), 0);
+                for (EmuReady.Device dv : new ArrayList<>(chosen))
+                    card.addView(new Ui.Setting(a, "\u2705", dv.name(), v -> { chosen.removeIf(x -> x.id.equals(dv.id)); draw[0].run(); }).value(dv.soc).view);
+            }
+            found.removeAllViews();
+            if (shown.isEmpty()) return;
+            LinearLayout card = Ui.add(found, Ui.listCard(a), 4);
+            for (EmuReady.Device dv : shown) {
+                boolean on = chosen.stream().anyMatch(x -> x.id.equals(dv.id));
+                card.addView(new Ui.Setting(a, on ? "\u2705" : "\uD83D\uDCF1", dv.name(), v -> {
+                    if (!chosen.removeIf(x -> x.id.equals(dv.id))) chosen.add(dv);
+                    draw[0].run();
+                }).value(dv.soc).view);
+            }
+        };
+        int[] gen = {0};
         Runnable search = () -> {
             String t = q.getText().toString().trim();
-            if (t.length() < 2) return;
-            found.removeAllViews();
-            Ui.add(found, busy(a), 4);
+            int my = ++gen[0];
+            if (t.length() < 2) { shown.clear(); draw[0].run(); return; }
             bg(() -> api(a).findDevices(t), (List<EmuReady.Device> l, IOException e) -> {
-                found.removeAllViews();
+                if (my != gen[0]) return;   // an older search, answered after a newer one
+                shown.clear();
+                draw[0].run();
                 if (e != null) { Ui.add(found, Ui.status(a, why(e), R.color.bn_danger), 4); return; }
                 if (l.isEmpty()) { Ui.add(found, Ui.small(a, Tx.s(R.string.community_no_phone)), 4); return; }
-                LinearLayout card = Ui.add(found, Ui.listCard(a), 4);
-                for (EmuReady.Device dv : l) {
-                    card.addView(new Ui.Setting(a, "📱", dv.name(), v -> { myDevice(a, dv); d.dismiss(); done.with(dv); }).value(dv.soc).view);
-                }
+                shown.addAll(l);
+                draw[0].run();
             });
         };
-        Ui.add(box, Ui.button(a, Tx.s(R.string.community_search), Ui.Kind.TONAL, v -> search.run()), 4, Ui.wrap());
-        q.setOnEditorActionListener((v, act, ev) -> { search.run(); return true; });
+        Runnable later = search::run;
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
+            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) { UI.removeCallbacks(later); UI.postDelayed(later, 400); }
+        });
+        q.setOnEditorActionListener((v, act, ev) -> { UI.removeCallbacks(later); search.run(); return true; });
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<EmuReady.Device> pick = new ArrayList<>(chosen);
+            v.setEnabled(false);
+            bg(() -> filled(api(a), pick), (List<EmuReady.Device> l, IOException e) -> {
+                v.setEnabled(true);
+                if (e != null) { found.removeAllViews(); Ui.add(found, Ui.status(a, why(e), R.color.bn_danger), 4); return; }
+                myDevices(a, l);
+                d.dismiss();
+                done.with(l);
+            });
+        }));
+        d.setOnDismissListener(x -> UI.removeCallbacks(later));
+        draw[0].run();
         d.show();
         search.run();
     }
@@ -797,7 +877,7 @@ final class CommunityUi {
 
     static void share(MainActivity a, Game g, Runnable again) {
         if (!auth(a).signedIn()) { signIn(a, () -> { again.run(); share(a, g, again); }); return; }
-        if (myDevice(a) == null) { pickDevice(a, d -> share(a, g, again)); return; }
+        if (myDevices(a).isEmpty()) { pickDevices(a, l -> { if (!l.isEmpty()) share(a, g, again); }); return; }
         EmuReady api = api(a);
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -825,9 +905,22 @@ final class CommunityUi {
     }
 
     private static void shareForm(MainActivity a, AlertDialog d, LinearLayout box, Game g, List<EmuReady.Scale> scales, List<EmuReady.FieldDef> defs, Runnable again) {
-        EmuReady.Device dev = myDevice(a);
+        List<EmuReady.Device> devs = myDevices(a);
+        EmuReady.Device[] dev = {devs.get(0)};
         Community.Snapshot s = snapshot(a, g);
-        Ui.add(box, Ui.body(a, Tx.s(R.string.community_your_phone, dev.name() + (dev.soc == null ? "" : " · " + dev.soc))), 4);
+        if (devs.size() == 1) Ui.add(box, Ui.body(a, Tx.s(R.string.community_your_phone, label(dev[0]))), 4);
+        else {
+            Ui.add(box, Ui.section(a, Tx.s(R.string.community_share_device)), 4);
+            RadioGroup dg = Ui.add(box, new RadioGroup(a), 4);
+            for (EmuReady.Device dv : devs) {
+                RadioButton rb = new RadioButton(a);
+                rb.setId(View.generateViewId());
+                rb.setText(label(dv));
+                rb.setOnCheckedChangeListener((b, on) -> { if (on) dev[0] = dv; });
+                dg.addView(rb);
+                if (dv == dev[0]) rb.setChecked(true);
+            }
+        }
         Ui.add(box, Ui.small(a, Tx.s(R.string.community_shared_with_it, s.driver.label(), BuildConfig.VERSION_NAME, s.settings.size())), 4);
         Ui.add(box, Ui.small(a, Tx.s(R.string.community_not_shared)), 2);
 
@@ -865,7 +958,7 @@ final class CommunityUi {
             send.setEnabled(false);
             msg.setVisibility(View.GONE);
             String gameId = sg[0], entryId = entry.id;
-            bg(() -> api(a).create(gameId, dev.id, entryId, sc.id, text.isEmpty() ? null : text, fields), (String id, IOException e) -> {
+            bg(() -> api(a).create(gameId, dev[0].id, entryId, sc.id, text.isEmpty() ? null : text, fields), (String id, IOException e) -> {
                 send.setEnabled(true);
                 if (e != null) {
                     if (e instanceof EmuReady.ApiException && ((EmuReady.ApiException) e).signedOut()) auth(a).forget();

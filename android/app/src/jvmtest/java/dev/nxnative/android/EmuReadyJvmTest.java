@@ -168,18 +168,33 @@ public final class EmuReadyJvmTest {
         String[] tok = {null};
         EmuReady api = new EmuReady(r, () -> tok[0]);
         r.answer(200, file("listings-page.json"));
-        api.listings("e", "g", null, 2);
+        api.listings("e", "g", null, null, 2);
         Sent s = r.last();
         eq("GET", s.method, "listings are read with GET");
         yes(!s.headers.containsKey("Authorization"), "no Authorization signed out");
         eq(EmuReady.USER_AGENT, s.headers.get("User-Agent"), "our User-Agent");
         yes(java.net.URLDecoder.decode(s.url, StandardCharsets.UTF_8).contains("\"gameIds\":[\"g\"]"), "one game");
-        yes(!java.net.URLDecoder.decode(s.url, StandardCharsets.UTF_8).contains("socIds"), "all phones: no SoC filter");
+        yes(!java.net.URLDecoder.decode(s.url, StandardCharsets.UTF_8).contains("socIds"), "all devices: no SoC filter");
+        yes(!java.net.URLDecoder.decode(s.url, StandardCharsets.UTF_8).contains("deviceIds"), "all devices: no device filter");
         tok[0] = "TOKEN";
         r.answer(200, file("listings-page.json"));
-        api.listings("e", "g", "soc", 1);
+        api.listings("e", "g", null, Arrays.asList("soc", "soc2"), 1);
         eq("Bearer TOKEN", r.last().headers.get("Authorization"), "signed in: the session token");
-        yes(java.net.URLDecoder.decode(r.last().url, StandardCharsets.UTF_8).contains("\"socIds\":[\"soc\"]"), "one SoC");
+        yes(java.net.URLDecoder.decode(r.last().url, StandardCharsets.UTF_8).contains("\"socIds\":[\"soc\",\"soc2\"]"), "the SoCs of the player's devices");
+        r.answer(200, file("listings-page.json"));
+        api.listings("e", "g", Arrays.asList("d1", "d2"), Collections.emptyList(), 1);
+        String u = java.net.URLDecoder.decode(r.last().url, StandardCharsets.UTF_8);
+        yes(u.contains("\"deviceIds\":[\"d1\",\"d2\"]") && !u.contains("socIds"), "the player's devices, no SoC filter");
+        r.answer(200, "{\"result\":{\"data\":{\"json\":{\"id\":\"D\",\"modelName\":\"M\",\"brand\":{\"id\":\"b\",\"name\":\"B\"},\"soc\":{\"id\":\"S\",\"name\":\"Chip\"}}}}}");
+        EmuReady.Device byId = api.device("D");
+        yes(java.net.URLDecoder.decode(r.last().url, StandardCharsets.UTF_8).contains("devices.byId"), "a device by its ID");
+        eq("S", byId.socId, "devices.byId gives the SoC's ID");
+        eq("B M", byId.name(), "brand and model");
+        r.answer(200, "{\"result\":{\"data\":{\"json\":{\"devices\":[{\"id\":\"D\",\"modelName\":\"Odin 3 Max\",\"brandName\":\"AYN\",\"socName\":\"Snapdragon 8 Elite\",\"listingsCount\":227}],\"pagination\":{}}}}}");
+        EmuReady.Device flat = api.findDevices("Odin").get(0);
+        eq("AYN Odin 3 Max", flat.name(), "the search's flat brandName");
+        eq("Snapdragon 8 Elite", flat.soc, "the search's flat socName");
+        eq(null, flat.socId, "the search gives no SoC ID (devices.byId does)");
         r.answer(200, "{\"result\":{\"data\":{\"json\":{\"id\":\"v\",\"value\":false}}}}");
         eq(Boolean.FALSE, api.vote("L", false), "a vote");
         eq("POST", r.last().method, "votes are POSTed");
@@ -389,9 +404,9 @@ public final class EmuReadyJvmTest {
     static void ranking() {
         Map<String, String> mine = m("gpu.device", "0x43050A01", "driver.id", "13");
         Community.Snapshot same = snap(m()), otherDriver = new Community.Snapshot("1", "c", "T", null, new Community.Driver("system", null, null, "8", "0x43050a01", null), m());
-        eq(3, Community.closeness(same, "s", mine, "x"), "same GPU and driver");
-        eq(2, Community.closeness(otherDriver, "s", mine, "x"), "same GPU");
-        eq(1, Community.closeness(null, "s", mine, "s"), "same SoC");
+        eq(3, Community.closeness(same, "s", mine, Collections.singleton("x")), "same GPU and driver");
+        eq(2, Community.closeness(otherDriver, "s", mine, Collections.singleton("x")), "same GPU");
+        eq(1, Community.closeness(null, "s", mine, Arrays.asList("x", "s")), "the SoC of one of the player's devices");
         eq(0, Community.closeness(null, "s", null, null), "nothing known");
         List<EmuReady.Listing> ls = Arrays.asList(
                 rep("old-perfect", "o", 1, 0, 0, "2026-01-01", null),
@@ -401,7 +416,7 @@ public final class EmuReadyJvmTest {
                 rep("new-perfect", "o", 1, 0, 0, "2026-11-20", null),
                 rep("liked-perfect", "o", 1, 9, 1, "2026-10-01", null));
         List<String> order = new ArrayList<>();
-        for (EmuReady.Listing l : Community.rank(ls, mine, "s")) order.add(l.id);
+        for (EmuReady.Listing l : Community.rank(ls, mine, Collections.singleton("s"))) order.add(l.id);
         eq(Arrays.asList("exact", "gpu", "soc-poor", "liked-perfect", "new-perfect", "old-perfect"), order, "closest phone, then rating, then votes, then newest");
     }
 

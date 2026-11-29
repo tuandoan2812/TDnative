@@ -12,7 +12,8 @@ Until EmuReady has an entry for Banana Native, the tab shows reports filed under
 
 ## Reading reports
 
-- **All phones** lists every report of the game. **My phone's chip** lists only reports from phones with your chip: you pick your phone from the site's list of devices once, and it is kept for every game.
+- **All devices** lists every report of the game. **My devices** lists only reports from the devices you picked, and **My device's chip** only reports from devices with the same chip as one of yours.
+- You pick your devices from the site's list once, and they are kept for every game. Pick every one you play on: the site lists each model of a device on its own (for example each Odin 3 model). The list follows what you type; tap a device to add it, tap it again to take it off, then **Done**. To change them later, tap the line under the tabs.
 - Reports from a phone with the **Same GPU and driver** as yours come first, then the **Same GPU**, then the **Same chip**. After that, better ratings, more up votes and newer reports come first.
 - A card shows the rating (from Perfect to Nothing), the phone and its chip, the GPU driver, the app version, the day, the author, the votes and the notes. **Details** shows the whole report.
 
@@ -32,11 +33,11 @@ You need an EmuReady account to vote and to share.
 - **Create an account** opens EmuReady's sign-up page in your browser.
 - The app keeps your sign-in encrypted on the phone. It never keeps your password or a code. **EmuReady account** (tap it) signs you out.
 - **Voting:** tap 👍 or 👎 on a report. Tapping the same one again takes your vote back.
-- **Share your setup:** pick how the game runs, and add the average fps, the game version and notes if you like. The report carries this game's settings, your GPU driver and the app version. It never carries your Extra environment lines, folders or files. EmuReady's moderators check new reports before they show on the site.
+- **Share your setup:** if you picked several devices, pick the one this report is from. Then pick how the game runs, and add the average fps, the game version and notes if you like. The report carries this game's settings, your GPU driver and the app version. It never carries your Extra environment lines, folders or files. EmuReady's moderators check new reports before they show on the site.
 
 ## If something goes wrong
 
 - **"Not on EmuReady yet":** the site has no Nintendo Switch 2 game of that name. **Add it on emuready.com** opens the site, where a game can be added. Once it is there, reports can be shared from the app.
 - **"EmuReady does not know this account yet":** sign in once on emuready.com in your browser, then try again in the app.
 - **"EmuReady asks for a step this app does not do":** finish signing in on emuready.com (for example, setting a new password), then try again in the app.
-- **"No reports"** under My phone's chip: try **All phones**.
+- **"No reports"** under My devices or My device's chip: try **All devices**.

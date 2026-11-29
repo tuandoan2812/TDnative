@@ -232,10 +232,12 @@ final class EmuReady {
 
     // ---- Reading answers ----
 
+    /** A device as reports and devices.byId give it (brand and soc objects), or as the devices.get search gives it (brandName, socName, no soc ID) */
     static Device device(Map<String, Object> d) {
         if (d == null) return null;
         Map<String, Object> b = Json.obj(d, "brand"), s = Json.obj(d, "soc");
-        return new Device(Json.str(d, "id"), b == null ? null : Json.str(b, "name"), Json.str(d, "modelName"), s == null ? Json.str(d, "socId") : Json.str(s, "id"), s == null ? null : Json.str(s, "name"));
+        return new Device(Json.str(d, "id"), b != null ? Json.str(b, "name") : Json.str(d, "brandName"), Json.str(d, "modelName"),
+                s != null ? Json.str(s, "id") : Json.str(d, "socId"), s != null ? Json.str(s, "name") : Json.str(d, "socName"));
     }
 
     static Scale scale(Map<String, Object> p) {
@@ -351,10 +353,10 @@ final class EmuReady {
         return games(query("games.get", map("search", search.length() > 100 ? search.substring(0, 100) : search, "systemId", systemId, "limit", 20), false));
     }
 
-    /** One page (from 1) of the entry's approved reports of a game, of one SoC when socId is not null; with the account's votes when signed in */
-    Page listings(String entryId, String gameId, String socId, int page) throws IOException {
+    /** One page (from 1) of the entry's approved reports of a game, only of these devices or these SoCs when given (null or empty: all); with the account's votes when signed in */
+    Page listings(String entryId, String gameId, List<String> deviceIds, List<String> socIds, int page) throws IOException {
         return page(query("listings.get", map("page", page, "limit", PAGE, "emulatorIds", Collections.singletonList(entryId), "gameIds", Collections.singletonList(gameId),
-                "socIds", socId == null ? null : Collections.singletonList(socId)), true));
+                "deviceIds", deviceIds == null || deviceIds.isEmpty() ? null : deviceIds, "socIds", socIds == null || socIds.isEmpty() ? null : socIds), true));
     }
 
     Listing listing(String id) throws IOException { return listing(Json.obj(query("listings.byId", map("id", id), true))); }
@@ -362,6 +364,9 @@ final class EmuReady {
     List<FieldDef> fields(String entryId) throws IOException { return fieldDefs(query("customFieldDefinitions.getByEmulator", map("emulatorId", entryId), false)); }
 
     List<Scale> scales() throws IOException { return scales(query("general.performanceScales", null, false)); }
+
+    /** One device with its SoC's ID, which the search leaves out */
+    Device device(String id) throws IOException { return device(Json.obj(query("devices.byId", map("id", id), false))); }
 
     List<Device> findDevices(String search) throws IOException {
         return devices(query("devices.get", map("search", search.length() > 100 ? search.substring(0, 100) : search, "limit", 20), false));

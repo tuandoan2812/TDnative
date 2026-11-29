@@ -213,19 +213,19 @@ final class Community {
 
     // ---- Ranking for this phone ----
 
-    /** How close a report's phone is to this one: 3 the same GPU on the same kind of driver, 2 the same GPU, 1 the same SoC, 0 otherwise */
-    static int closeness(Snapshot theirs, String theirSoc, Map<String, String> myFacts, String mySoc) {
+    /** How close a report's device is to this one: 3 the same GPU on the same kind of driver, 2 the same GPU, 1 the SoC of one of the player's devices, 0 otherwise */
+    static int closeness(Snapshot theirs, String theirSoc, Map<String, String> myFacts, java.util.Collection<String> mySocs) {
         if (theirs != null && theirs.driver != null && myFacts != null && theirs.driver.gpuDevice != null && theirs.driver.gpuDevice.equalsIgnoreCase(myFacts.getOrDefault("gpu.device", ""))) {
             return theirs.driver.driverId != null && theirs.driver.driverId.equals(myFacts.get("driver.id")) ? 3 : 2;
         }
-        return mySoc != null && mySoc.equals(theirSoc) ? 1 : 0;
+        return mySocs != null && theirSoc != null && mySocs.contains(theirSoc) ? 1 : 0;
     }
 
     /** The reports, closest phone first, then the better rating, then the share of up votes, then the newest */
-    static List<EmuReady.Listing> rank(List<EmuReady.Listing> ls, Map<String, String> myFacts, String mySoc) {
+    static List<EmuReady.Listing> rank(List<EmuReady.Listing> ls, Map<String, String> myFacts, java.util.Collection<String> mySocs) {
         List<EmuReady.Listing> out = new ArrayList<>(ls);
         Map<String, Integer> close = new LinkedHashMap<>();
-        for (EmuReady.Listing l : ls) close.put(l.id, closeness(of(l), l.device == null ? null : l.device.socId, myFacts, mySoc));
+        for (EmuReady.Listing l : ls) close.put(l.id, closeness(of(l), l.device == null ? null : l.device.socId, myFacts, mySocs));
         out.sort(Comparator.<EmuReady.Listing>comparingInt(l -> -close.get(l.id))
                 .thenComparingLong(l -> l.performance == null ? Long.MAX_VALUE : l.performance.rank)
                 .thenComparingDouble(l -> -(l.up + 1.0) / (l.up + l.down + 2.0))
