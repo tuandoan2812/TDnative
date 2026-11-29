@@ -1568,7 +1568,7 @@
     <string name="community_ram_saver">RAM saver</string>
     <string name="community_ram_saver_strong">Strong</string>
     <string name="community_pick_phone">Your devices</string>
-    <string name="community_pick_phone_text">Pick every device you play on: EmuReady lists each model on its own (for example each Odin 3 model). Android calls this one %1$s. They are kept for every game.</string>
+    <string name="community_pick_phone_text">Pick your device and the other models in its family: EmuReady lists each one on its own (Odin 3 Base, Pro, Max and Ultra are four). Android calls this one %1$s. They are kept for every game.</string>
     <string name="community_phone_search">Device model</string>
     <string name="community_search">Search</string>
     <string name="community_no_phone">No device of that name on EmuReady. Try its sales name (for example Galaxy S24 Ultra).</string>

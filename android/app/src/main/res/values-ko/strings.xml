@@ -1476,7 +1476,7 @@
     <string name="community_ram_saver">RAM 절약</string>
     <string name="community_ram_saver_strong">강함</string>
     <string name="community_pick_phone">내 기기</string>
-    <string name="community_pick_phone_text">플레이하는 기기를 모두 고르세요. EmuReady는 모델마다 따로 나열합니다(예: Odin 3의 각 모델). Android는 이 기기를 %1$s(이)라고 부릅니다. 모든 게임에 적용됩니다.</string>
+    <string name="community_pick_phone_text">내 기기와 같은 제품군의 다른 모델을 고르세요. EmuReady는 모델마다 따로 나열합니다(Odin 3 Base, Pro, Max, Ultra는 네 개). Android는 이 기기를 %1$s(이)라고 부릅니다. 모든 게임에 적용됩니다.</string>
     <string name="community_phone_search">기기 모델</string>
     <string name="community_search">검색</string>
     <string name="community_no_phone">EmuReady에 그런 이름의 기기가 없습니다. 판매 이름으로 찾아보세요(예: Galaxy S24 Ultra).</string>

@@ -1492,7 +1492,7 @@
     <string name="community_ram_saver">Économiseur de RAM</string>
     <string name="community_ram_saver_strong">Fort</string>
     <string name="community_pick_phone">Vos appareils</string>
-    <string name="community_pick_phone_text">Choisissez chaque appareil sur lequel vous jouez : EmuReady liste chaque modèle à part (par exemple chaque modèle d\'Odin 3). Android appelle celui-ci %1$s. Ils sont gardés pour tous les jeux.</string>
+    <string name="community_pick_phone_text">Choisissez votre appareil et les autres modèles de sa famille : EmuReady liste chacun à part (Odin 3 Base, Pro, Max et Ultra en font quatre). Android appelle celui-ci %1$s. Ils sont gardés pour tous les jeux.</string>
     <string name="community_phone_search">Modèle de l\'appareil</string>
     <string name="community_search">Chercher</string>
     <string name="community_no_phone">Aucun appareil de ce nom sur EmuReady. Essayez son nom commercial (par exemple Galaxy S24 Ultra).</string>

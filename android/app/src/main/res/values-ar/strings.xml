@@ -1516,7 +1516,7 @@
     <string name="community_ram_saver">موفر RAM</string>
     <string name="community_ram_saver_strong">قوي</string>
     <string name="community_pick_phone">أجهزتك</string>
-    <string name="community_pick_phone_text">اختر كل جهاز تلعب عليه: يدرج EmuReady كل طراز على حدة (مثل كل طراز من Odin 3). يسمي Android هذا الجهاز %1$s. تُحفظ لكل الألعاب.</string>
+    <string name="community_pick_phone_text">اختر جهازك والطرازات الأخرى من عائلته: يدرج EmuReady كل طراز على حدة (Odin 3 Base وPro وMax وUltra أربعة طرازات). يسمي Android هذا الجهاز %1$s. تُحفظ لكل الألعاب.</string>
     <string name="community_phone_search">طراز الجهاز</string>
     <string name="community_search">بحث</string>
     <string name="community_no_phone">لا يوجد جهاز بهذا الاسم على EmuReady. جرّب اسمه التجاري (مثل Galaxy S24 Ultra).</string>

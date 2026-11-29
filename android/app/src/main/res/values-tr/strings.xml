@@ -1484,7 +1484,7 @@
     <string name="community_ram_saver">RAM tasarrufu</string>
     <string name="community_ram_saver_strong">Güçlü</string>
     <string name="community_pick_phone">Cihazların</string>
-    <string name="community_pick_phone_text">Oynadığın her cihazı seç: EmuReady her modeli ayrı listeler (örneğin her Odin 3 modeli). Android bu cihaza %1$s diyor. Seçim her oyun için geçerli.</string>
+    <string name="community_pick_phone_text">Cihazını ve ailesindeki diğer modelleri seç: EmuReady her birini ayrı listeler (Odin 3 Base, Pro, Max ve Ultra dört ayrı model). Android bu cihaza %1$s diyor. Seçim her oyun için geçerli.</string>
     <string name="community_phone_search">Cihaz modeli</string>
     <string name="community_search">Ara</string>
     <string name="community_no_phone">EmuReady\'de bu adda cihaz yok. Satış adını dene (örneğin Galaxy S24 Ultra).</string>

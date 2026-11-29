@@ -1476,7 +1476,7 @@
     <string name="community_ram_saver">RAM 节省</string>
     <string name="community_ram_saver_strong">强</string>
     <string name="community_pick_phone">你的设备</string>
-    <string name="community_pick_phone_text">选出你用来玩的每台设备：EmuReady 把每个型号分开列出（例如每款 Odin 3）。Android 把这台设备称为 %1$s。所选设备适用于所有游戏。</string>
+    <string name="community_pick_phone_text">选择你的设备及同系列的其他型号：EmuReady 把每个型号分开列出（Odin 3 Base、Pro、Max 和 Ultra 是四个）。Android 把这台设备称为 %1$s。所选设备适用于所有游戏。</string>
     <string name="community_phone_search">设备型号</string>
     <string name="community_search">搜索</string>
     <string name="community_no_phone">EmuReady 上没有这个名称的设备。试试它的销售名称（例如 Galaxy S24 Ultra）。</string>

@@ -1500,7 +1500,7 @@
     <string name="community_ram_saver">Економія RAM</string>
     <string name="community_ram_saver_strong">Сильне</string>
     <string name="community_pick_phone">Ваші пристрої</string>
-    <string name="community_pick_phone_text">Виберіть кожен пристрій, на якому граєте: EmuReady показує кожну модель окремо (наприклад, кожну модель Odin 3). Android називає цей пристрій %1$s. Вибір діє для всіх ігор.</string>
+    <string name="community_pick_phone_text">Виберіть свій пристрій та інші моделі з його сімейства: EmuReady показує кожну окремо (Odin 3 Base, Pro, Max і Ultra — це чотири). Android називає цей пристрій %1$s. Вибір діє для всіх ігор.</string>
     <string name="community_phone_search">Модель пристрою</string>
     <string name="community_search">Пошук</string>
     <string name="community_no_phone">На EmuReady немає пристрою з такою назвою. Спробуйте торгову назву (наприклад, Galaxy S24 Ultra).</string>
