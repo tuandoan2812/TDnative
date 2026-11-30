@@ -4,8 +4,13 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -88,7 +93,8 @@ final class SidePanel extends FrameLayout {
     }
 
     // The ids of the choices a rebuild gives the focus back to (restyle)
-    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_MAP = 5300, ID_ONE = 5400, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590;
+    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_MAP = 5300, ID_ONE = 5400, ID_MOTION = 5410, ID_LABEL = 5450, ID_RES = 5500, ID_RES_PRESET = 5590;
+    private static final int MAX_PICKER_POLLS = 3000;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -1220,6 +1226,188 @@ final class SidePanel extends FrameLayout {
                 restyle(ID_ONE);
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
         });
+        motionSourceRows(ga, pads);
+    }
+
+    private void motionSourceRows(GameActivity ga, java.util.List<PadOrder.Pad> pads) {
+        int limit = Math.min(pads.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            PadOrder.Pad pad = pads.get(i);
+            int rowId = ID_MOTION + i;
+            String label = limit == 1 ? Tx.s(R.string.game_motion_source) : Tx.s(R.string.game_motion_source_for, pad.name);
+            String value = motionSourceSummary(ga, pad);
+            Button b = row(rowId, label, value);
+            b.setOnClickListener(v -> openMotionPicker(ga, pad, rowId));
+        }
+    }
+
+    private String motionSourceSummary(GameActivity ga, PadOrder.Pad pad) {
+        String saved = Prefs.motionSource(act, pad.key);
+        MotionSource.Resolution res = ga.motionResolution(pad);
+        if (MotionSource.NONE.equals(saved)) return Tx.s(R.string.game_motion_source_off);
+        if (res.ambiguous) return Tx.s(R.string.game_motion_source_ambiguous);
+        String sensorName = ga.motionSourceName(res.sensorId);
+        if (saved.isEmpty()) {
+            String base = sensorName != null ? sensorName : Tx.s(R.string.game_motion_source_phone);
+            return base + Tx.s(R.string.game_automatic_paren);
+        }
+        return sensorName != null ? sensorName : Tx.s(R.string.game_motion_source_disconnected);
+    }
+
+    private static final class MotionPickerState {
+        final java.util.List<TextView> meters;
+        final float[] rates;
+        final int[] lastDeg;
+        final java.util.List<SensorManager> sms;
+        final java.util.List<SensorEventListener> listeners;
+
+        MotionPickerState(int cap) {
+            this.meters = new java.util.ArrayList<>(cap);
+            this.rates = new float[cap];
+            this.lastDeg = new int[cap];
+            this.sms = new java.util.ArrayList<>(cap);
+            this.listeners = new java.util.ArrayList<>(cap);
+        }
+    }
+
+    private void openMotionPicker(GameActivity ga, PadOrder.Pad pad, int rowId) {
+        java.util.List<MotionSource.Device> sources = ga.motionSources();
+        float dp = getResources().getDisplayMetrics().density;
+
+        LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int padPx = Math.round(16 * dp);
+        list.setPadding(padPx, Math.round(8 * dp), padPx, padPx);
+
+        TextView hint = new TextView(act);
+        hint.setText(Tx.s(R.string.game_motion_source_hint));
+        hint.setTextColor(Color.LTGRAY);
+        hint.setTextSize(12);
+        hint.setPadding(0, 0, 0, Math.round(10 * dp));
+        list.addView(hint);
+
+        ScrollView sc = new ScrollView(act);
+        sc.addView(list);
+        AlertDialog dialog = new AlertDialog.Builder(act).setTitle(padsTitle(ga, pad)).setView(sc)
+                .setNegativeButton(Tx.s(R.string.common_cancel), null).create();
+
+        MotionPickerState state = populateMotionOptions(ga, pad, rowId, list, dialog, sources, dp);
+        padDialog(dialog);
+        dialog.show();
+        startMotionPoll(dialog, state);
+    }
+
+    private MotionPickerState populateMotionOptions(GameActivity ga, PadOrder.Pad pad, int rowId, LinearLayout list,
+            AlertDialog dialog, java.util.List<MotionSource.Device> sources, float dp) {
+        String saved = Prefs.motionSource(act, pad.key);
+        MotionSource.Resolution current = ga.motionResolution(pad);
+        addMotionOption(list, Tx.s(R.string.game_automatic), null, saved.isEmpty(), dp, () -> {
+            ga.chooseMotionSource(pad.id, pad.key, MotionSource.AUTO, MotionSource.NO_DEVICE);
+            dialog.dismiss();
+            restyle(rowId);
+        });
+        addMotionOption(list, Tx.s(R.string.game_motion_source_off), null, MotionSource.NONE.equals(saved), dp, () -> {
+            ga.chooseMotionSource(pad.id, pad.key, MotionSource.NONE, MotionSource.NO_DEVICE);
+            dialog.dismiss();
+            restyle(rowId);
+        });
+
+        int cap = Math.min(sources.size(), MotionSource.MAX_DEVICES);
+        MotionPickerState state = new MotionPickerState(cap);
+        for (int i = 0; i < cap; i++) {
+            MotionSource.Device src = sources.get(i);
+            boolean picked = !saved.isEmpty() && !MotionSource.NONE.equals(saved) && current.sensorId == src.id;
+            TextView meter = addMotionOption(list, src.name, "0 °/s", picked, dp, () -> {
+                ga.chooseMotionSource(pad.id, pad.key, src.key, src.id);
+                dialog.dismiss();
+                restyle(rowId);
+            });
+            state.meters.add(meter);
+            registerMeter(src.id, i, state.rates, state.sms, state.listeners);
+        }
+        return state;
+    }
+
+    private void startMotionPoll(AlertDialog dialog, MotionPickerState state) {
+        Runnable poll = new Runnable() {
+            private int polls;
+            @Override public void run() {
+                if (!dialog.isShowing() || polls++ >= MAX_PICKER_POLLS) return;
+                int limit = Math.min(state.meters.size(), MotionSource.MAX_DEVICES);
+                for (int i = 0; i < limit; i++) {
+                    int deg = Math.round(state.rates[i]);
+                    if (deg != state.lastDeg[i]) {
+                        state.meters.get(i).setText(deg + " °/s");
+                        state.lastDeg[i] = deg;
+                    }
+                    state.rates[i] *= 0.65f;
+                }
+                if (!postDelayed(this, 100)) unregisterMotionListeners(state);
+            }
+        };
+        dialog.setOnDismissListener(d -> {
+            removeCallbacks(poll);
+            unregisterMotionListeners(state);
+        });
+        if (!postDelayed(poll, 100)) unregisterMotionListeners(state);
+    }
+
+    private static void unregisterMotionListeners(MotionPickerState state) {
+        int limit = Math.min(state.sms.size(), MotionSource.MAX_DEVICES);
+        for (int i = 0; i < limit; i++) state.sms.get(i).unregisterListener(state.listeners.get(i));
+    }
+
+    private String padsTitle(GameActivity ga, PadOrder.Pad pad) {
+        return ga.gamepads().size() <= 1 ? Tx.s(R.string.game_motion_source) : Tx.s(R.string.game_motion_source_for, pad.name);
+    }
+
+    private TextView addMotionOption(LinearLayout parent, String label, String initialMeter, boolean checked, float dp, Runnable onPick) {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(rowRipple());
+        int vp = Math.round(10 * dp), hp = Math.round(8 * dp);
+        row.setPadding(hp, vp, hp, vp);
+
+        TextView name = new TextView(act);
+        name.setText((checked ? "●  " : "○  ") + label);
+        name.setTextColor(checked ? 0xFFF2C94C : Color.WHITE);
+        name.setTextSize(15);
+        row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView meter = new TextView(act);
+        if (initialMeter != null) {
+            meter.setText(initialMeter);
+            meter.setTextColor(Color.LTGRAY);
+            meter.setTextSize(13);
+            meter.setTypeface(Typeface.MONOSPACE);
+            row.addView(meter);
+        }
+        row.setOnClickListener(v -> onPick.run());
+        parent.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return meter;
+    }
+
+    private static void registerMeter(int deviceId, int idx, float[] rates, java.util.List<SensorManager> sms,
+            java.util.List<SensorEventListener> listeners) {
+        InputDevice d = InputDevice.getDevice(deviceId);
+        if (d == null) return;
+        SensorManager sm = d.getSensorManager();
+        Sensor gyro = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        if (sm == null || gyro == null) return;
+        SensorEventListener l = new SensorEventListener() {
+            @Override public void onSensorChanged(SensorEvent e) {
+                float deg = (float) Math.toDegrees(Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]));
+                if (deg > rates[idx]) rates[idx] = deg;
+            }
+            @Override public void onAccuracyChanged(Sensor s, int acc) {}
+        };
+        if (sm.registerListener(l, gyro, SensorManager.SENSOR_DELAY_UI)) {
+            sms.add(sm);
+            listeners.add(l);
+        }
     }
 
     /** Twice a second while open: what the game runs at, which caps it can hold, and the frame generation's state */

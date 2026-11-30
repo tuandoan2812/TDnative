@@ -1313,6 +1313,87 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Native.note("input: player 1 " + (key.isEmpty() ? "automatic" : "chosen") + " (the in-game panel): " + (one != null ? one.name : "no gamepad"));
     }
 
+    private final java.util.HashMap<Integer, Integer> motionSessionSensor = new java.util.HashMap<>();
+    private final java.util.HashSet<Integer> loggedAmbiguousMotion = new java.util.HashSet<>();
+
+    /** Snapshot of every non-virtual attached InputDevice with its sensor capabilities. */
+    private java.util.List<MotionSource.Device> motionDevices() {
+        if (inputManager == null) return java.util.Collections.emptyList();
+        int[] ids = inputManager.getInputDeviceIds();
+        int limit = Math.min(ids.length, MotionSource.MAX_DEVICES);
+        java.util.List<MotionSource.Device> out = new java.util.ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            InputDevice d = InputDevice.getDevice(ids[i]);
+            if (d == null || d.isVirtual()) continue;
+            out.add(new MotionSource.Device(d.getId(), d.getDescriptor(), d.getName(),
+                    d.getVendorId(), d.getProductId(), d.isExternal(), PadMotion.hasSensors(d)));
+        }
+        return out;
+    }
+
+    java.util.List<MotionSource.Device> motionSources() { return MotionSource.candidates(motionDevices()); }
+
+    MotionSource.Resolution motionResolution(PadOrder.Pad p) {
+        if (p == null) return new MotionSource.Resolution(MotionSource.NO_DEVICE, false, false);
+        java.util.List<MotionSource.Device> all = motionDevices();
+        MotionSource.Device dev = MotionSource.byId(all, p.id);
+        if (dev == null) return new MotionSource.Resolution(MotionSource.NO_DEVICE, false, false);
+        Integer pinnedId = motionSessionSensor.get(p.id);
+        if (pinnedId != null) {
+            MotionSource.Device sd = MotionSource.byId(all, pinnedId);
+            if (sd != null && sd.hasMotion) return new MotionSource.Resolution(sd.id, false, true);
+        }
+        return MotionSource.resolve(dev, all, Prefs.motionSource(this, p.key));
+    }
+
+    String motionSourceName(int sensorId) {
+        if (sensorId < 0) return null;
+        InputDevice d = InputDevice.getDevice(sensorId);
+        return d != null ? d.getName() : null;
+    }
+
+    void chooseMotionSource(int padId, String padKey, String sourceKey, int sessionSensorId) {
+        if (!Prefs.motionSource(this, padKey, sourceKey)) {
+            Native.note("padmotion: failed to save motion source preference");
+        }
+        if (sessionSensorId >= 0 && (motionSessionSensor.containsKey(padId) || motionSessionSensor.size() < MotionSource.MAX_PADS)) {
+            motionSessionSensor.put(padId, sessionSensorId);
+        } else if (sessionSensorId < 0) {
+            motionSessionSensor.remove(padId);
+        }
+        loggedAmbiguousMotion.remove(padId);
+        rebindMotion();
+    }
+
+    private MotionSource.Resolution resolveBoundSensor(MotionSource.Device dev, java.util.List<MotionSource.Device> all) {
+        Integer pinnedId = motionSessionSensor.get(dev.id);
+        if (pinnedId != null) {
+            MotionSource.Device sd = MotionSource.byId(all, pinnedId);
+            if (sd != null && sd.hasMotion) return new MotionSource.Resolution(sd.id, false, true);
+            motionSessionSensor.remove(dev.id);
+        }
+        return MotionSource.resolve(dev, all, Prefs.motionSource(this, dev.key));
+    }
+
+    private void rebindMotion() {
+        if (padMotion == null || inputManager == null) return;
+        java.util.List<MotionSource.Device> all = motionDevices();
+        int seen = 0;
+        for (int padId : pads) {
+            if (++seen > MotionSource.MAX_PADS) break;
+            MotionSource.Device dev = MotionSource.byId(all, padId);
+            if (dev == null) { padMotion.detach(padId); continue; }
+            MotionSource.Resolution res = resolveBoundSensor(dev, all);
+            int target = res.sensorId;
+            if (res.ambiguous && loggedAmbiguousMotion.size() < MotionSource.MAX_PADS && loggedAmbiguousMotion.add(padId)) {
+                Native.note("padmotion: " + dev.name + " motion source is ambiguous; choose one in Controllers");
+            } else if (!res.ambiguous) {
+                loggedAmbiguousMotion.remove(padId);
+            }
+            padMotion.attach(padId, target);
+        }
+    }
+
     /** The in-game panel's Button mapping shortcut: this game as Game settings sees it */
     Game game() {
         android.content.Intent i = getIntent();
@@ -1968,20 +2049,25 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         InputDevice d = InputDevice.getDevice(id);
         if (order != null && gamepadLike(d)) order.connected(pad(d));
         deviceAxes.remove(id);
+        rebindMotion();
     }
     @Override public void onInputDeviceRemoved(int id) {
         Native.deviceRemoved(id); deviceAxes.remove(id);
+        motionSessionSensor.remove(id);
+        motionSessionSensor.values().removeIf(v -> v == id);
+        loggedAmbiguousMotion.remove(id);
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
         if (pads.remove(id)) controls.setGamepad(!pads.isEmpty());
+        rebindMotion();
     }
     private void padConnected(int id) {
         if (!pads.add(id)) return;
         controls.setGamepad(true);
         if (rumble != null) rumble.route(id);
-        if (padMotion != null) padMotion.attach(id);
+        rebindMotion();
     }
-    @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); }
+    @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); rebindMotion(); }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown

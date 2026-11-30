@@ -349,6 +349,13 @@
     <string name="game_play_starts_the_switch_2">Gioca avvia la Switch 2 Edition (con il suo pacchetto). Stesso salvataggio del gioco Switch.</string>
     <string name="game_play_starts_the_switch_game">Gioca avvia il gioco Switch. Attiva per la Switch 2 Edition; il salvataggio è condiviso.</string>
     <string name="game_player_1">Giocatore 1</string>
+    <string name="game_motion_source">Sorgente movimento</string>
+    <string name="game_motion_source_for">Sorgente movimento · %1$s</string>
+    <string name="game_motion_source_off">Disattivata (giroscopio telefono)</string>
+    <string name="game_motion_source_phone">Telefono / predefinita</string>
+    <string name="game_motion_source_ambiguous">Ambigua - seleziona di nuovo</string>
+    <string name="game_motion_source_disconnected">Dispositivo salvato scollegato</string>
+    <string name="game_motion_source_hint">Ruota un controller per vedere il tasso gyro in tempo reale sotto.</string>
     <string name="game_position_this_screen">Posizione (questo schermo)</string>
     <string name="game_press_l_r">Premi L + R</string>
     <string name="game_ram_saver">Risparmio RAM</string>

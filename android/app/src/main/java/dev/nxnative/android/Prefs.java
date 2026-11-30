@@ -192,6 +192,16 @@ final class Prefs {
     static String padFirst(Context c) { return of(c).getString("pad_first", ""); }
     static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).commit(); }
 
+    /** In-game Controls › Motion source per controller (MotionSource): sensor InputDevice descriptor, "" = automatic, "none" = off */
+    static String motionSource(Context c, String padKey) {
+        if (padKey == null || padKey.isEmpty()) return "";
+        return of(c).getString("motion_src_" + padKey, "");
+    }
+    static boolean motionSource(Context c, String padKey, String sourceKey) {
+        if (padKey == null || padKey.isEmpty()) return false;
+        return of(c).edit().putString("motion_src_" + padKey, sourceKey == null ? "" : sourceKey).commit();
+    }
+
     /** Button mapping (PadMap, DM_PAD_MAP): Settings' default ("" = none: the host's default), then each game's own (unset = Settings'; "" = none for this game) */
     static String padMap(Context c) { return of(c).getString("pad_map", ""); }
     static void padMapDefault(Context c, String spec) { of(c).edit().putString("pad_map", spec == null ? "" : spec).commit(); }

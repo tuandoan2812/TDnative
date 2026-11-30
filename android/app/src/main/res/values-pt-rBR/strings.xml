@@ -1534,4 +1534,11 @@
     <string name="prepare_survey_running">Lendo os arquivos do jogo…</string>
     <string name="prepare_tool_stalled">A ferramenta de preparação parou de progredir.</string>
     <string name="prepare_step_log_detail">Consulte o log da etapa para ver os detalhes.</string>
+    <string name="game_motion_source">Fonte de movimento</string>
+    <string name="game_motion_source_for">Fonte de movimento · %1$s</string>
+    <string name="game_motion_source_off">Desativado (usar celular)</string>
+    <string name="game_motion_source_phone">Celular / padrão</string>
+    <string name="game_motion_source_ambiguous">Ambíguo - selecione novamente</string>
+    <string name="game_motion_source_disconnected">Dispositivo salvo desconectado</string>
+    <string name="game_motion_source_hint">Gire um controle para ver a leitura ao vivo do giroscópio abaixo.</string>
 </resources>

@@ -365,6 +365,13 @@
     <string name="game_play_starts_the_switch_2">Play starts the Switch 2 Edition (its own pack). Same save as the Switch game.</string>
     <string name="game_play_starts_the_switch_game">Play starts the Switch game. Turn on for the Switch 2 Edition; the save is shared.</string>
     <string name="game_player_1">Player 1</string>
+    <string name="game_motion_source">Motion source</string>
+    <string name="game_motion_source_for">Motion source · %1$s</string>
+    <string name="game_motion_source_off">Off (phone fallback)</string>
+    <string name="game_motion_source_phone">Phone / default</string>
+    <string name="game_motion_source_ambiguous">Ambiguous - select again</string>
+    <string name="game_motion_source_disconnected">Saved device disconnected</string>
+    <string name="game_motion_source_hint">Rotate a controller to see its live gyro rate below.</string>
     <string name="game_position_this_screen">Position (this screen)</string>
     <string name="game_press_l_r">Press L + R</string>
     <string name="game_ram_saver">RAM saver</string>

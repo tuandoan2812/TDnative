@@ -350,6 +350,13 @@
     <string name="game_play_starts_the_switch_2">«Грати» запускає Switch 2 Edition (має власний пак). Збереження спільне зі звичайною версією Switch.</string>
     <string name="game_play_starts_the_switch_game">«Грати» запускає гру для Switch. Увімкніть для Switch 2 Edition; збереження спільне.</string>
     <string name="game_player_1">Гравець 1</string>
+    <string name="game_motion_source">Джерело руху</string>
+    <string name="game_motion_source_for">Джерело руху · %1$s</string>
+    <string name="game_motion_source_off">Вимкнено (сенсор телефона)</string>
+    <string name="game_motion_source_phone">Телефон / типово</string>
+    <string name="game_motion_source_ambiguous">Неоднозначно - оберіть знову</string>
+    <string name="game_motion_source_disconnected">Збережений пристрій відключено</string>
+    <string name="game_motion_source_hint">Поверніть контролер, щоб побачити швидкість гіроскопа нижче.</string>
     <string name="game_position_this_screen">Позиція (цей екран)</string>
     <string name="game_press_l_r">Натисніть L + R</string>
     <string name="game_ram_saver">Економія ОЗП</string>

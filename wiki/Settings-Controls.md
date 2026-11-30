@@ -22,7 +22,7 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 **Rumble**, **On-screen controls**, **Screen rotation** and **Controller panel** are also on each game's page (Game tab, Controls). A game's row says "As in Settings: <value>" until you pick a value for that game; **Default (Settings: <value>)** at the top of its list clears the game's own value again.
 
 ## Players and controllers
-Each connected gamepad is a player of its own. The in-game panel's **Controllers > Player 1** (shown while a gamepad is connected) picks which one is player 1, or **Automatic**; the choice is kept for every game.
+Each connected gamepad is a player of its own. The in-game panel's **Controllers > Player 1** (shown while a gamepad is connected) picks which one is player 1, or **Automatic**; the choice is kept for every game. Each connected controller also has a **Motion source** row (**Automatic**, **Off (phone fallback)**, or an attached sensor device) so split-device USB controllers or multiple identical pads can bind the intended gyroscope and accelerometer.
 
 ## Rumble
 - **What it does:** the game's vibration, on the controller or on the phone when there is no controller. Per game; Settings has the default.
