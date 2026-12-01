@@ -575,12 +575,12 @@ Peanuts applied the half-turn to Nintendo's vendor ID, which included Joy-Cons. 
 - **Fix:** for USB vendor 0x057e, `PadMotion` negates X and Y of both the gyroscope and the accelerometer (a rotation, so gravity stays consistent with the gyro); the `padmotion:` log line says so.
 - **Found on:** in Peanuts Native, with Nintendo controllers on Android; not run here.
 
-### Wired Switch Pro tilt moves the wrong axis on Android
+### Switch Pro tilt moves the wrong axis on Android
 
 - **Symptom:** with the Nintendo half-turn, rolling the Switch Pro Controller moves the aim vertically. Pitching the controller does not. Yaw still works.
 - **Cause:** on the Odin, Android passes through the Pro's sensor axes in driver order (forward, left, up). The host expects right, forward, up. The half-turn sends the driver's X component to −X. The host needs it on +Y. [Driver axis definitions](https://github.com/torvalds/linux/blob/v6.6/drivers/hid/hid-nintendo.c#L1147-L1169), [host coordinate frame](../../dm/host/motion_fusion.h).
-- **Fix:** use `(-Y, X, Z)` for both sensor vectors when the selected input device is Nintendo `057e:2009`, both sensors are named `Nintendo Switch Pro Controller IMU`, and both report input revision `0x8111` with the product present on USB. Other Nintendo sensor devices keep the half-turn.
-- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) on an AYN Odin 3. The wired Pro aimed correctly in pitch and yaw. This aiming check did not independently verify roll.
+- **Fix:** use `(-Y, X, Z)` for both sensor vectors when the selected input device is Nintendo `057e:2009`, both sensors are named `Nintendo Switch Pro Controller IMU`, and both report input revision `0x8001` (Bluetooth) or both report `0x8111` with the product present on USB. Other Nintendo sensor devices keep the half-turn.
+- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) on an AYN Odin 3. The same Pro aimed correctly in pitch and yaw over Bluetooth and then USB in one run, with `DM_MOTION_AXES` unset. This aiming check did not independently verify roll.
 
 ### The phone's gyro aims badly: big movements, no steady hold
 

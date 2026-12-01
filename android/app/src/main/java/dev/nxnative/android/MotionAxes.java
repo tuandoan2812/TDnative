@@ -6,14 +6,15 @@ enum MotionAxes {
 
     private static final String PRO_IMU = "Nintendo Switch Pro Controller IMU";
 
-    // SensorInputMapper exposes the kernel input version. hid-nintendo marks the wired HID 1.11 revision with bit 15.
+    // Android exposes the hid-nintendo input revision on both sensors.
+    private static final int PRO_BLUETOOTH_VERSION = 0x8001;
     private static final int PRO_USB_VERSION = 0x8111;
 
     static MotionAxes forSource(int vendor, int product, String accelerometer, int accVersion, String gyroscope, int gyroVersion,
                                 java.util.function.BooleanSupplier usbAttached) {
         if (vendor != 0x057e) return STANDARD;
-        if (product == 0x2009 && PRO_IMU.equals(accelerometer) && PRO_IMU.equals(gyroscope)
-                && accVersion == PRO_USB_VERSION && gyroVersion == PRO_USB_VERSION && usbAttached.getAsBoolean()) return SWITCH_PRO_IMU;
+        if (product != 0x2009 || !PRO_IMU.equals(accelerometer) || !PRO_IMU.equals(gyroscope) || accVersion != gyroVersion) return NINTENDO_HALF_TURN;
+        if (gyroVersion == PRO_BLUETOOTH_VERSION || (gyroVersion == PRO_USB_VERSION && usbAttached.getAsBoolean())) return SWITCH_PRO_IMU;
         return NINTENDO_HALF_TURN;
     }
 
