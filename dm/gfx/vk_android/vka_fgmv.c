@@ -28,6 +28,7 @@
 #include "vka.h"
 #include "vk_android.h"
 #include "vka_fgmv_spv.h"
+#include "vka_gensnap.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -56,42 +57,44 @@ typedef struct { vka_img *im; VkImageView v; } mimg;
 typedef struct { mimg z, d, v, e, f; uint32_t w, h, cw, ch; } opset;   // raw depth R32F, dilated depth R32F, dilated vectors RG16F (raw), edge distance R8, dither region R8UI;
                                                                     // w x h in use of the images' cw x ch (the largest render size seen)
 
-static uint32_t g_gen = UINT32_MAX; static int g_want, g_dbg, g_soft;
-static int g_state;   // 0 not tried, 1 ready (pipelines + self-test passed), -1 unavailable
-static float g_ratio, g_tol, g_thr; static int g_fill, g_dither;
+static _Atomic int g_state;   // 0 not tried, 1 ready (pipelines + self-test passed), -1 unavailable (the present thread sets it; the recording thread reads it)
 enum { LEV = 1 | 2 | 4 };   // the UI flow shaders' bits (ui.glsl L_*: 1 split over changed-pixel lists, 2 refine over the accepted-tile list, 4 re-pick a workgroup per group)
-static int g_uiflow, g_uigate, g_uirules, g_x17, g_npass, g_uicapn, g_uisr, g_static, g_staticz, g_stfix, g_bothfar, g_opsync;
-static void keys(void) {
-    uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
-    if (g == g_gen) return;
-    g_gen = g; const vka_fgprof *P = vka_fgprof_get(); unsigned F = P->features; int env;
-    int was = g_want; g_want = vka_fgprof_engine(&env);
-    g_dbg = VKA_ENV("DM_FG_MV_DEBUG", 0); g_soft = VKA_ENV("DM_FG_MV_SOFT", P->soft);
-    g_ratio = (float)(1.0 + VKA_ENVF("DM_FG_MV_RATIO", P->ratio)); g_tol = (float)VKA_ENVF("DM_FG_MV_TOL", P->tol); g_thr = (float)VKA_ENVF("DM_FG_MV_EDGE_THR", P->edge);
-    g_fill = VKA_ENV("DM_FG_MV_FILL", P->fill); if (g_fill < 0) g_fill = 0; if (g_fill > 6) g_fill = 6;
-    g_dither = VKA_ENV("DM_FG_MV_DITHER", !!(F & VKA_FGF_DITHER));
-    g_uiflow = VKA_ENV("DM_FG_MV_UIFLOW", !!(F & VKA_FGF_UIFLOW)); g_uigate = VKA_ENV("DM_FG_MV_UIGATE", !!(F & VKA_FGF_UIGATE));
-    g_uirules = g_uigate ? 1 | (VKA_ENV("DM_FG_MV_UIPICK", !!(F & VKA_FGF_UIPICK)) ? 2 : 0) | (VKA_ENV("DM_FG_MV_UICONS", !!(F & VKA_FGF_UICONS)) ? 4 : 0) |
+// The switches, as one snapshot the recording and the present thread read (vka_gensnap.h): built whole when vka_env_gen moved, the changes logged once by the thread that
+// built it. An entry point copies it once (Kv) and hands K to what it calls, so one call never mixes two snapshots
+typedef struct {
+    uint32_t gen; int want, dbg, soft; float ratio, tol, thr; int fill, dither;
+    int uiflow, uigate, uirules, x17, npass, uicapn, uisr, stat, staticz, stfix, bothfar, opsync;   // stat: DM_FG_MV_STATIC (0, 1, 2 quarter size)
+} fgmv_keys;
+static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
+    const vka_fgprof *P = vka_fgprof_get(); unsigned F = P->features; int env;
+    n->want = vka_fgprof_engine(&env);
+    n->dbg = VKA_ENV("DM_FG_MV_DEBUG", 0); n->soft = VKA_ENV("DM_FG_MV_SOFT", P->soft);
+    n->ratio = (float)(1.0 + VKA_ENVF("DM_FG_MV_RATIO", P->ratio)); n->tol = (float)VKA_ENVF("DM_FG_MV_TOL", P->tol); n->thr = (float)VKA_ENVF("DM_FG_MV_EDGE_THR", P->edge);
+    n->fill = VKA_ENV("DM_FG_MV_FILL", P->fill); if (n->fill < 0) n->fill = 0; if (n->fill > 6) n->fill = 6;
+    n->dither = VKA_ENV("DM_FG_MV_DITHER", !!(F & VKA_FGF_DITHER));
+    n->uiflow = VKA_ENV("DM_FG_MV_UIFLOW", !!(F & VKA_FGF_UIFLOW)); n->uigate = VKA_ENV("DM_FG_MV_UIGATE", !!(F & VKA_FGF_UIGATE));
+    n->uirules = n->uigate ? 1 | (VKA_ENV("DM_FG_MV_UIPICK", !!(F & VKA_FGF_UIPICK)) ? 2 : 0) | (VKA_ENV("DM_FG_MV_UICONS", !!(F & VKA_FGF_UICONS)) ? 4 : 0) |
                            (VKA_ENV("DM_FG_MV_UISMALL", !!(F & VKA_FGF_UISMALL)) ? 8 : 0) | (VKA_ENV("DM_FG_MV_UICAP", !!(F & VKA_FGF_UICAP)) ? 16 : 0) : 0;
-    if ((g_uirules & 14) == 14 && VKA_ENV("DM_FG_MV_UISPLIT", !!(F & VKA_FGF_UISPLIT)))   // (the split rule needs the pick, consistency and small-group rules; its guard and rank-2 paste act only with it)
-        g_uirules |= 32 | (VKA_ENV("DM_FG_MV_UISGUARD", P->uisguard) ? 64 : 0) | (VKA_ENV("DM_FG_MV_UISPASTE", 1) ? 128 : 0);
+    if ((n->uirules & 14) == 14 && VKA_ENV("DM_FG_MV_UISPLIT", !!(F & VKA_FGF_UISPLIT)))   // (the split rule needs the pick, consistency and small-group rules; its guard and rank-2 paste act only with it)
+        n->uirules |= 32 | (VKA_ENV("DM_FG_MV_UISGUARD", P->uisguard) ? 64 : 0) | (VKA_ENV("DM_FG_MV_UISPASTE", 1) ? 128 : 0);
     {   // the split rule's options (usplit.comp pc.x17; 0 each: the basic rule): the 5x5 support, object integrity, passes, the reach-limited guard
         int sr = VKA_ENV("DM_FG_MV_UISSUPR", P->uissupr), ig = VKA_ENV("DM_FG_MV_UISINTEG", P->uisinteg), np = VKA_ENV("DM_FG_MV_UISPASS", P->uispass), gd = VKA_ENV("DM_FG_MV_UISGUARD", P->uisguard);
         sr = sr == 2 ? 2 : 1; ig = ig == 2 ? 2 : 0; np = np < 1 ? 1 : np > 3 ? 3 : np;
-        g_x17 = (g_uirules & 32) ? (sr == 2 ? 1 : 0) | ig << 1 | (np - 1) << 3 | (gd == 2 && (g_uirules & 64) ? 32 : 0) : 0; g_npass = (g_uirules & 32) ? np : 1;
-        static int lx = -1; if (g_x17 != lx) { lx = g_x17; VLOG("fg mv: split rule: support %dx%d, integrity %d, passes %d, guard %d", sr == 2 ? 5 : 3, sr == 2 ? 5 : 3, ig, np,
-                                                                (g_uirules & 64) ? (gd == 2 ? 2 : 1) : 0); }
+        n->x17 = (n->uirules & 32) ? (sr == 2 ? 1 : 0) | ig << 1 | (np - 1) << 3 | (gd == 2 && (n->uirules & 64) ? 32 : 0) : 0; n->npass = (n->uirules & 32) ? np : 1;
+        static int lx = -1; if (n->x17 != lx) { lx = n->x17; VLOG("fg mv: split rule: support %dx%d, integrity %d, passes %d, guard %d", sr == 2 ? 5 : 3, sr == 2 ? 5 : 3, ig, np,
+                                                                (n->uirules & 64) ? (gd == 2 ? 2 : 1) : 0); }
     }
                                                                        // (fgmv/ui.glsl R_*: the rules need the MV gate)
-    g_uicapn = VKA_ENV("DM_FG_MV_UICAPN", 384); if (g_uicapn < 1 || g_uicapn > 384) g_uicapn = 384;   // (the tile cap rule's cap: a test hook, fgmv/ui.glsl UICAP)
-    g_uisr = VKA_ENV("DM_FG_MV_UISR", P->uisr); if (g_uisr < 1) g_uisr = 1; if (g_uisr > 12) g_uisr = 12;
-    g_static = VKA_ENV("DM_FG_MV_STATIC", !!(F & VKA_FGF_STATIC)); if (g_static < 0 || g_static > 2) g_static = 1;
-    g_staticz = VKA_ENV("DM_FG_MV_STATICZ", !!(F & VKA_FGF_STATICZ)); g_stfix = VKA_ENV("DM_FG_MV_STFIX", !!(F & VKA_FGF_STFIX)); g_bothfar = VKA_ENV("DM_FG_MV_BOTHFAR", !!(F & VKA_FGF_BOTHFAR));
-    g_opsync = VKA_ENV("DM_FG_MV_OPSYNC", 0);
-    if (was != g_want) VLOG("fg mv: frame generation engine %s%s", g_want ? "motion vectors" : "LSFG", env ? " (DM_FG_ENGINE)" : " (the launcher's choice)");
-    if (g_want && !was && !P->mv) VRED_ONCE("fg mv: this game's profile has no fg_mv row: the engine was not validated on it (dm/games/README.md, the fg_* keys)");
+    n->uicapn = VKA_ENV("DM_FG_MV_UICAPN", 384); if (n->uicapn < 1 || n->uicapn > 384) n->uicapn = 384;   // (the tile cap rule's cap: a test hook, fgmv/ui.glsl UICAP)
+    n->uisr = VKA_ENV("DM_FG_MV_UISR", P->uisr); if (n->uisr < 1) n->uisr = 1; if (n->uisr > 12) n->uisr = 12;
+    n->stat = VKA_ENV("DM_FG_MV_STATIC", !!(F & VKA_FGF_STATIC)); if (n->stat < 0 || n->stat > 2) n->stat = 1;
+    n->staticz = VKA_ENV("DM_FG_MV_STATICZ", !!(F & VKA_FGF_STATICZ)); n->stfix = VKA_ENV("DM_FG_MV_STFIX", !!(F & VKA_FGF_STFIX)); n->bothfar = VKA_ENV("DM_FG_MV_BOTHFAR", !!(F & VKA_FGF_BOTHFAR));
+    n->opsync = VKA_ENV("DM_FG_MV_OPSYNC", 0);
+    if (was->want != n->want) VLOG("fg mv: frame generation engine %s%s", n->want ? "motion vectors" : "LSFG", env ? " (DM_FG_ENGINE)" : " (the launcher's choice)");
+    if (n->want && !was->want && !P->mv) VRED_ONCE("fg mv: this game's profile has no fg_mv row: the engine was not validated on it (dm/games/README.md, the fg_* keys)");
 }
-int vka_fgmv_wanted(void) { keys(); return g_want; }
+VKA_GENSNAP(keys, fgmv_keys, keys_build, vka_env_gen)
+int vka_fgmv_wanted(void) { return keys()->want; }
 
 // ---------- Objects ----------
 static VkSampler g_near, g_lin;
@@ -278,14 +281,14 @@ static int atom_test(void) {
     return ok;
 }
 static int ready(void) {   // the present thread (the self-test waits on the queue)
-    if (g_state) return g_state > 0;
-    g_state = -1;
+    int st = atomic_load(&g_state); if (st) return st > 0;
+    atomic_store(&g_state, -1);
     if (!pipes() || !atom_test()) return 0;
     q_ready();
-    g_state = 1; return 1;
+    atomic_store(&g_state, 1); return 1;   // (after the pipelines: the recording thread uses them once it reads 1)
 }
 // DM_FG_ENGINE=mv and the engine works (the present thread: its first call runs the self-test)
-int vka_fgmv_engine(void) { keys(); return g_want && ready(); }
+int vka_fgmv_engine(void) { return keys()->want && ready(); }
 
 // ---------- The op side: one pass at each DLSS op (the recording thread) ----------
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -306,10 +309,10 @@ static int q_ready(void) {
     if (!Q.wr || !Q.rs || !Q.get || !Q.create || V.props.limits.timestampPeriod <= 0) return 0;
     Q.tick = V.props.limits.timestampPeriod; Q.st = 1; return 1;
 }
-static void rec_op(VkCommandBuffer cb, VkImageView zv, VkImageView mvv, opset *s, int iw, int ih) {
+static void rec_op(VkCommandBuffer cb, const fgmv_keys *K, VkImageView zv, VkImageView mvv, opset *s, int iw, int ih) {
     dsc d[7] = {{zv, g_near}, {mvv, g_near}, {s->z.v}, {s->d.v}, {s->v.v}, {s->e.v}, {s->f.v}};
-    pc_op pc = {iw, ih, g_thr, 1e-4f, (g_dither ? 1u : 0u) | 2u};   // (POT: with the dither rule; else the plain op)
-    bind(cb, g_dither ? POT : PO, d, &pc); vk.vkCmdDispatch(cb, (uint32_t)(iw + 15) / 16, (uint32_t)(ih + 15) / 16, 1);
+    pc_op pc = {iw, ih, K->thr, 1e-4f, (K->dither ? 1u : 0u) | 2u};   // (POT: with the dither rule; else the plain op)
+    bind(cb, K->dither ? POT : PO, d, &pc); vk.vkCmdDispatch(cb, (uint32_t)(iw + 15) / 16, (uint32_t)(ih + 15) / 16, 1);
 }
 static void op_refuse(int w, uint32_t flags, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void op_refuse(int w, uint32_t flags, const char *fmt, ...) {   // one log line per kind of refusal
@@ -320,7 +323,7 @@ static void op_refuse(int w, uint32_t flags, const char *fmt, ...) {   // one lo
 }
 // The DLSS op (vka_exec.c dlss_eval, any mode): the whole op record; the pass runs on the conventions it was validated on (depth inverted, low-res unjittered vectors)
 void vka_fgmv_op(VkCommandBuffer cb, const p_dlss *o) {
-    keys(); if (!g_want || g_state <= 0 || !cb || !o) return;
+    const fgmv_keys Kv = *keys(), *K = &Kv; if (!K->want || atomic_load(&g_state) <= 0 || !cb || !o) return;
     if (!o->tex[DLSS_DEPTH] || !o->tex[DLSS_MOTION]) { op_refuse(OPW_NOTEX, o->flags, "the DLSS op has no depth or no motion vector texture"); return; }
     if (o->base[DLSS_DEPTH][0] || o->base[DLSS_DEPTH][1] || o->base[DLSS_MOTION][0] || o->base[DLSS_MOTION][1]) {
         op_refuse(OPW_ATLAS, o->flags, "the DLSS op's depth / motion vectors start at an offset (%d,%d / %d,%d: an atlas)", o->base[DLSS_DEPTH][0], o->base[DLSS_DEPTH][1], o->base[DLSS_MOTION][0], o->base[DLSS_MOTION][1]); return; }
@@ -357,15 +360,15 @@ void vka_fgmv_op(VkCommandBuffer cb, const p_dlss *o) {
         uint64_t v[2]; g_ots[k] = 0;
         if (!Q.get(V.dev, g_oqp, k * 2, 2, sizeof v, v, 8, VK_QUERY_RESULT_64_BIT)) { g_osum += (double)(v[1] - v[0]) * Q.tick / 1e6; g_on_t++; }
         double now = (double)now_ns() / 1e9; if (!g_ot0) g_ot0 = now;
-        if (now - g_ot0 >= VKA_ENVF("DM_VK_FG_GPUTIME", 10) && g_on_t) { VLOG("fg mv op gpu: %u ops, mean %.3f ms (depth, dilation, edge distance, dither region at %ux%u; dither %d; %s)", g_on_t, g_osum / g_on_t, w, h, g_dither, g_opsync ? "synced: valid" : "not synced: not valid"); g_osum = 0; g_on_t = 0; g_ot0 = now; }
+        if (now - g_ot0 >= VKA_ENVF("DM_VK_FG_GPUTIME", 10) && g_on_t) { VLOG("fg mv op gpu: %u ops, mean %.3f ms (depth, dilation, edge distance, dither region at %ux%u; dither %d; %s)", g_on_t, g_osum / g_on_t, w, h, K->dither, K->opsync ? "synced: valid" : "not synced: not valid"); g_osum = 0; g_on_t = 0; g_ot0 = now; }
     }
     vka_barrier(cb);
     // (the stamps are direct calls, the barrier and the pass go through the encoder thread's ring, vka_enc.c: without DM_FG_MV_OPSYNC both stamps land before them)
-    if (ts && g_opsync) vka_enc_sync();
+    if (ts && K->opsync) vka_enc_sync();
     if (ts) { Q.rs(cb, g_oqp, k * 2, 2); Q.wr(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_oqp, k * 2); }   // (after the barrier: the game's work before it is done)
-    rec_op(cb, zv, mvv, &O[k].s, (int)w, (int)h);
+    rec_op(cb, K, zv, mvv, &O[k].s, (int)w, (int)h);
     vka_barrier(cb);   // (the end stamp after the pass is done)
-    if (ts && g_opsync) vka_enc_sync();
+    if (ts && K->opsync) vka_enc_sync();
     if (ts) { Q.wr(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_oqp, k * 2 + 1); g_ots[k] = 1; }
     pthread_mutex_lock(&g_mu);
     O[k].frame = vka_frame(); O[k].n = g_on; O[k].sc[0] = scale && scale[0] ? scale[0] : 1; O[k].sc[1] = scale && scale[1] ? scale[1] : 1; O[k].ok = 1; g_on++;
@@ -377,7 +380,7 @@ void vka_fgmv_op(VkCommandBuffer cb, const p_dlss *o) {
 }
 // vka_fgui.c win_map (the recording thread): this frame's op slot (ring number + 1), 0 = none
 uint64_t vka_fgmv_op_q(uint64_t frame) {
-    if (!g_want) return 0;
+    if (!keys()->want) return 0;
     uint64_t q = 0;
     pthread_mutex_lock(&g_mu);
     for (uint64_t i = g_on; i > 0 && i + NO > g_on + 1; i--) { unsigned k = (unsigned)((i - 1) % NO); if (O[k].n == i - 1 && O[k].ok && O[k].frame == frame) { q = i; break; } }
@@ -463,21 +466,20 @@ fail:
     M.w = w; M.h = h; vka_fgmv_teardown(); return 0;
 }
 VkImage vka_fgmv_input(uint64_t count) { return M.in[count % 2].im ? M.in[count % 2].im->img : VK_NULL_HANDLE; }
-// vka_fgui.c: the ring number of the pre-UI snapshot in image pre while it and its UI layer stay readable, margin slots before the recording thread rewrites it (0: gone)
-uint64_t vka_fgui_snap_q(VkImage pre, unsigned margin);
 // The present thread, before the input copy (vka_framegen.c): the engine reads this frame's pre-UI snapshot in place, and the next
-// pair reads its UI layer there as A's (returned: no copy needed). NULL: copy into vka_fgmv_input(count)
-VkImage vka_fgmv_direct(uint64_t count, const vka_fgui_frame *u, int use_pre, uint32_t cw, uint32_t ch) {
-    keys(); unsigned i = (unsigned)(count % 3); memset(&M.dr[i], 0, sizeof M.dr[i]);
+// pair reads its UI layer there as A's (returned: no copy needed). NULL: copy into vka_fgmv_input(count). Each submission that reads a snapshot in place pins it for its
+// command slot fk (vka_fgui_pin_q, by ring number, with the margins below), so the recording thread does not rewrite it before that submission is done
+VkImage vka_fgmv_direct(uint64_t count, unsigned fk, const vka_fgui_frame *u, int use_pre, uint32_t cw, uint32_t ch) {
+    unsigned i = (unsigned)(count % 3); memset(&M.dr[i], 0, sizeof M.dr[i]);
     if (!use_pre || !u || !u->has_ui || !u->pre || !u->pre_v || !u->layer_v || !M.w || u->w != M.w || u->h != M.h || cw != M.w || ch != M.h) return VK_NULL_HANDLE;
-    uint64_t q = vka_fgui_snap_q(u->pre, 1); if (!q) return VK_NULL_HANDLE;
+    uint64_t q = u->pre_q; if (!vka_fgui_pin_q(fk, q, 1)) return VK_NULL_HANDLE;
     M.dr[i].im = u->pre; M.dr[i].v = u->pre_v; M.dr[i].lv = u->layer_v; M.dr[i].q = q; M.dr[i].n = count; return u->pre;
 }
 static int in_direct(uint64_t count) { unsigned i = (unsigned)(count % 3); return M.dr[i].im && M.dr[i].n == count; }   // count: the game frame's own (A: count - 1)
 // A game frame's input and its view: its snapshot read in place (NULL: the ring has moved on, margin as above) or the copy
-static VkImage in_of(uint64_t count, unsigned margin, VkImageView *v) {
+static VkImage in_of(unsigned fk, uint64_t count, unsigned margin, VkImageView *v) {
     unsigned i = (unsigned)(count % 3);
-    if (in_direct(count)) { int ok = vka_fgui_snap_q(M.dr[i].im, margin) == M.dr[i].q; *v = ok ? M.dr[i].v : VK_NULL_HANDLE; return ok ? M.dr[i].im : VK_NULL_HANDLE; }
+    if (in_direct(count)) { int ok = vka_fgui_pin_q(fk, M.dr[i].q, margin); *v = ok ? M.dr[i].v : VK_NULL_HANDLE; return ok ? M.dr[i].im : VK_NULL_HANDLE; }
     VkImage im = vka_fgmv_input(count); *v = vka_fgui_view(im); return im;
 }
 vka_img *vka_fgmv_out(int g) { return g >= 0 && g < NG ? M.out[g] : NULL; }
@@ -502,7 +504,7 @@ typedef struct { VkImageView la; int slot, first, store, hslot; VkImageView kv, 
 enum { UI_TX = 60, UI_TY = 34, UI_MAXW = UI_TX * 32, UI_MAXH = UI_TY * 32 };
 // Render px per display px and back, as floats of the two sizes (a float quotient of two whole numbers is the correctly rounded one: the same as the double's, rounded once)
 static void ui_k(const opset *C, uint32_t w, uint32_t h, float *k) { k[0] = (float)C->w / (float)w; k[1] = (float)C->h / (float)h; k[2] = (float)w / (float)C->w; k[3] = (float)h / (float)C->h; }
-typedef struct { const opset *A, *C; const float *sc; VkImageView aview, cview; uint32_t w, h; float t; int pick, fieldf, stb, dbg; const gx *x; } rgs;
+typedef struct { const fgmv_keys *K; const opset *A, *C; const float *sc; VkImageView aview, cview; uint32_t w, h; float t; int pick, fieldf, stb, dbg; const gx *x; } rgs;
 static void gen_pass(VkCommandBuffer cb, int i, const rgs *r);
 #define ui_bar(cb) vka_barrier(cb)
 static void ui_q4(VkCommandBuffer cb, VkImageView lv, int slot, uint32_t w, uint32_t h, VkImageView keep) {   // a layer's coverage pyramid into slot (and a copy into keep)
@@ -517,24 +519,24 @@ static int g_uk = -1;
 static void ui_ts(VkCommandBuffer cb, int i) { if (g_uk >= 0) Q.wr(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, M.uqp, (uint32_t)g_uk * NUQ + (uint32_t)i); }
 // The UI flow's per-pair stages (tiles, groups, refine; ugrp.comp's passes) on C's vectors. The refine and the big pass (groups of more than 128 tiles) are dispatched
 // indirectly from the arguments the passes before write (ui.glsl C_IND: no workgroups when nothing is accepted / no big pass is needed); phase 5 runs inside phase 1
-static void ui_pair(VkCommandBuffer cb, const opset *C, const float *sc, VkImageView la, VkImageView lc, int slot, uint32_t w, uint32_t h, int noa2) {
+static void ui_pair(VkCommandBuffer cb, const fgmv_keys *K, const opset *C, const float *sc, VkImageView la, VkImageView lc, int slot, uint32_t w, uint32_t h, int noa2) {
     float kk[4]; ui_k(C, w, h, kk);
     vk.vkCmdFillBuffer(cb, M.ub, (VkDeviceSize)UI_O_CNT * 4, 64 * 4, 0); ui_bar(cb);
     VkDeviceSize ia = (VkDeviceSize)(UI_O_CNT + UI_C_IND) * 4;   // + 4 * (0 refine, 5 big refine, 10 big one-workgroup phases, 13 big phase 3, 16 phase 3, 19 tile search,
                                                                    // 22 / 25 the split's, 28 phase 7; all inside the 64 counter words cleared here)
     _Static_assert(UI_C_IND + 28 + 3 <= 64, "the indirect arguments are cleared with the counters");
-    dsc dt[1] = {{.b = M.ub}}; pc_ti pt = {slot, g_uisr};
+    dsc dt[1] = {{.b = M.ub}}; pc_ti pt = {slot, K->uisr};
     // the classify pass (4 tiles a workgroup), then the search on the tiles it listed (indirect)
     bind(cb, PUC, dt, &pt); vk.vkCmdDispatch(cb, UI_TX / 4, UI_TY, 1); ui_bar(cb);
-    pt.sr = g_uisr | 256 | 512; bind(cb, PTI, dt, &pt); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 19 * 4);
+    pt.sr = K->uisr | 256 | 512; bind(cb, PTI, dt, &pt); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 19 * 4);
     ui_bar(cb); ui_ts(cb, 2);
     dsc dg[2] = {{.b = M.ub}, {C->v.v}}, dr[3] = {{la}, {lc}, {.b = M.ub}};
-    pc_gr pg = {0, slot, g_uirules, 1 << 20, 0, 0.5f, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], g_uicapn, LEV};
+    pc_gr pg = {0, slot, K->uirules, 1 << 20, 0, 0.5f, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], K->uicapn, LEV};
     pc_rf pr = {(int)w, (int)h, 0, LEV};
     bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb); ui_ts(cb, 3);
     pg.phase = 3; bind(cb, PGR, dg, &pg); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 16 * 4); ui_bar(cb); ui_ts(cb, 4);
     pg.phase = 4; bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
-    if (g_uirules & 2) {
+    if (K->uirules & 2) {
         pg.phase = 6; bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
         // phase 6 lists the groups to re-pick; phase 7 a workgroup each, indirect; phase 8 the accept
         pg.phase = 7; bind(cb, PGR, dg, &pg); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 28 * 4); ui_bar(cb);
@@ -545,7 +547,7 @@ static void ui_pair(VkCommandBuffer cb, const opset *C, const float *sc, VkImage
     pg.phase = 1; bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb); ui_ts(cb, 7);
     // the big pass (groups of more than 128 tiles). With the tile cap rule its indirect arguments are always 0 (ugrp.comp phase 1 writes + 10 as 0 when C_NEEDBIG is 0,
     // which only a pass without the rule sets; + 13 and + 5 are written only inside the big pass; all three cleared above): not recorded then
-    if (!(g_uirules & 16)) {
+    if (!(K->uirules & 16)) {
     pg.big = 1; pr.big = 1;
     pg.phase = 0; bind(cb, PGR, dg, &pg); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 10 * 4); ui_bar(cb);
     pg.phase = 3; bind(cb, PGR, dg, &pg); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 13 * 4); ui_bar(cb);
@@ -553,15 +555,15 @@ static void ui_pair(VkCommandBuffer cb, const opset *C, const float *sc, VkImage
     bind(cb, PRF, dr, &pr); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 5 * 4); ui_bar(cb);
     pg.phase = 1; bind(cb, PGR, dg, &pg); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 10 * 4); ui_bar(cb);
     }
-    if (g_uirules & 32) {   // the split rule (usplit.comp): pool and examined tiles, the changed-pixel pass (indirect), sub-groups, their accepts (indirect); then phase 5
-        dsc ds[4] = {{.b = M.ub}, {C->v.v}, {la}, {lc}}; pc_spl ps = {0, g_uirules, (int)w, (int)h, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], (g_uirules & 128) && noa2, 1, g_x17};   // (lev 1: L_SFAST)
+    if (K->uirules & 32) {   // the split rule (usplit.comp): pool and examined tiles, the changed-pixel pass (indirect), sub-groups, their accepts (indirect); then phase 5
+        dsc ds[4] = {{.b = M.ub}, {C->v.v}, {la}, {lc}}; pc_spl ps = {0, K->uirules, (int)w, (int)h, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], (K->uirules & 128) && noa2, 1, K->x17};   // (lev 1: L_SFAST)
         bind(cb, PSP, ds, &ps); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
         ps.phase = 1; bind(cb, PSP, ds, &ps); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 22 * 4); ui_bar(cb);
         ps.phase = 2; bind(cb, PSP, ds, &ps); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
         ps.phase = 3; bind(cb, PSP, ds, &ps); vk.vkCmdDispatchIndirect(cb, M.ub, ia + 25 * 4); ui_bar(cb);
-        for (int q = 1; q < g_npass; q++) {   // (DM_FG_MV_UISPASS) the next pass's sub-groups (phase 4), then their accepts (indirect)
-            ps.phase = 4; ps.x17 = g_x17 | (q - 1) << 8; bind(cb, PSP, ds, &ps); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
-            ps.phase = 3; ps.x17 = g_x17 | q << 8; bind(cb, PSP, ds, &ps); vk.vkCmdDispatchIndirect(cb, M.ub, (VkDeviceSize)(UI_O_SX17 + X_IND + 3 * (q - 1)) * 4); ui_bar(cb);
+        for (int q = 1; q < K->npass; q++) {   // (DM_FG_MV_UISPASS) the next pass's sub-groups (phase 4), then their accepts (indirect)
+            ps.phase = 4; ps.x17 = K->x17 | (q - 1) << 8; bind(cb, PSP, ds, &ps); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
+            ps.phase = 3; ps.x17 = K->x17 | q << 8; bind(cb, PSP, ds, &ps); vk.vkCmdDispatchIndirect(cb, M.ub, (VkDeviceSize)(UI_O_SX17 + X_IND + 3 * (q - 1)) * 4); ui_bar(cb);
         }
         pg.phase = 5; pg.big = 0; bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 1, 1, 1); ui_bar(cb);
     }
@@ -579,7 +581,7 @@ static const uint32_t *key_lay(uint32_t w, uint32_t h) {
 }
 // rec_gen's main passes: 0 the key clear, 1 splat, 2 fill, 3 the static weight's first pass, 4 the static weight (its second pass)
 static void gen_pass(VkCommandBuffer cb, int i, const rgs *r) {
-    const opset *A = r->A, *C = r->C; const float *sc = r->sc; int pick = r->pick;
+    const fgmv_keys *K = r->K; const opset *A = r->A, *C = r->C; const float *sc = r->sc; int pick = r->pick;
     if (i == 0) { VkClearColorValue zero = {{0}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}; vk.vkCmdClearColorImage(cb, M.key.im->img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &rg); return; }
     const uint32_t *kl = key_lay(C->w, C->h);
     if (i == 1) {
@@ -589,25 +591,25 @@ static void gen_pass(VkCommandBuffer cb, int i, const rgs *r) {
     }
     if (i == 2) {
         dsc df[5] = {{M.key.v}, {C->d.v}, {C->v.v}, {M.pick.v}, {M.field.v}};
-        pc_f2 pf = {(int)C->w, (int)C->h, g_fill, (pick ? 1u : 0u) | (!pick || r->fieldf ? 2u : 0u), kl[4]};
+        pc_f2 pf = {(int)C->w, (int)C->h, K->fill, (pick ? 1u : 0u) | (!pick || r->fieldf ? 2u : 0u), kl[4]};
         bind(cb, PF2, df, &pf);
         vk.vkCmdDispatch(cb, (C->w + 15) / 16, (C->h + 15) / 16, 1); return;
     }
-    uint32_t w = r->w, h = r->h; float t = r->t; mimg *sw = g_static == 2 ? &M.swq : &M.swh;
+    uint32_t w = r->w, h = r->h; float t = r->t; mimg *sw = K->stat == 2 ? &M.swq : &M.swh;
     dsc dw[9] = {{r->aview, g_lin}, {r->cview, g_lin}, {pick ? M.pick.v : M.field.v}, {A->z.v}, {C->z.v}, {A->d.v}, {C->d.v}, {sw->v}, {M.s1.v}};
-    pc_sw pw = {(int)w, (int)h, (int)C->w, (int)C->h, (int)sw->im->w, (int)sw->im->h, t, sc[0], sc[1], g_ratio, (float)C->w / (float)w, (float)C->h / (float)h,
-                (float)w / (float)C->w, (float)h / (float)C->h, (pick ? 1u : 0u) | (g_staticz ? 2u : 0u) | (g_static == 2 ? 4u : 0u) | (r->dbg == 6 ? 8u : 0u) | (g_stfix ? 32u : 0u)};
+    pc_sw pw = {(int)w, (int)h, (int)C->w, (int)C->h, (int)sw->im->w, (int)sw->im->h, t, sc[0], sc[1], K->ratio, (float)C->w / (float)w, (float)C->h / (float)h,
+                (float)w / (float)C->w, (float)h / (float)C->h, (pick ? 1u : 0u) | (K->staticz ? 2u : 0u) | (K->stat == 2 ? 4u : 0u) | (r->dbg == 6 ? 8u : 0u) | (K->stfix ? 32u : 0u)};
     int tw = 16, sp = PSS16; uint32_t nx = (sw->im->w + tw - 1) / tw, ny = (sw->im->h + tw - 1) / tw;
     if (i == 3) { bind(cb, sp, dw, &pw); vk.vkCmdDispatch(cb, (sw->im->w + 13) / 14, (sw->im->h + 13) / 14, 1); return; }   // (pass 1: 14 x 14 tiles)
     pw.flags |= 16u;
     bind(cb, sp, dw, &pw); vk.vkCmdDispatch(cb, nx, ny, 1);
 }
 // One generated frame: splat, fill, resolve (+ UI). A / C: their opsets (NULL: repeat C); aview / cview: sampled views of the display inputs; layer: C's UI layer (0: none)
-static void rec_gen(VkCommandBuffer cb, const opset *A, const opset *C, const float *sc, VkImageView aview, VkImageView cview, VkImageView layer, VkImageView out,
+static void rec_gen(VkCommandBuffer cb, const fgmv_keys *K, const opset *A, const opset *C, const float *sc, VkImageView aview, VkImageView cview, VkImageView layer, VkImageView out,
                     uint32_t w, uint32_t h, float t, VkBuffer rbuf, VkDeviceSize roff, int cutf, int dbg, int fieldf, void (*mark)(VkCommandBuffer, int), const gx *x) {
     int rep = !A || !C, pick = !rep;   // fieldf: also store the plain field (for the replay dump)
-    int ui = x && !rep && x->la && layer && g_uiflow, stb = x && !rep && g_static, b4 = x && !rep && (ui || g_static || g_bothfar);
-    rgs r = {A, C, sc, aview, cview, w, h, t, pick, fieldf, stb, dbg, x};
+    int ui = x && !rep && x->la && layer && K->uiflow, stb = x && !rep && K->stat, b4 = x && !rep && (ui || K->stat || K->bothfar);
+    rgs r = {K, A, C, sc, aview, cview, w, h, t, pick, fieldf, stb, dbg, x};
     if (!rep) {
         gen_pass(cb, 0, &r); vka_barrier(cb); if (mark) mark(cb, 3);
         gen_pass(cb, 1, &r); vka_barrier(cb); if (mark) mark(cb, 4);
@@ -618,14 +620,14 @@ static void rec_gen(VkCommandBuffer cb, const opset *A, const opset *C, const fl
     if (x && x->store && x->first) ui_store(cb, layer, x->slot, w, h, x->kv);
     ui_ts(cb, 1);
     if (ui) {
-        if (x->first) ui_pair(cb, C, sc, x->la, layer, x->slot, w, h, !x->a2);
+        if (x->first) ui_pair(cb, K, C, sc, x->la, layer, x->slot, w, h, !x->a2);
         float kk[4]; ui_k(C, w, h, kk);
-        dsc dg[2] = {{.b = M.ub}, {C->v.v}}; pc_gr pg = {2, x->slot, g_uirules, 1 << 20, 0, t, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], g_uicapn};
+        dsc dg[2] = {{.b = M.ub}, {C->v.v}}; pc_gr pg = {2, x->slot, K->uirules, 1 << 20, 0, t, sc[0], sc[1], kk[0], kk[1], kk[2], kk[3], K->uicapn};
         bind(cb, PGR, dg, &pg); vk.vkCmdDispatch(cb, 8, 1, 1); ui_bar(cb);   // (8 workgroups: 256 destination tiles each)
         ui_ts(cb, 9); g_uk = -1;
     }
     if (mark) mark(cb, 6);
-    mimg *sw = g_static == 2 ? &M.swq : &M.swh;
+    mimg *sw = K->stat == 2 ? &M.swq : &M.swh;
     if (stb) {
         gen_pass(cb, 3, &r); vka_barrier(cb);
         gen_pass(cb, 4, &r); vka_barrier(cb);
@@ -633,12 +635,12 @@ static void rec_gen(VkCommandBuffer cb, const opset *A, const opset *C, const fl
     if (mark) mark(cb, 7);
     dsc dr[14] = {{aview, g_lin}, {cview, g_lin}, {rep ? VK_NULL_HANDLE : pick ? M.pick.v : M.field.v}, {rep ? VK_NULL_HANDLE : A->z.v}, {rep ? VK_NULL_HANDLE : C->z.v},
                   {rep ? VK_NULL_HANDLE : A->e.v, g_lin}, {rep ? VK_NULL_HANDLE : C->e.v, g_lin}, {layer}, {out}, {.b = rbuf ? rbuf : M.zb, .off = rbuf ? roff : 0, .range = 32},
-                  {stb ? sw->v : VK_NULL_HANDLE, g_lin}, {ui ? x->la : VK_NULL_HANDLE}, {.b = M.ub}, {ui && (g_uirules & 160) == 160 ? x->a2 : VK_NULL_HANDLE}};
+                  {stb ? sw->v : VK_NULL_HANDLE, g_lin}, {ui ? x->la : VK_NULL_HANDLE}, {.b = M.ub}, {ui && (K->uirules & 160) == 160 ? x->a2 : VK_NULL_HANDLE}};
     int big = !rep && (C->cw != C->w || C->ch != C->h);   // (op images larger than the size in use: the edge distance is sampled in their corner)
-    pc_re pr = {(int)w, (int)h, rep ? 1 : (int)C->w, rep ? 1 : (int)C->h, t, sc ? sc[0] : 1, sc ? sc[1] : 1, g_ratio, g_tol, 0.0f, big ? (float)C->cw : 0, big ? (float)C->ch : 0,
-                (layer ? 1u : 0u) | (rep ? 2u : 0u) | (cutf ? 4u : 0u) | (g_soft ? 8u : 0u) | ((uint32_t)(dbg & 15) << 8) | (pick ? 0x10000u : 0u) |
-                (stb ? 0x20000u : 0u) | (b4 && g_bothfar ? 0x40000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
-                (ui && (g_uirules & 160) == 160 && x->a2 ? 0x200000u : 0u)};
+    pc_re pr = {(int)w, (int)h, rep ? 1 : (int)C->w, rep ? 1 : (int)C->h, t, sc ? sc[0] : 1, sc ? sc[1] : 1, K->ratio, K->tol, 0.0f, big ? (float)C->cw : 0, big ? (float)C->ch : 0,
+                (layer ? 1u : 0u) | (rep ? 2u : 0u) | (cutf ? 4u : 0u) | (K->soft ? 8u : 0u) | ((uint32_t)(dbg & 15) << 8) | (pick ? 0x10000u : 0u) |
+                (stb ? 0x20000u : 0u) | (b4 && K->bothfar ? 0x40000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
+                (ui && (K->uirules & 160) == 160 && x->a2 ? 0x200000u : 0u)};
     bind(cb, b4 ? PR2 : PR, dr, &pr); vk.vkCmdDispatch(cb, (w + 15) / 16, (h + 15) / 16, 1);
     if (x && x->hslot >= 0 && ui && x->first) {   // the counters (vka_fgmv_done)
         vka_barrier(cb);
@@ -675,12 +677,13 @@ int vka_fgmv_status(char *b, size_t n) { pthread_mutex_lock(&g_mu); int w = Wy.w
 // The present thread, inside the frame generation's command buffer after the input copy (vka_framegen.c): the ng generated frames between A (count-1) and C (count).
 // u: C's snapshots (and op slot); opq_a / pre_a: A's op slot and whether A's input is its picture without UI; force: the input kind changed (repeat); dch: DLSS ran in one only
 int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, const vka_fgui_frame *u, int use_pre, uint64_t opq_a, int pre_a, int force, int dch) {
+    const fgmv_keys Kv = *keys(), *K = &Kv;
     k %= NKS;
     opset *A = NULL, *C = NULL; float sa[2], sc[2] = {1, 1};
     op_reap();
     int haveA = op_get(opq_a, &A, sa), haveC = u && op_get(u->op_q, &C, sc);
     VkImageView av = VK_NULL_HANDLE, cv = VK_NULL_HANDLE;
-    VkImage ai = in_of(count - 1, 2, &av), ci = in_of(count, 1, &cv);   // (A is game frame count - 1; its snapshot: one more free slot than C's, which vka_fgui_take checked just now)
+    VkImage ai = in_of(k, count - 1, 2, &av), ci = in_of(k, count, 1, &cv);   // (A is game frame count - 1; its snapshot: one more free slot than C's, which vka_fgui_take checked just now)
     int why = !haveA || !haveC ? 1 : !use_pre || !pre_a || !ai ? 2 : force ? 3 : A->w != C->w || A->h != C->h || A->cw != C->cw || A->ch != C->ch ? 4 : 0;
     M.nall++;
     if (why == 1) M.rep_nodata++; else if (why == 2) M.rep_nopre++; else if (why == 3) M.rep_force++; else if (why == 4) M.rep_size++; else M.gen++;
@@ -708,19 +711,19 @@ int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, cons
     if (!av || !cv) { VRED_ONCE("fg mv: views of the inputs: no generated frames"); return 0; }
     VkImageView lv = use_pre && u && u->has_ui ? u->layer_v : VK_NULL_HANDLE;
     // the UI flow: C's UI layer is kept for the next pair (the UI flow's A); A's is the one the pair before kept
-    int uiok = g_uiflow && lv && M.w <= UI_MAXW && M.h <= UI_MAXH, slot = (int)(count & 1), l0 = (int)(count % 3), l1 = (int)((count + 2) % 3), l2 = (int)((count + 1) % 3);
-    if (g_uiflow && lv && !uiok) VRED_ONCE("fg mv: the UI flow's tile grid holds displays up to %dx%d: off at %ux%u", UI_MAXW, UI_MAXH, M.w, M.h);
+    int uiok = K->uiflow && lv && M.w <= UI_MAXW && M.h <= UI_MAXH, slot = (int)(count & 1), l0 = (int)(count % 3), l1 = (int)((count + 2) % 3), l2 = (int)((count + 1) % 3);
+    if (K->uiflow && lv && !uiok) VRED_ONCE("fg mv: the UI flow's tile grid holds displays up to %dx%d: off at %ux%u", UI_MAXW, UI_MAXH, M.w, M.h);
     // A's layer: the copy the pair before made, or A's snapshot (read in place: its input is too, checked above)
     VkImageView la = !uiok || M.uq[l1] != count ? VK_NULL_HANDLE : M.ukl[l1] ? M.uil[l1].v : in_direct(count - 1) ? M.dr[l1].lv : VK_NULL_HANDLE;
     // A2's (the split rule's rank-2 paste): the frame before A's, kept the same way (read in place: while the ring still holds its snapshot)
     VkImageView a2 = !la || M.uq[l2] != count - 1 ? VK_NULL_HANDLE : M.ukl[l2] ? M.uil[l2].v :
-                     in_direct(count - 2) && vka_fgui_snap_q(M.dr[l2].im, 3) == M.dr[l2].q ? M.dr[l2].lv : VK_NULL_HANDLE;
+                     in_direct(count - 2) && vka_fgui_pin_q(k, M.dr[l2].q, 3) ? M.dr[l2].lv : VK_NULL_HANDLE;
     int cdir = in_direct(count) && M.dr[l0].lv == lv;
     gx x = {la, slot, 1, uiok, (int)k, cdir ? VK_NULL_HANDLE : M.uil[l0].v, a2};
     M.uis[k] = 0;
     for (size_t g = 0; g < ng && g < NG; g++) {
         x.first = g == 0;
-        rec_gen(cb, A, C, sc, av, cv, lv, M.outv[g], M.w, M.h, (float)(g + 1) / (float)(ng + 1), rb, ro, cutf, g_dbg, 0, g == 0 ? mark_ts : NULL, &x);
+        rec_gen(cb, K, A, C, sc, av, cv, lv, M.outv[g], M.w, M.h, (float)(g + 1) / (float)(ng + 1), rb, ro, cutf, K->dbg, 0, g == 0 ? mark_ts : NULL, &x);
         vka_barrier(cb); if (g == 0) mark_ts(cb, 8);
     }
     M.uq[l0] = uiok ? count + 1 : 0; M.ukl[l0] = uiok && !cdir;
@@ -729,6 +732,7 @@ int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, cons
 }
 // After the slot's fence (vka_framegen.c): its timing
 void vka_fgmv_done(unsigned k) {
+    const fgmv_keys Kv = *keys(), *K = &Kv;
     k %= NKS;
     if (M.uis[k] && M.hmap) {   // the UI flow's counters of that pair
         const uint32_t *c = M.hmap + k * UI_NCNT; M.uis[k] = 0;
@@ -741,20 +745,20 @@ void vka_fgmv_done(unsigned k) {
         double now = (double)now_ns() / 1e9; if (!M.ut0) M.ut0 = now;
         if (now - M.ut0 >= 10.0) {
             char po[480] = ""; int pn = 0; if (M.upo) pn = snprintf(po, sizeof po, ", pick_over %llu", (unsigned long long)M.upo);
-            if (g_uirules & 16) pn += snprintf(po + pn, sizeof po - (size_t)pn, ", partial %llu (tiles %llu), srcmax %llu", (unsigned long long)M.upu, (unsigned long long)M.upt, (unsigned long long)M.usx);
-            if (g_uirules & 32) {   // (the split rule)
+            if (K->uirules & 16) pn += snprintf(po + pn, sizeof po - (size_t)pn, ", partial %llu (tiles %llu), srcmax %llu", (unsigned long long)M.upu, (unsigned long long)M.upt, (unsigned long long)M.usx);
+            if (K->uirules & 32) {   // (the split rule)
                 pn += snprintf(po + pn, sizeof po - (size_t)pn, ", split tried %llu kept %llu tiles %llu guard %llu r2 %llu", (unsigned long long)M.ust, (unsigned long long)M.usk,
                                (unsigned long long)M.uss, (unsigned long long)M.usg, (unsigned long long)M.us2);
                 if (M.uso) pn += snprintf(po + pn, sizeof po - (size_t)pn, " over %llu", (unsigned long long)M.uso);
                 if (M.usn) pn += snprintf(po + pn, sizeof po - (size_t)pn, " noA2 %llu", (unsigned long long)M.usn);
                 const uint64_t *x = M.ux;   // (window sums; overrun must stay 0)
                 snprintf(po + pn, sizeof po - (size_t)pn, ", v17 more %llu integ_add %llu integ_drop %llu torn %llu guard2_pass %llu integ_overrun %llu [x17 %d]", (unsigned long long)x[X_MORE],
-                         (unsigned long long)x[X_IADD], (unsigned long long)x[X_IDROP], (unsigned long long)x[X_TORN], (unsigned long long)x[X_G2P], (unsigned long long)x[X_OVR], g_x17);
+                         (unsigned long long)x[X_IADD], (unsigned long long)x[X_IDROP], (unsigned long long)x[X_TORN], (unsigned long long)x[X_G2P], (unsigned long long)x[X_OVR], K->x17);
             }
             VLOG("fg mv ui: %llu pairs, %llu with tiles moved, tiles moved sum %llu max %llu, moving groups sum %llu, overflow %llu, vetoed gate %llu cons %llu, repicked %llu, small %llu%s"
                  " (work cap %llu; big groups left %llu; rules %d)", (unsigned long long)M.un, (unsigned long long)M.umv, (unsigned long long)M.usum, (unsigned long long)M.umax,
                  (unsigned long long)M.ugr, (unsigned long long)M.uover, (unsigned long long)M.uvg, (unsigned long long)M.uvc, (unsigned long long)M.urp, (unsigned long long)M.usm, po,
-                 (unsigned long long)M.ucap, (unsigned long long)M.unb, g_uirules);
+                 (unsigned long long)M.ucap, (unsigned long long)M.unb, K->uirules);
             M.un = M.umv = M.usum = M.umax = M.ugr = M.uover = M.uveto = M.ucap = M.unb = M.uvg = M.uvc = M.urp = M.usm = M.upo = M.upu = M.upt = M.usx = 0;
             M.ust = M.usk = M.uss = M.usg = M.us2 = M.uso = M.usn = 0; memset(M.ux, 0, sizeof M.ux); M.ut0 = now; }
     }
@@ -765,7 +769,7 @@ void vka_fgmv_done(unsigned k) {
         if (now - M.utt0 >= VKA_ENVF("DM_VK_FG_GPUTIME", 10) && M.utn) {
             double s = 0, *a = M.utsum; for (int i = 0; i < NUQ - 1; i++) s += a[i];
             VLOG("fg mv ui gpu: %u pairs, mean ms: coverage %.3f, tiles %.3f, labels %.3f, candidate SADs %.3f, pick %.3f, refine %.3f, final %.3f, big pass %.3f, paste lists %.3f"
-                 " (total %.3f) [rules %d]", M.utn, a[0] / M.utn, a[1] / M.utn, a[2] / M.utn, a[3] / M.utn, a[4] / M.utn, a[5] / M.utn, a[6] / M.utn, a[7] / M.utn, a[8] / M.utn, s / M.utn, g_uirules);
+                 " (total %.3f) [rules %d]", M.utn, a[0] / M.utn, a[1] / M.utn, a[2] / M.utn, a[3] / M.utn, a[4] / M.utn, a[5] / M.utn, a[6] / M.utn, a[7] / M.utn, a[8] / M.utn, s / M.utn, K->uirules);
             memset(M.utsum, 0, sizeof M.utsum); M.utn = 0; M.utt0 = now; }
     }
     if (!M.ts[k]) return;
@@ -777,7 +781,7 @@ void vka_fgmv_done(unsigned k) {
         VLOG("fg mv gpu: %u frames, mean ms: input copy tail %.3f, cut guard %.3f, key clear %.3f, splat %.3f, fill %.3f, ui flow %.3f, static %.3f, resolve+UI %.3f, more generated %.3f"
              " (total %.3f; after the copy %.3f) [dither %d uiflow %d uigate %d static %d staticz %d bothfar %d]", M.tn, M.tsum[0] / M.tn,
              M.tsum[1] / M.tn, M.tsum[2] / M.tn, M.tsum[3] / M.tn, M.tsum[4] / M.tn, M.tsum[5] / M.tn, M.tsum[6] / M.tn, M.tsum[7] / M.tn, M.tsum[8] / M.tn,
-             (s + M.tsum[0]) / M.tn, s / M.tn, g_dither, g_uiflow, g_uigate, g_static, g_staticz, g_bothfar);
+             (s + M.tsum[0]) / M.tn, s / M.tn, K->dither, K->uiflow, K->uigate, K->stat, K->staticz, K->bothfar);
         memset(M.tsum, 0, sizeof M.tsum); M.tn = 0; M.tt0 = now; }
 }
 
@@ -795,17 +799,17 @@ static int rd(const char *dir, const char *name, void *dst, size_t n) { char p[1
 static int wr(const char *dir, const char *name, const void *src, size_t n) { char p[1200]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "wb"); if (!f) return 0; size_t r = fwrite(src, 1, n, f); fclose(f); return r == n; }
 // The UI flow's table from its buffer (the counters, the groups that reached the MV gate, the moving tiles), in the reference model's text layout; this one when a rule
 // of the gate is on (uipick, uicons, uismall), with their counters, and ui_flow_txt below without them
-static void ui_flow15_txt(FILE *f, const uint32_t *u, float t) {
+static void ui_flow15_txt(FILE *f, const fgmv_keys *K, const uint32_t *u, float t) {
     const uint32_t *c = u + UI_O_CNT;
     fprintf(f, "# device UI flow table with the gate's rules, t = %g. active %u groups %u moving_groups %u vetoed_groups %u vetoed_gate %u vetoed_cons %u repicked %u small_accepted %u moved %u overflow %u",
             t, c[UC_ACTIVE], c[UC_GROUPS], c[UC_MOVG], c[UC_VETO], c[UC_VGATE], c[UC_VCONS], c[UC_REPICK], c[UC_SMALL], c[UC_MOVED], c[UC_OVER]);
-    if (g_uirules & 16) fprintf(f, " big %u partial_units %u partial_tiles %u srcmax %u", c[UC_BIGS], c[UC_PARTU], c[UC_PARTT], c[UC_SRCMX]);   // (the tile cap rule)
+    if (K->uirules & 16) fprintf(f, " big %u partial_units %u partial_tiles %u srcmax %u", c[UC_BIGS], c[UC_PARTU], c[UC_PARTT], c[UC_SRCMX]);   // (the tile cap rule)
     fprintf(f, "\n");
-    int spl = (g_uirules & 32) != 0;
+    int spl = (K->uirules & 32) != 0;
     const uint32_t *sn = u + UI_O_SCN; uint32_t nsg = c[UC_SOVER] || c[UC_SNOA2] ? 0 : sn[1];
     if (spl) fprintf(f, "# v1.6 split examined %u over %u noA2 %u tried %u kept %u guard %u split_tiles %u r2_tiles %u", c[UC_SNOA2] ? 0 : sn[0], c[UC_SOVER], c[UC_SNOA2], c[UC_STRIED],
                      c[UC_SKEPT], c[UC_SGUARD], c[UC_STILES], c[UC_SR2]);
-    const uint32_t *x = u + UI_O_SX17; int v17 = spl && g_x17 != 0;   // (a split option on: the extended table)
+    const uint32_t *x = u + UI_O_SX17; int v17 = spl && K->x17 != 0;   // (a split option on: the extended table)
     if (v17) fprintf(f, " more %u pass2 %u pass3 %u integ_add %u integ_drop %u torn %u guard2_pass %u", x[X_MORE], x[X_P2], x[X_P3], x[X_IADD], x[X_IDROP], x[X_TORN], x[X_G2P]);
     if (spl) fprintf(f, "\n");
     for (int g = 0; g < 2040; g++) {
@@ -840,11 +844,11 @@ static void ui_flow15_txt(FILE *f, const uint32_t *u, float t) {
                 sf & 16 ? " S" : "", (sf & 16) && (sf & 32) ? " R2" : "");
     }
 }
-static void ui_flow_txt(FILE *f, const uint32_t *u) {
+static void ui_flow_txt(FILE *f, const fgmv_keys *K, const uint32_t *u) {
     const uint32_t *c = u + UI_O_CNT;
     fprintf(f, "# device UI flow table: active %u groups %u moving_groups %u vetoed_groups %u moved %u overflow %u (maxsrc %u cap %u searched %u work %u big groups %u needbig %u workbig %u)\n",
             c[UC_ACTIVE], c[UC_GROUPS], c[UC_MOVG], c[UC_VETO], c[UC_MOVED], c[UC_OVER], c[UC_MAXSRC], c[UC_CAP], c[UC_SEARCHED], c[UC_W], c[UC_BIGS], c[UC_NEEDBIG], c[UC_WBIG]);
-    if (g_uigate) for (int g = 0; g < 2040; g++) {
+    if (K->uigate) for (int g = 0; g < 2040; g++) {
         uint32_t st = u[UI_O_GSTAT + g], gf = u[UI_O_GF + g]; if (!st) continue; float vm; memcpy(&vm, &u[UI_O_GVM + g], 4);
         fprintf(f, "# group tiles %u first (%d %d) f (%d %d) vmax %.6g -> %s\n", u[UI_O_GSZ + g], g / 60, g % 60, (int)((gf >> 10) & 1023) - 512, (int)(gf & 1023) - 512, vm, st == 2 ? "keep" : "VETO");
     }
@@ -855,6 +859,7 @@ static void ui_flow_txt(FILE *f, const uint32_t *u) {
 }
 static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void mv_replay(int tag) {
+    const fgmv_keys Kv = *keys(), *K = &Kv;
     char dir[1024], line[2048], path[1200];
     snprintf(dir, sizeof dir, "%s/fgmv/r%d", vka_ctl_dir(), tag); snprintf(path, sizeof path, "%s/manifest.txt", dir);
     FILE *mf = fopen(path, "r"); if (!mf) { VRED("fg mv replay: no %s", path); return; }
@@ -891,7 +896,7 @@ static void mv_replay(int tag) {
             snprintf(path, sizeof path, "%s/replay.txt", dir); rf = fopen(path, "w");
             if (rf) fprintf(rf, "# fg mv replay r%d: %ux%u render %ux%u, ratio %.3f tol %.1f thr %.3f fill %d soft %d dither %d debug %d"
                             " uiflow %d uigate %d uisr %d static %d staticz %d bothfar %d; per pair: name t hash1 hash2 same|DIFFERS\n",
-                            tag, W, H, RW, RH, g_ratio, g_tol, g_thr, g_fill, g_soft, g_dither, g_dbg, g_uiflow, g_uigate, g_uisr, g_static, g_staticz, g_bothfar);
+                            tag, W, H, RW, RH, K->ratio, K->tol, K->thr, K->fill, K->soft, K->dither, K->dbg, K->uiflow, K->uigate, K->uisr, K->stat, K->staticz, K->bothfar);
             setup = 1; continue;
         }
         if (!setup || nt < 11 || strcmp(tok[0], "pair")) continue;
@@ -911,11 +916,11 @@ static void mv_replay(int tag) {
             c.bufferOffset = off[6]; vk.vkCmdCopyBufferToImage(cb, b, mi[0].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
             c.bufferOffset = off[7]; vk.vkCmdCopyBufferToImage(cb, b, mi[1].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
             vka_barrier(cb);
-            rec_op(cb, zi[0].v, mi[0].v, &os[0], (int)RW, (int)RH); rec_op(cb, zi[1].v, mi[1].v, &os[1], (int)RW, (int)RH); vka_barrier(cb);
-            int uir = laya && g_uiflow && W <= UI_MAXW && H <= UI_MAXH;
+            rec_op(cb, K, zi[0].v, mi[0].v, &os[0], (int)RW, (int)RH); rec_op(cb, K, zi[1].v, mi[1].v, &os[1], (int)RW, (int)RH); vka_barrier(cb);
+            int uir = laya && K->uiflow && W <= UI_MAXW && H <= UI_MAXH;
             if (uir) { ui_q4(cb, in[3].v, 1, W, H, VK_NULL_HANDLE); ui_q4(cb, in[2].v, 0, W, H, VK_NULL_HANDLE); }   // (A's pyramid in slot 1, C's in 0)
             gx x = {uir ? in[3].v : VK_NULL_HANDLE, 0, 1, 0, -1, VK_NULL_HANDLE, uir && laya2 ? in[4].v : VK_NULL_HANDLE};
-            rec_gen(cb, &os[0], &os[1], sc, in[0].v, in[1].v, lay ? in[2].v : VK_NULL_HANDLE, out.v, W, H, t, VK_NULL_HANDLE, 0, 0, g_dbg, dump, NULL, &x);
+            rec_gen(cb, K, &os[0], &os[1], sc, in[0].v, in[1].v, lay ? in[2].v : VK_NULL_HANDLE, out.v, W, H, t, VK_NULL_HANDLE, 0, 0, K->dbg, dump, NULL, &x);
             vka_barrier(cb);
             c.imageExtent = (VkExtent3D){W, H, 1}; c.bufferOffset = off[3]; vk.vkCmdCopyImageToBuffer(cb, out.im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
             if (dump && run == 0) {
@@ -931,7 +936,7 @@ static void mv_replay(int tag) {
                 c.bufferOffset = off[16]; vk.vkCmdCopyImageToBuffer(cb, os[1].f.im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
                 c.bufferOffset = off[17]; vk.vkCmdCopyImageToBuffer(cb, M.pick.im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
                 VkBufferCopy bc = {0, off[19], (VkDeviceSize)UI_O_END * 4}; vk.vkCmdCopyBuffer(cb, M.ub, b, 1, &bc);
-                mimg *sw = g_static == 2 ? &M.swq : &M.swh; c.imageExtent = (VkExtent3D){sw->im->w, sw->im->h, 1}; c.bufferOffset = off[20];
+                mimg *sw = K->stat == 2 ? &M.swq : &M.swh; c.imageExtent = (VkExtent3D){sw->im->w, sw->im->h, 1}; c.bufferOffset = off[20];
                 vk.vkCmdCopyImageToBuffer(cb, sw->im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
             }
             if (!once_end(&o)) { okp = 0; break; }
@@ -942,8 +947,8 @@ static void mv_replay(int tag) {
                     static const char *dn[10] = {"key", "field", "a_z", "c_z", "c_d", "a_e", "c_v", "c_e", "c_f", "pick"};
                     size_t dz[10] = {rone, rone * 2, rone, rone, rone, rone / 4, rone, rone / 4, rone / 4, rone * 2};
                     for (int i = 0; i < 10; i++) { snprintf(nm, sizeof nm, "%s_%s.raw", tok[1], dn[i]); wr(dir, nm, map + off[8 + i], dz[i]); }
-                    if (g_static) { mimg *sw = g_static == 2 ? &M.swq : &M.swh; snprintf(nm, sizeof nm, "%s_stw.raw", tok[1]); wr(dir, nm, map + off[20], (size_t)sw->im->w * sw->im->h); }
-                    if (laya && g_uiflow) { snprintf(nm, sizeof nm, "%s/%s_flow.txt", dir, tok[1]); FILE *ff = fopen(nm, "w"); if (ff) { if (g_uirules > 1) ui_flow15_txt(ff, (const uint32_t *)(map + off[19]), t); else ui_flow_txt(ff, (const uint32_t *)(map + off[19])); fclose(ff); } }
+                    if (K->stat) { mimg *sw = K->stat == 2 ? &M.swq : &M.swh; snprintf(nm, sizeof nm, "%s_stw.raw", tok[1]); wr(dir, nm, map + off[20], (size_t)sw->im->w * sw->im->h); }
+                    if (laya && K->uiflow) { snprintf(nm, sizeof nm, "%s/%s_flow.txt", dir, tok[1]); FILE *ff = fopen(nm, "w"); if (ff) { if (K->uirules > 1) ui_flow15_txt(ff, K, (const uint32_t *)(map + off[19]), t); else ui_flow_txt(ff, K, (const uint32_t *)(map + off[19])); fclose(ff); } }
                 }
             }
         }
@@ -964,7 +969,7 @@ void vka_fgmv_replay_poll(void) {
     static int last; int rp = VKA_ENV("DM_FG_MV_REPLAY", 0);
     if (rp == last) return;
     last = rp; if (!rp) return;
-    keys(); if (!ready()) { VRED("fg mv replay: the engine is unavailable (see the [RED] lines)"); return; }
+    if (!ready()) { VRED("fg mv replay: the engine is unavailable (see the [RED] lines)"); return; }
     vka_gate_host_stall(1); mv_replay(rp); vka_gate_host_stall(0);
 }
 #endif

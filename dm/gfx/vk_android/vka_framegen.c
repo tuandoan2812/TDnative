@@ -17,7 +17,7 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
-VkImage vka_fgmv_direct(uint64_t count, const vka_fgui_frame *u, int use_pre, uint32_t cw, uint32_t ch);   // vka_fgmv.c: the engine's input read in place (no copy)
+VkImage vka_fgmv_direct(uint64_t count, unsigned fk, const vka_fgui_frame *u, int use_pre, uint32_t cw, uint32_t ch);   // vka_fgmv.c: the engine's input read in place (no copy)
 #ifdef NX_LSFG
 #include "lsfg/lsfg.h"
 #endif
@@ -66,6 +66,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (atomic_load(&g_on) > 0) { atomic_store(&g_state, -1); reason("%s", "not in this build (built without NX_LSFG)"); vka_fps_fg(-1, 1); }
     return 0;
 }
+void vka_fg_unpin_done(void) {}
 #else
 enum { NFG = 3 };
 static struct {
@@ -137,14 +138,14 @@ static int load(void) {
 }
 
 // The snapshots each finished submission read (vka_fgui.c pins), released without waiting: at the start of every frame and after the queue went idle
-static void unpin_done(void) {
+void vka_fg_unpin_done(void) {
     if (!vka_fgui_pinned()) return;
     for (int i = 0; i < NFG; i++) if (F.fr[i].fence && vk.vkWaitForFences(V.dev, 1, &F.fr[i].fence, VK_TRUE, 0) == VK_SUCCESS) vka_fgui_unpin((unsigned)i);
 }
 static void teardown(void) {
     if (!F.chain && !F.out[0]) return;
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
-    unpin_done();
+    vka_fg_unpin_done();
     for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
     lsfg_chain_free(F.chain); F.chain = NULL;
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
@@ -360,7 +361,7 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t, double acquire_wait, double game_wait) {
     settings_init();
     *hold = 0; *out_period = 0;
-    unpin_done();   // (before any return below)
+    vka_fg_unpin_done();   // (before any return below)
     // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
     // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
     if (vka_hung()) return 0;
@@ -530,7 +531,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     vka_fgui_frame u; int ugot = vka_fgui_take(serial, &u, k);   // (pinned until this slot's fence)
     VkImage in_c = mv ? vka_fgmv_input(count) : lsfg_chain_input(F.chain, count);   // the input this frame is copied into
     int use_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
-    VkImage dir = mv ? vka_fgmv_direct(count, &u, use_pre, (uint32_t)cw, (uint32_t)ch) : VK_NULL_HANDLE;   // the engine reads the snapshot in place: no copy
+    VkImage dir = mv ? vka_fgmv_direct(count, k, &u, use_pre, (uint32_t)cw, (uint32_t)ch) : VK_NULL_HANDLE;   // the engine reads the snapshot in place: no copy
     if (dir) in_c = dir;
     else if (use_pre) {
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {u.w, u.h, 1}};   // the snapshot's size, checked equal to the chain's (e) above: the crop is larger when the chain is fitted
