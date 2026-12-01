@@ -26,6 +26,7 @@
 #include "vk_android.h"
 #include "vka_fgui_spv.h"
 #include "vka_fgpin.h"
+#include "vka_gensnap.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,32 +41,30 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_n, g_dn;                 // snapshots / motion vector copies begun (the recording thread writes, the present thread reads under g_mu)
 static fgp_state g_pin; static uint64_t g_held_fr;   // the slots frame generation's submissions read (vka_fgpin.h); the last frame that took no copy for it (under g_mu)
 static _Atomic unsigned g_npin;            // pins held (g_pin's count, for vka_fgui_pinned without the lock)
-static uint64_t g_kpre, g_kcomp;
-static uint64_t g_nlay; static int g_badfmt, g_badfmt_vk;   // layers snapped; the pre-UI target / UI layer refused for their format (1 / 2) and its VkFormat (vka_fgui_nopre)
-static uint32_t g_gen = UINT32_MAX; static int g_on, g_lay, g_cut, g_log;
+static uint64_t g_nlay; static int g_badfmt, g_badfmt_vk;   // layers snapped; the pre-UI target / UI layer refused for their format (1 / 2) and its VkFormat (vka_fgui_nopre; under g_mu)
 static vka_img *g_pass_c0; static int g_pass_pre, g_pass_comp, g_layer_tid;   // the pass in progress (recording thread)
 static _Atomic uint64_t g_win[2];          // the last presented window texture serials (vka_fgui_note_present)
 
 uint64_t vka_exec_cur_fence(void); uint64_t vka_frame(void); uint64_t now_ns(void);
-static void keys(void) {
-    uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
-    if (g == g_gen) return;
-    g_gen = g; char b[64];
-    const vka_fgprof *FP = vka_fgprof_get();
-    g_kpre = vka_env_str("DM_FG_UI_PRE", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_pre;
-    g_kcomp = vka_env_str("DM_FG_UI_COMP", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_layer;
+// The switches, as one snapshot both threads read (vka_gensnap.h): built whole when vka_env_gen moved, and the changes logged once, by the thread that built it. keys()
+// is never called under g_mu
+typedef struct { uint32_t gen; uint64_t kpre, kcomp; int on, lay, cut, log; } fgui_keys;
+static void keys_build(fgui_keys *n, const fgui_keys *was) {
+    char b[64]; const vka_fgprof *FP = vka_fgprof_get();
+    n->kpre = vka_env_str("DM_FG_UI_PRE", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_pre;
+    n->kcomp = vka_env_str("DM_FG_UI_COMP", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_layer;
     int layer = vka_env_str("DM_FG_UI", b, sizeof b) && !strcmp(b, "layer");
-    int was = g_on, wl = g_lay, wc = g_cut;
-    g_on = (layer || VKA_ENV("DM_FG_UI_SNAP", 0)) && g_kpre && g_kcomp; g_lay = layer && g_on;
-    g_cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : 0;
-    g_log = VKA_ENV("DM_FG_UI_T2T_LOG", 0);
-    if (g_on != was) VLOG("fg ui: snapshots %s (pre-UI pass fragment %016llx, UI composite fragment %016llx)", g_on ? "on" : "off", (unsigned long long)g_kpre, (unsigned long long)g_kcomp);
-    if (g_lay != wl) VLOG("fg ui: frame generation under the UI %s", g_lay ? "on (DM_FG_UI=layer)" : "off");
-    if (g_cut != wc) VLOG("fg cut: scene cut guard %s", g_cut ? "on (DM_FG_CUT=repeat or the profile's cut rule)" : "off");
+    n->on = (layer || VKA_ENV("DM_FG_UI_SNAP", 0)) && n->kpre && n->kcomp; n->lay = layer && n->on;
+    n->cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : 0;
+    n->log = VKA_ENV("DM_FG_UI_T2T_LOG", 0);
+    if (n->on != was->on) VLOG("fg ui: snapshots %s (pre-UI pass fragment %016llx, UI composite fragment %016llx)", n->on ? "on" : "off", (unsigned long long)n->kpre, (unsigned long long)n->kcomp);
+    if (n->lay != was->lay) VLOG("fg ui: frame generation under the UI %s", n->lay ? "on (DM_FG_UI=layer)" : "off");
+    if (n->cut != was->cut) VLOG("fg cut: scene cut guard %s", n->cut ? "on (DM_FG_CUT=repeat or the profile's cut rule)" : "off");
 }
-int vka_fgui_on(void) { keys(); return g_on; }
-int vka_fgui_layer(void) { keys(); return g_lay; }
-int vka_fgui_cut(void) { keys(); return g_cut; }
+VKA_GENSNAP(keys, fgui_keys, keys_build, vka_env_gen)
+int vka_fgui_on(void) { return keys()->on; }
+int vka_fgui_layer(void) { return keys()->lay; }
+int vka_fgui_cut(void) { return keys()->cut; }
 
 // An image of our own with a view (as vka_framegen.c out_new); 0 on failure
 static int oimg_new(oimg *o, uint32_t w, uint32_t h, VkFormat fmt, uint64_t serial) {
@@ -115,19 +114,21 @@ static void held_log(const char *what, unsigned k, uint64_t n) {   // a slot fra
 }
 // The recording thread: each draw (vka_draw.c), each texture binding of a fragment shader (vka_draw.c stage_writes), each pass end (vka_draw.c vka_rp_end)
 void vka_fgui_draw(uint64_t fkey, vka_img *c0) {
-    keys(); if (!g_on || !fkey) return;
-    if (fkey == g_kpre) { g_pass_pre = 1; g_pass_c0 = c0; }
-    else if (fkey == g_kcomp) g_pass_comp = 1;
+    const fgui_keys *K = keys(); if (!K->on || !fkey) return;
+    if (fkey == K->kpre) { g_pass_pre = 1; g_pass_c0 = c0; }
+    else if (fkey == K->kcomp) g_pass_comp = 1;
 }
-void vka_fgui_tex(uint64_t key, int tid) { if (g_on && key == g_kcomp && tid) g_layer_tid = tid; }
+void vka_fgui_tex(uint64_t key, int tid) { const fgui_keys *K = keys(); if (K->on && key == K->kcomp && tid) g_layer_tid = tid; }
 void vka_fgui_pass_end(VkCommandBuffer cb) {
+    const fgui_keys *K = keys();
     if (!g_pass_pre && !g_pass_comp) return;
     int pre = g_pass_pre, comp = g_pass_comp; vka_img *c0 = g_pass_c0; g_pass_pre = g_pass_comp = 0; g_pass_c0 = NULL;
-    if (!g_on || !cb) return;
+    if (!K->on || !cb) return;
     uint64_t fr = vka_frame(), fe = vka_exec_cur_fence();
     if (pre && c0 && !rgba8(c0)) {   // (a 32-bit target of another format would be read as RGBA8: no snapshot)
-        if (!g_badfmt) VRED("fg ui: the pre-UI target (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)c0->serial, c0->f.vk);
-        g_badfmt = 1; g_badfmt_vk = c0->f.vk; pre = 0;
+        pthread_mutex_lock(&g_mu); int was = g_badfmt; g_badfmt = 1; g_badfmt_vk = c0->f.vk; pthread_mutex_unlock(&g_mu);
+        if (!was) VRED("fg ui: the pre-UI target (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)c0->serial, c0->f.vk);
+        pre = 0;
     }
     if (pre && c0) {   // (a slot frame generation still reads is neither rewritten nor resized: no snapshot this frame, which is then generated from its window texture)
         pthread_mutex_lock(&g_mu); unsigned k = (unsigned)(g_n % NS); int free_ = fgp_may_write(&g_pin, FGP_SNAP, k); uint64_t held = g_pin.held[FGP_SNAP];
@@ -152,11 +153,14 @@ void vka_fgui_pass_end(VkCommandBuffer cb) {
         if (!same) return;
         vka_img *L = g_layer_tid ? vka_tex_id_img(g_layer_tid, cb) : NULL;
         vka_barrier(cb);
-        if (L && !rgba8(L)) { if (g_badfmt != 2) VRED("fg ui: the UI layer (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)L->serial, L->f.vk); g_badfmt = 2; g_badfmt_vk = L->f.vk; return; }
+        if (L && !rgba8(L)) {
+            pthread_mutex_lock(&g_mu); int was = g_badfmt; g_badfmt = 2; g_badfmt_vk = L->f.vk; pthread_mutex_unlock(&g_mu);
+            if (was != 2) VRED("fg ui: the UI layer (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)L->serial, L->f.vk);
+            return;
+        }
         int ok = L && L->w == S[k].pre.im->w && L->h == S[k].pre.im->h && snap(cb, L, &S[k].layer, VK_FORMAT_R8G8B8A8_UNORM, 0xF6200000ull + k);
-        if (ok) g_nlay++;
         vka_barrier(cb);
-        pthread_mutex_lock(&g_mu); S[k].has_layer = ok; S[k].layer_serial = L ? L->serial : 0; pthread_mutex_unlock(&g_mu);
+        pthread_mutex_lock(&g_mu); S[k].has_layer = ok; S[k].layer_serial = L ? L->serial : 0; if (ok) g_nlay++; pthread_mutex_unlock(&g_mu);
         static int told; if (!told && ok) { told = 1; VLOG("fg ui: first UI layer snapshot: serial %llu %ux%u VkFormat %d (texture ID %d), frame %llu fence %llu", (unsigned long long)L->serial, L->w, L->h, L->f.vk, g_layer_tid, (unsigned long long)fr, (unsigned long long)fe); }
         if (!ok) { static int bad; if (bad++ < 4) VRED("fg ui: UI layer (texture ID %d, %s) not snapped", g_layer_tid, L ? "other size or format" : "no image"); }
     }
@@ -164,7 +168,7 @@ void vka_fgui_pass_end(VkCommandBuffer cb) {
 
 // The DLSS op (vka_exec.c, FSR 3.1 path): its motion vectors (RG16F, raw * scale = render pixels) for the cut guard
 void vka_fgui_dlss(VkCommandBuffer cb, vka_img *m, int iw, int ih, const float *scale) {
-    keys(); if (!g_cut || !m || !cb) return;
+    const fgui_keys *K = keys(); if (!K->cut || !m || !cb) return;
     if (m->f.vk != VK_FORMAT_R16G16_SFLOAT) { VRED_ONCE("fg cut: motion vectors in VkFormat %d, not RG16F: the cut guard runs without them", m->f.vk); return; }
     uint64_t fr = vka_frame();
     pthread_mutex_lock(&g_mu); unsigned k = (unsigned)(g_dn % NS); int free_ = fgp_may_write(&g_pin, FGP_MV, k); uint64_t held = g_pin.held[FGP_MV]; if (free_) M[k].ok = 0; pthread_mutex_unlock(&g_mu);
@@ -196,7 +200,7 @@ static void win_map(uint64_t serial) {
 // nor resizes them until vka_fgui_unpin(fk) (after that slot's fence). Returns whether there is any
 int vka_fgui_take(uint64_t serial, vka_fgui_frame *u, unsigned fk) {
     memset(u, 0, sizeof *u);
-    keys(); if (!g_on && !g_cut) return 0;
+    const fgui_keys *K = keys(); if (!K->on && !K->cut) return 0;
     pthread_mutex_lock(&g_mu);
     for (unsigned i = 0; i < NW; i++) {
         if (Wm[i].serial != serial || !serial) continue;
@@ -237,13 +241,13 @@ uint64_t vka_fgui_snap_q(VkImage pre, unsigned margin) {
 
 // Why this frame has no picture without UI for the motion-vector engine (its status reason; the present thread): w x h the window crop it would replace
 void vka_fgui_nopre(const vka_fgui_frame *u, uint32_t w, uint32_t h, char *b, size_t n) {
-    keys();
-    if (!g_kpre || !g_kcomp) { snprintf(b, n, "%s", "the game's profile names no pre-UI pass and UI layer (fg_ui_pre, fg_ui_layer; DM_FG_UI_PRE, DM_FG_UI_COMP)"); return; }
-    pthread_mutex_lock(&g_mu); uint64_t np = g_n, nl = g_nlay, hf = g_held_fr; pthread_mutex_unlock(&g_mu);
+    const fgui_keys *K = keys();
+    if (!K->kpre || !K->kcomp) { snprintf(b, n, "%s", "the game's profile names no pre-UI pass and UI layer (fg_ui_pre, fg_ui_layer; DM_FG_UI_PRE, DM_FG_UI_COMP)"); return; }
+    pthread_mutex_lock(&g_mu); uint64_t np = g_n, nl = g_nlay, hf = g_held_fr; int bad = g_badfmt, bad_vk = g_badfmt_vk; pthread_mutex_unlock(&g_mu);
     unsigned long long fr = (unsigned long long)vka_frame();
-    if (g_badfmt) snprintf(b, n, "the %s is VkFormat %d, not RGBA8", g_badfmt == 1 ? "pre-UI target" : "UI layer", g_badfmt_vk);
-    else if (!np) snprintf(b, n, "the pre-UI pass key %016llx never matched in %llu frames", (unsigned long long)g_kpre, fr);
-    else if (!nl) snprintf(b, n, "the UI composite key %016llx never matched in %llu frames", (unsigned long long)g_kcomp, fr);
+    if (bad) snprintf(b, n, "the %s is VkFormat %d, not RGBA8", bad == 1 ? "pre-UI target" : "UI layer", bad_vk);
+    else if (!np) snprintf(b, n, "the pre-UI pass key %016llx never matched in %llu frames", (unsigned long long)K->kpre, fr);
+    else if (!nl) snprintf(b, n, "the UI composite key %016llx never matched in %llu frames", (unsigned long long)K->kcomp, fr);
     else if (u && u->has_ui && (u->w != w || u->h != h)) snprintf(b, n, "it is %ux%u, the window's picture %ux%u", u->w, u->h, w, h);
     else if (!(u && u->has_ui) && hf && fr - hf <= 2) snprintf(b, n, "%s", "its snapshot slot was still read by frame generation (the present runs behind the game)");
     else snprintf(b, n, "%s", u && u->has_ui ? "the window's picture is cropped at an offset" : "no snapshot for this frame's window texture");
@@ -409,9 +413,9 @@ static void cut_passes(VkCommandBuffer cb, unsigned k, VkImageView av, VkImageVi
     VkBufferCopy bc = {OFF_RES, 0, 32}; vk.vkCmdCopyBuffer(cb, P.k[k].b, P.k[k].hb, 1, &bc);
 }
 // The motion vector stand-in and the push constants (both callers)
-static int prep(VkCommandBuffer cb, const vka_fgui_frame *u, uint32_t w, uint32_t h, int lay, int force, int dlss_change, int *cut, VkImageView *mvv, pcon *pc) {
-    *cut = g_cut && P.mv_ok; int have_mv = *cut && u && u->has_mv;
-    if (g_cut && !P.mv_ok) { VRED_ONCE("fg cut: no RG16F storage image: the cut guard is off"); }
+static int prep(VkCommandBuffer cb, const fgui_keys *K, const vka_fgui_frame *u, uint32_t w, uint32_t h, int lay, int force, int dlss_change, int *cut, VkImageView *mvv, pcon *pc) {
+    *cut = K->cut && P.mv_ok; int have_mv = *cut && u && u->has_mv;
+    if (K->cut && !P.mv_ok) { VRED_ONCE("fg cut: no RG16F storage image: the cut guard is off"); }
     *mvv = have_mv ? u->mv_v : VK_NULL_HANDLE;
     if (*cut && !have_mv) {   // a 1x1 stand-in (not read without the flag)
         if (!P.dmv.im) { if (!oimg_new(&P.dmv, 1, 1, VK_FORMAT_R16G16_SFLOAT, 0xF6400000ull)) return 0; general(cb, P.dmv.im->img); }
@@ -427,13 +431,13 @@ static int prep(VkCommandBuffer cb, const vka_fgui_frame *u, uint32_t w, uint32_
 // After the generated frames are written (and a barrier): the cut guard on A / C and the UI layer of C over each generated frame. a / c: the chain's inputs of the
 // two game frames; layer: put C's UI layer over them; force: repeat C (the input changed between pre-UI and post-UI); dlss_change: DLSS ran in one of A, C only
 int vka_fgui_post(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, const VkImageView *gen, size_t ng, uint32_t w, uint32_t h, const vka_fgui_frame *u, int layer, int force, int dlss_change, uint64_t count) {
-    keys();
+    const fgui_keys *K = keys();
     if (!ng || !post_ready()) return 0;
     k %= NK; if (!buf_ready(k, cb)) return 0;
     VkImageView av = view_of(a), cv = view_of(c);
     if (!av || !cv) { VRED_ONCE("fg ui: views of the chain's inputs: off"); return 0; }
     int lay = layer && u && u->has_ui, cut; VkImageView mvv; pcon pc;
-    if (!prep(cb, u, w, h, lay, force, dlss_change, &cut, &mvv, &pc)) return 0;
+    if (!prep(cb, K, u, w, h, lay, force, dlss_change, &cut, &mvv, &pc)) return 0;
     VkImageView lv = lay ? u->layer_v : cv;
     if (!cut) mvv = lv;
     P.k[k].ts = VKA_ENVF("DM_VK_FG_GPUTIME", 0) > 0 && ts_ready();
@@ -448,13 +452,13 @@ int vka_fgui_post(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, const Vk
 // The cut guard alone (DM_FG_CUT=repeat) for vka_fgmv.c: its decision stays in the slot's buffer (*rb at *roff: rs[0] > 0.5 = cut) for the resolve.
 // 0: no check
 int vka_fgui_cutpass(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, uint32_t w, uint32_t h, const vka_fgui_frame *u, int dlss_change, uint64_t count, VkBuffer *rb, VkDeviceSize *roff) {
-    keys();
-    if (!g_cut || !post_ready()) return 0;
+    const fgui_keys *K = keys();
+    if (!K->cut || !post_ready()) return 0;
     k %= NK; if (!buf_ready(k, cb)) return 0;
     VkImageView av = view_of(a), cv = view_of(c);
     if (!av || !cv) { VRED_ONCE("fg cut: views of the inputs: off"); return 0; }
     int cut; VkImageView mvv; pcon pc;
-    if (!prep(cb, u, w, h, 0, 0, dlss_change, &cut, &mvv, &pc) || !cut) return 0;
+    if (!prep(cb, K, u, w, h, 0, 0, dlss_change, &cut, &mvv, &pc) || !cut) return 0;
     P.k[k].ts = VKA_ENVF("DM_VK_FG_GPUTIME", 0) > 0 && ts_ready();
     if (P.k[k].ts) { P.rs(cb, P.qp, k * 5, 5); vka_barrier(cb); ts(cb, k, 0); }
     cut_passes(cb, k, av, cv, mvv, cv, cv, &pc, count);
@@ -489,24 +493,26 @@ void vka_fgui_post_done(unsigned k) {
 // Logs (DM_FG_UI_T2T_LOG): what writes the presented window texture
 void vka_fgui_note_present(uint64_t serial) { if (atomic_load(&g_win[0]) != serial) { atomic_store(&g_win[1], atomic_load(&g_win[0])); atomic_store(&g_win[0], serial); } }
 static _Atomic int g_logged;
-static int log_room(void) { keys(); int n = atomic_load(&g_logged); while (n < g_log) if (atomic_compare_exchange_weak(&g_logged, &n, n + 1)) return 1; return 0; }
+static int log_room(int max) { int n = atomic_load(&g_logged); while (n < max) if (atomic_compare_exchange_weak(&g_logged, &n, n + 1)) return 1; return 0; }
 void vka_fgui_t2t(const vka_img *s, const vka_img *d, int sx, int sy, int dx, int dy, int w, int h, uint32_t flags, const char *path) {
-    if (!g_log || !s || !d || (s->w < 1280 && d->w < 1280) || !log_room()) return;
+    const fgui_keys *K = keys();
+    if (!K->log || !s || !d || (s->w < 1280 && d->w < 1280) || !log_room(K->log)) return;
     uint64_t w0 = atomic_load(&g_win[0]), w1 = atomic_load(&g_win[1]);
     VLOG("fg ui t2t: frame %llu serial %llu (%ux%u VkFormat %d) %d,%d -> serial %llu (%ux%u VkFormat %d) %d,%d size %dx%d flags %#x %s%s", (unsigned long long)vka_frame(), (unsigned long long)s->serial, s->w, s->h, s->f.vk, sx, sy,
          (unsigned long long)d->serial, d->w, d->h, d->f.vk, dx, dy, w, h, flags, path, d->serial == w0 || d->serial == w1 ? " [into a presented window texture]" : "");
 }
 void vka_fgui_pass_begin(uint64_t c0_serial, uint32_t w, uint32_t h) {
-    if (!c0_serial) return;
-    keys(); if (!g_log && !g_on && !g_cut) return;
+    const fgui_keys *K = keys();
+    if (!c0_serial || (!K->log && !K->on && !K->cut)) return;
     uint64_t w0 = atomic_load(&g_win[0]), w1 = atomic_load(&g_win[1]);
     if (c0_serial != w0 && c0_serial != w1) return;
-    if (g_on || g_cut) win_map(c0_serial);
-    if (g_log && log_room()) VLOG("fg ui pass: frame %llu pass %ux%u into presented window texture serial %llu", (unsigned long long)vka_frame(), w, h, (unsigned long long)c0_serial);
+    if (K->on || K->cut) win_map(c0_serial);
+    if (K->log && log_room(K->log)) VLOG("fg ui pass: frame %llu pass %ux%u into presented window texture serial %llu", (unsigned long long)vka_frame(), w, h, (unsigned long long)c0_serial);
 }
 void vka_fgui_draw_log(uint64_t vkey, uint64_t fkey, uint64_t c0_serial) {
-    if (!g_log || !c0_serial) return;
+    const fgui_keys *K = keys();
+    if (!K->log || !c0_serial) return;
     uint64_t w0 = atomic_load(&g_win[0]), w1 = atomic_load(&g_win[1]);
-    if ((c0_serial == w0 || c0_serial == w1) && log_room()) VLOG("fg ui draw: frame %llu into presented window texture serial %llu: vertex %016llx fragment %016llx", (unsigned long long)vka_frame(), (unsigned long long)c0_serial, (unsigned long long)vkey, (unsigned long long)fkey);
+    if ((c0_serial == w0 || c0_serial == w1) && log_room(K->log)) VLOG("fg ui draw: frame %llu into presented window texture serial %llu: vertex %016llx fragment %016llx", (unsigned long long)vka_frame(), (unsigned long long)c0_serial, (unsigned long long)vkey, (unsigned long long)fkey);
 }
 #endif
