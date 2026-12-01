@@ -877,7 +877,10 @@ public final class PackService extends Service {
         PackEngine.setenv("SPIRV_VAL", "libSPIRV-Tools-shared.so");
         // a library without every shader is a failed step, never a finished one; with Try anyway (the player's choice, warned that parts may not show) it is written
         PackEngine.setenv("DMSH_VK_REQUIRE_ALL", j.tryAnyway() ? "0" : "1");
-        PackEngine.setenv("DMSH_VK_XLATE_J", "2");       // two translator calls at once: more threads of one process add little on the phone (android/ONDEVICE.md, The translator on the phone); the env file below can change it
+        // On the Thor, three calls or 128-shader batches showed no reliable speedup. Reset both defaults for each job;
+        // ondevice/env.txt may override them below.
+        PackEngine.setenv("DMSH_VK_XLATE_J", "2");
+        PackEngine.setenv("DMSH_VK_BATCH", "64");
         // worker interpreters (sub-interpreters of this process, each with its own GIL: the Python half no longer runs on one core), one a big or mid core, at most 4
         // (CpuCores; android/SHADERS.md#build); the library is the same for any count. J above is then the threads of all the workers together
         PackEngine.setenv("DMSH_VK_PROCS", String.valueOf(PackPolicy.workers(CpuCores.shaderWorkers(), thermal)));
@@ -1039,7 +1042,7 @@ public final class PackService extends Service {
         }
         for (String skippedFile : skipped) {
             if (skippedFile.contains("Android game decoder unavailable:") || skippedFile.contains("the game's decoder failed on")) {
-                failure = new PrepareText.Failure("The game’s decoder could not unpack some shader archives. Tap Retry. Details has the decoder error.",
+                failure = new PrepareText.Failure(Tx.s(R.string.prepare_decoder_failed),
                         skippedFile + "\n" + log, PrepareText.FIX_RETRY);
                 return "the game's shader archive decoder failed: " + skippedFile;
             }
