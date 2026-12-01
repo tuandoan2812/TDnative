@@ -542,4 +542,31 @@ if (nxFsr4Npu) {
     android.sourceSets.main.assets.srcDir(nxFsr4Out.map { it.dir('assets') })
     android.androidResources.noCompress.addAll(['spv', 'bin', 'cat', 'so'])
     tasks.named('preBuild') { dependsOn nxFsr4Jni, nxFsr4Assets }
+    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+        def t = tasks.register("injectFsr4Manifest${variant.name.capitalize()}", InjectFsr4ManifestTask)
+        variant.artifacts.use(t)
+            .wiredWithFiles({ it.mergedManifest }, { it.updatedManifest })
+            .toTransform(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+    }
+}
+
+abstract class InjectFsr4ManifestTask extends org.gradle.api.DefaultTask {
+    @org.gradle.api.tasks.InputFile
+    abstract org.gradle.api.file.RegularFileProperty getMergedManifest()
+
+    @org.gradle.api.tasks.OutputFile
+    abstract org.gradle.api.file.RegularFileProperty getUpdatedManifest()
+
+    @org.gradle.api.tasks.TaskAction
+    void run() {
+        String xml = mergedManifest.get().asFile.getText('UTF-8')
+        if (!xml.contains('libcdsprpc.so')) {
+            String patched = xml.replaceFirst(/(<application\b[^>]*>)/, '$1\n        <uses-native-library android:name="libcdsprpc.so" android:required="false" />')
+            if (patched == xml) {
+                throw new org.gradle.api.GradleException('Failed to inject libcdsprpc.so into merged manifest: <application> tag not found')
+            }
+            xml = patched
+        }
+        updatedManifest.get().asFile.setText(xml, 'UTF-8')
+    }
 }

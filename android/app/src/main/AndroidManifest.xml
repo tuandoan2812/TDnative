@@ -25,7 +25,6 @@
         android:supportsRtl="true"
         android:localeConfig="@xml/locales_config"
         android:hasFragileUserData="true">
-        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:theme="@style/Theme.Banana"
