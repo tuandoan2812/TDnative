@@ -36,7 +36,7 @@ The live lines in this section (the frame rate now) refresh twice a second while
 - **Overlay**: the master switch and one switch per item.
 
 ### Controls
-- **Controllers > Player 1** and **Motion source** per connected controller (Auto uses the controller's own or matching sibling USB IMU; live gyro rate readout lets you identify identical controllers; applies at once and saves per controller).
+- **Controllers > Player 1** chooses the first player's gamepad. Each controller's **Motion source** row opens a picker with a live gyro reading. The selection applies at once and is saved for that controller. [Players and controllers](Settings-Controls#players-and-controllers).
 - **On-screen controls**: Auto / On / Off, opacity, size, vibration on press, the log, the show / hide button, **Reset the controls**, **Edit the controls layout…**.
 - **Rumble (the game's vibration)**.
 - **Motion sensitivity**: a slider, Slower to Faster.

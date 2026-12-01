@@ -561,9 +561,14 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** `GameActivity.onResume` starts the sensors (`Native.motionStart`) only when the game has started, but `start()` can run after the first `onResume` (the readiness check holds it, `readinessHold`), so the one call that starts them was skipped and nothing started them later.
 - **Fix:** `onResume` records that the screen is resumed before it checks the start, and `hostSetup()` (run by `start()` and `attach()`) starts the sensors when it is, unless the game is paused. `nxhost_motion_start` does nothing when they already run.
 - **Found on:** [Splatoon Raiders](../../dm/games/0400380020056000/README.md) on Android, with the phone's own gyroscope. Check with `DM_MOTION_LOG=1` (the log shows the sample once a second).
-- **Open:** a controller's own gyro (a DualSense or Switch Pro on the phone) still has no source on Android; only the phone's sensors reach the game.
+- **Open at the time:** a controller's own gyro (a DualSense or Switch Pro on the phone) still has no source on Android; only the phone's sensors reach the game.
+- **Subsequent controller support:** `PadMotion` added support for a gamepad's own gyroscope and accelerometer, tested with a Bluetooth DualSense. The motion-source picker also supports sensors on a separate Android input device. [DualSense change](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/commit/7601ee9bcc14c604223111aa074b48d4e2ab25d6), [motion-source picker](../../wiki/Settings-Controls.md#players-and-controllers).
 
 ### Nintendo controllers' pitch and roll inverted (Android)
+
+The reporter used a Bluetooth Nintendo Switch Pro Controller on a Poco Pad M1. The issue contains no sensor log or retest from the reporter. [Peanuts #117](https://github.com/igawa6/peanuts-native/issues/117).
+
+Peanuts applied the half-turn to Nintendo's vendor ID, which included Joy-Cons. Banana ported that rule with the same axis convention. [Peanuts fix](https://github.com/igawa6/peanuts-native/commit/707c0a790791cadd58cc05c94825d5ea854ef578), [Banana port](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/commit/adcdff485b90303e1f6af132b38246591b6d6078).
 
 - **Symptom:** Android, a Pro Controller or Joy-Con's own gyro (`PadMotion.java`): turning it left and right (yaw) aims the right way, tilting it forward or sideways (pitch, roll) aims the opposite way.
 - **Cause:** the kernel's `hid-nintendo` reports the controller's own IMU frame (X toward the triggers, Y to the left, Z up out of the buttons; it turns the right Joy-Con to match), which is the six-axis sensor's frame turned half a turn about Z. Other controllers report the sensor's frame.

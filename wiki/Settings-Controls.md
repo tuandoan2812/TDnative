@@ -22,7 +22,11 @@ How you play: the on-screen controls, a controller, rumble, button mapping and m
 **Rumble**, **On-screen controls**, **Screen rotation** and **Controller panel** are also on each game's page (Game tab, Controls). A game's row says "As in Settings: <value>" until you pick a value for that game; **Default (Settings: <value>)** at the top of its list clears the game's own value again.
 
 ## Players and controllers
-Each connected gamepad is a player of its own. The in-game panel's **Controllers > Player 1** (shown while a gamepad is connected) picks which one is player 1, or **Automatic**; the choice is kept for every game. Each connected controller also has a **Motion source** row (**Automatic**, **Off (phone fallback)**, or an attached sensor device) so split-device USB controllers or multiple identical pads can bind the intended gyroscope and accelerometer.
+Each active gamepad controls its own player. In the in-game panel, **Controllers > Player 1** lets you choose the first player's gamepad or leave it on **Automatic**. The choice applies across games. When several controllers are connected, each **Motion source** row names the controller you are configuring.
+
+Open **Motion source** to choose which device supplies that controller's gyro and accelerometer. **Automatic** uses the controller's own sensor pair first, then looks for a single device with both sensors and matching vendor and product IDs. **Off (phone fallback)** turns off motion input from that controller. The phone's sensors can still supply player 1 when no controller is supplying fresh motion for that player.
+
+To choose a source by hand, rotate one controller and select the entry whose reading rises (°/s). If the row shows **Ambiguous - select again** after reconnecting, use the reading to choose again. The picker updates as sources connect or disconnect. Unplugging the controller whose settings you opened returns you to **Controls**.
 
 ## Rumble
 - **What it does:** the game's vibration, on the controller or on the phone when there is no controller. Per game; Settings has the default.
