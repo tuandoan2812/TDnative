@@ -114,6 +114,14 @@ def kept_library(i, e, chain):
     h = lib_header(os.path.join(e['pack'], e['shaders'])) if e.get('pack') and e.get('shaders') else None
     return bool(h and SRC.get('abi') and h['abi'] == SRC['abi'] and h['game'].upper() == i and (h['vk_chain'], chain) in KNOWN)
 
+def layer_covers(i):
+    """Whether shaders while playing builds this game's shaders, Android's rule (ShaderLibs.layerCovers): a Switch 2 title (0400…), and the builder not switched
+    off (NX_LAYER=0, or DM_VK_LAYER=0, which stops the host's requests). AppRun's order: the environment the game starts with, then the game's own
+    <title ID>.env, then settings.env. Only such a game may have a Quick pack: for any other one a pack without a shader library never gets its shaders"""
+    if not i.upper().startswith('0400'): return False
+    game, every = env_read(os.path.join(CONF, i + '.env')), env_read(os.path.join(CONF, 'settings.env'))
+    return all((os.environ[k] if k in os.environ else game.get(k, every.get(k, '1'))) != '0' for k in ('NX_LAYER', 'DM_VK_LAYER'))
+
 def layer_counts(i):
     """(built, waiting) of the game's shaders built while playing (AppRun's layer_watch.py: ~/.local/share/banananative/<ID>/temp/shader_layer)"""
     root = os.path.join(os.path.dirname(PE), i, 'temp', 'shader_layer')
@@ -349,6 +357,12 @@ class Window(QWidget):
         elif chain and e.get('chain') and e['chain'] != chain and not kept_library(i, e, chain):
             st.setText('Needs preparing again: BananaNative was updated'); st.setObjectName('todo')
             button('Prepare again', lambda: self.prepare(nup), 'primary')
+        elif not e.get('library', True) and not layer_covers(i):
+            st.setText('Needs its shaders: ' + ('shaders while playing is off' if i.startswith('0400') else 'shaders while playing does not build a Switch 1 game\'s'))
+            st.setObjectName('todo')
+            det.setText(det.text() + '<br>This pack was prepared without shaders, and nothing builds them while it plays.')
+            b = button('Build all shaders', lambda: self.prepare(nup, full=True), 'primary')
+            b.setToolTip('Prepare again with every shader (10-40 minutes)')
         elif not e.get('library', True):
             built, waiting = layer_counts(i)
             st.setText('Ready to play · shaders are built while you play'); st.setObjectName('ok')
@@ -426,6 +440,7 @@ class Window(QWidget):
             return
         if full is None: full = self.ask_full(i)
         if full is None: return
+        if not full and not layer_covers(i): full = True   # (a Quick pack only where shaders while playing builds the shaders: layer_covers)
         self.full = full
         self.busy, self.nup, self.out = i, nup, os.path.join(PACKS, i)
         self.log = os.path.join(PE, f'prepare-{i}.log'); os.makedirs(PE, exist_ok=True); os.makedirs(PACKS, exist_ok=True)
@@ -435,8 +450,8 @@ class Window(QWidget):
 
     def ask_full(self, i):
         """True: every shader first (10-40 minutes); False: the code only, shaders built while playing (a few minutes); None: cancelled"""
+        if not layer_covers(i): return True
         if os.environ.get('NX_LAUNCHER_YES') == '1': return os.environ.get('NX_PREPARE_FULL') == '1'
-        if env_read(os.path.join(CONF, i + '.env')).get('NX_LAYER', env_read(os.path.join(CONF, 'settings.env')).get('NX_LAYER')) == '0': return True
         m = QMessageBox(self); m.setWindowTitle('BananaNative'); m.setText('How should this game be prepared?')
         m.setInformativeText('Quick: the game code only, ready in a few minutes. Its shaders are built while you play: some things pop in during the first '
                              'minutes, and a little more each time you reach a new place.\n\nEverything: every shader first, 10-40 minutes, then no pop-in.')
@@ -470,17 +485,17 @@ class Window(QWidget):
         if not self.full:
             # A Quick pack has no shader library: the game's starter list (shader_first.tsv) is built now, before the first start, into the folder the host's
             # layer reads (layer_watch.py's): a game's first frames can need shaders whose work is skipped while they are missing (Star Fox on the desktop,
-            # 2026-11-17: five compute shaders missing in the first 30 s, black picture with sound for the whole run). It never fails the Prepare: what is
-            # not built now is built while playing
-            lay = os.path.join(os.path.dirname(PE), self.busy, 'temp', 'shader_layer'); tools = os.path.join(self.src, 'dm/gfx/tools')
+            # 2026-11-17: five compute shaders missing in the first 30 s, black picture with sound for the whole run). layer_watch.py --prepare builds it, with
+            # the guards of shaders while playing (memory, the folder's quota and the disk's 1 GiB, one build a game at a time). It never fails the Prepare:
+            # what is not built now is built while playing
+            lay = os.path.join(os.path.dirname(PE), self.busy, 'temp', 'shader_layer')
             first = os.path.join(self.src, 'dm/games', self.busy, 'shader_first.tsv')
-            env = (f'DOTNET_ROOT="{PE}/dotnet" XLATE="{tools}/dmsh_xlate_bin/dmsh_xlate-linux" J=4 DMSH_VK_PROCS=2 DMSH_VK_XLATE_J=4')
+            lw = os.path.join(APPDIR, 'usr/share/banananative/layer_watch.py')
             script += (f'; n={shq(self.nup)}; [ -f "{first}" ] || exit 0; echo "stage: building the shaders the game needs first (a minute or two)"; '
                        f'rf=$(awk -F"\\t" \'$1=="romfs"{{print $2; exit}}\' "{self.out}.new/pack.tsv"); case "$rf" in *:*) sr="$n:${{rf#*:}}";; *) sr="$n";; esac; '
-                       f'mp=; case "$sr" in *:*/romfs) mp="${{sr%/romfs}}/exefs/main";; esac; mkdir -p "{lay}"; cd "{tools}" && '
-                       f'( {env} "{PE}/venv/bin/python" shader_seed.py --game {self.busy} --root "{lay}" --first "{first}" --romfs "$sr" ${{mp:+--main}} ${{mp:+"$mp"}} --jobs 4 | tee /dev/stderr | '
-                       f'grep -q "^seeded [1-9]" && touch "{lay}/.seeded-{SRC.get("chain")}" && {env} "{PE}/venv/bin/python" shader_layer.py --game {self.busy} --root "{lay}" --build --batch 100000 ) '
-                       f'|| echo "stage: the first shaders were not built now: they are built while you play"; exit 0')
+                       f'mp=; case "$sr" in *:*/romfs) mp="${{sr%/romfs}}/exefs/main";; esac; '
+                       f'python3 "{lw}" --prepare --game {self.busy} --root "{lay}" --src "{self.src}" --env "{PE}" --chain "{SRC.get("chain")}" --log - '
+                       f'--seed-romfs "$sr" ${{mp:+--seed-main}} ${{mp:+"$mp"}} || echo "stage: the first shaders were not built now: they are built while you play"; exit 0')
         open(self.log, 'w').close(); self.start(script.replace('"$0"', shq(self.nup)), self.pack_done)
 
     def output(self):

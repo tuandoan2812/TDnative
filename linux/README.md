@@ -226,17 +226,20 @@ with no swap and 12 GB or less, texture cache evictions on a 3 ms budget a frame
 (`NX_GAMESCOPE_WSI=1` keeps it).
 
 Shaders while playing (as on Android since 0.3.40, `android/SHADERS.md` "Shaders the library lacks"): **Prepare** asks **Quick** (the
-game code only, a few minutes: `linux-pack.sh … --no-shaders`) or **Everything** (every shader first, 10-40 minutes). The host writes
+game code only, a few minutes: `linux-pack.sh … --no-shaders`) or **Everything** (every shader first, 10-40 minutes). Quick is offered only for a game
+the builder covers, Android's rule (`ShaderLibs.layerCovers`): a Switch 2 title (`0400…`) with shaders while playing on (no `NX_LAYER=0` or
+`DM_VK_LAYER=0` in the environment, the game's options or Settings); any other game is prepared with every shader, and a pack of it without a
+library is shown as needing its shaders, not as ready. The host writes
 a request for every shader its pack lacks into `~/.local/share/banananative/<title ID>/temp/shader_layer/req` (`DM_VK_LAYER`) and
 maps the layer library a build makes there; `layer_watch.py`, started by AppRun beside the host, runs `dm/gfx/tools/shader_layer.py`
 on them while the game runs (one worker, nice 19, idle I/O class) and ends with the game (a batch in hand is stopped; its results
 carry to the next build). A Quick Prepare also builds the game's starter list (`dm/games/<id>/shader_first.tsv`, `shader_seed.py` from the game file,
-then `shader_layer.py`) before the game is ready: a game's first frames can need shaders whose work is skipped while they are
+then `shader_layer.py`, both through `layer_watch.py --prepare`, under the same guards as while playing) before the game is ready: a game's first frames can need shaders whose work is skipped while they are
 missing (Star Fox from the desktop, before this: five compute shaders missing in the first 30 s, then a black picture with sound for
 the whole run). A pack with no library that has no starter shaders yet (one made elsewhere) gets them at its first start. Until a shader is built, what uses it is not drawn: things pop in
 during the first minutes, and a little at each new place. Guards: a batch starts only with 500 MiB available (`NX_LAYER_MIN_MB`),
 a running one stops below 250 (`NX_LAYER_STOP_MB`), the folder stays under 2 GiB (`NX_LAYER_MAX_MB`) and the disk keeps 1 GiB
-free; one build at a time per game. It needs pack tools of this AppImage's shader version (Prepare downloads them once; after an update, the earlier AppImage's
+free; one build at a time per game. At Prepare a guard that stops the starter list never fails the Prepare: what is left is built while playing. It needs pack tools of this AppImage's shader version (Prepare downloads them once; after an update, the earlier AppImage's
 tools serve while the shader version is the same). `NX_LAYER=0` (Settings ›
 Shaders while playing) turns it off. The game window says how many shaders were built and offers **Build all shaders** (Prepare
 with every shader) and **Prepare again (Quick)**. Measured on the Odin 2 (Mario Kart World 1.8.0, 2026-11-17, headless attract mode, 6 min after a Quick Prepare of 76 s): the starter list's

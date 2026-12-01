@@ -355,7 +355,9 @@ if [ -t 1 ] && [ "${NX_LOG_TTY:-0}" = 1 ]; then HOME="$DATA/home" "$HOST" "$PACK
 child=$!
 # The layer builder needs this AppImage's pack tools (downloaded once by Prepare: ~/.local/share/banananative/packer/src-<commit>, venv, dotnet). A pack
 # with no shader library (a quick Prepare) has the game's starter list written as requests first, from its game file
-if [ "${NX_LAYER:-1}" != 0 ] && [ "${DM_VK_LAYER:-1}" != 0 ]; then
+# (Switch 2 titles only, 0400…: the layer builds no Switch 1 shaders, as on Android, ShaderLibs.layerCovers; launcher.py layer_covers)
+case "$ID" in 0400*) LCOV=1 ;; *) LCOV=0 ;; esac
+if [ "$LCOV" = 1 ] && [ "${NX_LAYER:-1}" != 0 ] && [ "${DM_VK_LAYER:-1}" != 0 ]; then
   sc=$(awk '$1=="commit"{print $2}' "$APPDIR/usr/share/banananative/source" 2>/dev/null); ch=$(awk '$1=="chain"{print $2}' "$APPDIR/usr/share/banananative/source" 2>/dev/null)
   PE="${XDG_DATA_HOME:-$HOME/.local/share}/banananative/packer"; LSRC="$PE/src-$(echo "$sc" | cut -c1-12)"
   # (not downloaded for this AppImage yet, after an update: the tools of another commit with the same shader chain build the same shaders)
