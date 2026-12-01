@@ -29,6 +29,7 @@
 #include "vk_android.h"
 #include "vka_fgmv_spv.h"
 #include "vka_gensnap.h"
+#include "vka_fgpin.h"
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -293,6 +294,9 @@ int vka_fgmv_engine(void) { return keys()->want && ready(); }
 // ---------- The op side: one pass at each DLSS op (the recording thread) ----------
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { opset s; uint64_t frame, n; float sc[2], jit[2]; uint32_t flags, reset; int ok; } O[NO];   // (flags, jitter, reset: the op record's, kept with its data)
+// The op slots a frame generation submission reads (vka_fgpin.h, ring 0 here; under g_mu): not rewritten or regrown until its fence is done (vka_fgmv_unpin)
+static fgp_state g_opin; static _Atomic unsigned g_nopin;
+_Static_assert(NO <= FGP_SLOTS, "the op ring's slots in vka_fgpin.h");
 // Op images outgrown by a larger render size: freed by the present thread once no frame can read them (op_reap)
 static struct { opset s; uint64_t n; } Rt[2 * NO]; static int g_nrt;
 // The last op record's outcome (the status reason of "no motion data"): 0 its pass ran, else OPW_*
@@ -338,7 +342,11 @@ void vka_fgmv_op(VkCommandBuffer cb, const p_dlss *o) {
     if (w * h > 1u << 23) { op_refuse(OPW_SIZE, o->flags, "render size %ux%u is over 2^%d texels (the splat key's index)", w, h, 23); return; }
     VkImageView zv = vka_view(z, z->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1, NULL), mvv = vka_view(m, m->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, NULL);
     if (!zv || !mvv) return;
-    pthread_mutex_lock(&g_mu); unsigned k = (unsigned)(g_on % NO); O[k].ok = 0; pthread_mutex_unlock(&g_mu);
+    pthread_mutex_lock(&g_mu); unsigned k = (unsigned)(g_on % NO); int free_ = fgp_may_write(&g_opin, 0, k); uint64_t held = g_opin.held[0]; if (free_) O[k].ok = 0; pthread_mutex_unlock(&g_mu);
+    if (!free_) {   // (a slot frame generation still reads: no op pass this frame; logged the 1st, 2nd, 4th ... time)
+        if (!(held & (held - 1))) VLOG("fg mv: op slot %u still read by frame generation: no op pass this frame (%llu so far; the present runs behind the game)", k, (unsigned long long)held);
+        return;
+    }
     static uint32_t capw, caph;   // the largest render size seen: every slot's images grow to it and are reused below it (the w x h corner)
     if (w > capw) capw = w;
     if (h > caph) caph = h;
@@ -397,13 +405,21 @@ static void op_reap(void) {   // the present thread: outgrown op images that no 
     for (int i = 0; i < n; i++) opset_free(&f[i]);
     VLOG("fg mv: %d outgrown op image set(s) freed", n);
 }
-static int op_get(uint64_t q, opset **s, float *sc) {   // the present thread: a slot not yet given to a newer frame (not the two oldest: the recording thread runs ahead)
+// The present thread: a slot not yet given to a newer frame (not the two oldest: the recording thread runs ahead), pinned for command slot fk until its fence
+static int op_get(unsigned fk, uint64_t q, opset **s, float *sc) {
     int ok = 0;
     pthread_mutex_lock(&g_mu);
-    if (q && q + NO > g_on + 2) { unsigned k = (unsigned)((q - 1) % NO); if (O[k].n == q - 1 && O[k].ok) { *s = &O[k].s; sc[0] = O[k].sc[0]; sc[1] = O[k].sc[1]; ok = 1; } }
+    if (q && q + NO > g_on + 2) { unsigned k = (unsigned)((q - 1) % NO); if (O[k].n == q - 1 && O[k].ok && fgp_pin(&g_opin, fk, 0, k)) { *s = &O[k].s; sc[0] = O[k].sc[0]; sc[1] = O[k].sc[1]; ok = 1; } }
+    atomic_store(&g_nopin, fgp_pinned(&g_opin));
     pthread_mutex_unlock(&g_mu);
     return ok;
 }
+// Command slot fk's submission is done (or never went to the queue): the op slots it read may be rewritten. all: every pin (after the queue went idle)
+void vka_fgmv_unpin(unsigned fk, int all) {
+    pthread_mutex_lock(&g_mu); unsigned n = all ? fgp_unpin_all(&g_opin) : fgp_unpin(&g_opin, fk); atomic_store(&g_nopin, fgp_pinned(&g_opin)); pthread_mutex_unlock(&g_mu);
+    if (all && n) VRED("fg mv: %u op slot pin(s) still held when the engine stopped: released", n);
+}
+unsigned vka_fgmv_pinned(void) { return atomic_load_explicit(&g_nopin, memory_order_relaxed); }
 
 // ---------- The present side ----------
 static struct {
@@ -436,7 +452,8 @@ void vka_fgmv_teardown(void) {
     memset(M.dr, 0, sizeof M.dr);
     img_free(&M.swh); img_free(&M.swq); img_free(&M.s1);
     M.w = M.h = M.rw = M.rh = 0;
-    vka_fgui_post_reset();
+    vka_fgui_post_reset();   // (the done submissions' pins first, vka_fg_unpin_done; then any left)
+    vka_fgmv_unpin(0, 1);
     VLOG("fg mv: present-side images freed");
 }
 // The inputs and outputs at display size w x h (the present thread); 0 on failure
@@ -681,7 +698,7 @@ int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, cons
     k %= NKS;
     opset *A = NULL, *C = NULL; float sa[2], sc[2] = {1, 1};
     op_reap();
-    int haveA = op_get(opq_a, &A, sa), haveC = u && op_get(u->op_q, &C, sc);
+    int haveA = op_get(k, opq_a, &A, sa), haveC = u && op_get(k, u->op_q, &C, sc);
     VkImageView av = VK_NULL_HANDLE, cv = VK_NULL_HANDLE;
     VkImage ai = in_of(k, count - 1, 2, &av), ci = in_of(k, count, 1, &cv);   // (A is game frame count - 1; its snapshot: one more free slot than C's, which vka_fgui_take checked just now)
     int why = !haveA || !haveC ? 1 : !use_pre || !pre_a || !ai ? 2 : force ? 3 : A->w != C->w || A->h != C->h || A->cw != C->cw || A->ch != C->ch ? 4 : 0;
@@ -733,7 +750,7 @@ int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, cons
 // After the slot's fence (vka_framegen.c): its timing
 void vka_fgmv_done(unsigned k) {
     const fgmv_keys Kv = *keys(), *K = &Kv;
-    k %= NKS;
+    k %= NKS; vka_fgmv_unpin(k, 0);   // (its op slots, if the fence poll has not released them yet)
     if (M.uis[k] && M.hmap) {   // the UI flow's counters of that pair
         const uint32_t *c = M.hmap + k * UI_NCNT; M.uis[k] = 0;
         uint32_t mv = c[UC_ON] ? c[UC_NM] : 0; M.un++; M.umv += mv > 0; M.usum += mv; if (mv > M.umax) M.umax = mv; M.ugr += c[UC_ON] ? c[UC_MOVG] : 0;
