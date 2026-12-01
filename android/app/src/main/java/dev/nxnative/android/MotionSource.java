@@ -5,9 +5,9 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * Pure-Java motion-source selection for Android controllers (issue #676). Resolves which InputDevice supplies the gyroscope and accelerometer for a button
- * controller: same-device sensors or a unique same-VID/PID sibling interface (wired USB Switch Pro Controller) in Auto, an explicit per-controller choice, or Off.
- * Detects ambiguity when multiple connected sensor devices match a saved descriptor or sibling VID/PID.
+ * Selects the InputDevice that supplies a controller's gyroscope and accelerometer.
+ * Auto uses the controller's own sensors first, then a unique sensor device with matching vendor and product IDs.
+ * An explicit selection uses the saved descriptor. Multiple matches are ambiguous.
  */
 final class MotionSource {
     private MotionSource() {}
@@ -112,6 +112,19 @@ final class MotionSource {
         }
         out.sort(Comparator.comparing((Device d) -> !d.external).thenComparing(d -> d.name).thenComparingInt(d -> d.id));
         return out;
+    }
+
+    enum PickerChange { KEEP, REFRESH, CLOSE }
+
+    /** Compare the displayed choices in order. Android can replace a device snapshot while its row stays the same. */
+    static PickerChange pickerChange(boolean ownerPresent, List<Device> shown, List<Device> current) {
+        if (!ownerPresent) return PickerChange.CLOSE;
+        if (shown.size() != current.size()) return PickerChange.REFRESH;
+        for (int i = 0; i < current.size(); i++) {
+            Device a = shown.get(i), b = current.get(i);
+            if (a.id != b.id || !a.key.equals(b.key) || !a.name.equals(b.name)) return PickerChange.REFRESH;
+        }
+        return PickerChange.KEEP;
     }
 
     /** Finds a connected device by Android InputDevice id, or null. */

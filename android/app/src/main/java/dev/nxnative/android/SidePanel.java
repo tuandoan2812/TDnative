@@ -25,6 +25,10 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * The in-game menu: one drawer from the left over the running game, which goes on behind it, as Eden's in-game drawer. Its left column is a pinned side menu (buildMenu): the
  * game's name and GPU driver over Pause (Resume while the game is paused), the four sections (TAB_NAMES: Performance, Display, Controls, General), and Stop. Picking a section
@@ -166,6 +170,7 @@ final class SidePanel extends FrameLayout {
     /** The drawer slides out: back to the game */
     void close() {
         if (!isOpen()) return;
+        if (motionPicker != null) motionPicker.dismiss();
         open = menuOpen = false;
         adjusting = null;
         heldDir = stickHeld = PadPanel.NONE;
@@ -174,6 +179,11 @@ final class SidePanel extends FrameLayout {
         drawer.animate().cancel();
         drawer.animate().translationX(-drawer.getWidth()).setDuration(150)
                 .withEndAction(() -> { if (!menuOpen) { sheet.setVisibility(GONE); drawer.setVisibility(GONE); setVisibility(GONE); } }).start();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (motionPicker != null) motionPicker.dismiss();
+        super.onDetachedFromWindow();
     }
 
     /** The menu (Back, a controller's Home): the drawer slides in with no section, or a section that showed goes back to it */
@@ -1202,12 +1212,26 @@ final class SidePanel extends FrameLayout {
         return map;
     }
 
-    private AlertDialog controllerDialog;
+    private AlertDialog playerDialog;
+    private MotionPicker motionPicker;
+    private List<MotionSource.Device> shownSources = java.util.Collections.emptyList();
 
-    /** Rebuild the controller list after a hotplug. An open picker holds the old device IDs. */
-    void controllersChanged() {
-        if (!open || tab != TAB_CONTROLS) return;
-        if (controllerDialog != null && controllerDialog.isShowing()) controllerDialog.dismiss();
+    void controllersChanged(boolean padsChanged) {
+        if (!open || tab != TAB_CONTROLS || !(act instanceof GameActivity)) return;
+        GameActivity ga = (GameActivity) act;
+        List<MotionSource.Device> sources = ga.motionSources();
+        boolean ownerPresent = motionPicker == null || ga.hasGamepad(motionPicker.pad.id);
+        MotionSource.PickerChange change = MotionSource.pickerChange(ownerPresent, shownSources, sources);
+        if (!padsChanged && change == MotionSource.PickerChange.KEEP) return;
+        shownSources = sources;
+        if (padsChanged && playerDialog != null) playerDialog.dismiss();
+        if (motionPicker != null) {
+            if (change == MotionSource.PickerChange.CLOSE) motionPicker.dismiss();
+            else {
+                if (padsChanged) motionPicker.setTitle(padsTitle(ga, motionPicker.pad));
+                if (change == MotionSource.PickerChange.REFRESH) motionPicker.showSources(sources);
+            }
+        }
         View focus = box.findFocus();
         restyle(focus == null ? 0 : focus.getId());
     }
@@ -1220,6 +1244,7 @@ final class SidePanel extends FrameLayout {
         if (!(act instanceof GameActivity)) return;
         GameActivity ga = (GameActivity) act;
         java.util.List<PadOrder.Pad> pads = ga.gamepads();
+        if (motionPicker == null) shownSources = ga.motionSources();
         if (pads.isEmpty()) return;
         head(Tx.s(R.string.game_controllers));
         PadOrder.Pad one = ga.playerOne();
@@ -1230,12 +1255,12 @@ final class SidePanel extends FrameLayout {
             names[0] = Tx.s(R.string.game_automatic);
             int checked = 0;
             for (int i = 0; i < pads.size(); i++) { names[i + 1] = pads.get(i).name; if (!chosen.isEmpty() && chosen.equals(pads.get(i).key)) checked = i + 1; }
-            controllerDialog = padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
+            playerDialog = padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
                 ga.choosePlayerOne(w == 0 ? "" : pads.get(w - 1).key);
                 d.dismiss();
                 restyle(ID_ONE);
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
-            controllerDialog.setOnDismissListener(d -> { if (d == controllerDialog) controllerDialog = null; });
+            playerDialog.setOnDismissListener(d -> { if (d == playerDialog) playerDialog = null; });
         });
         motionSourceRows(ga, pads);
     }
@@ -1248,7 +1273,12 @@ final class SidePanel extends FrameLayout {
             String label = limit == 1 ? Tx.s(R.string.game_motion_source) : Tx.s(R.string.game_motion_source_for, pad.name);
             String value = motionSourceSummary(ga, pad);
             Button b = row(rowId, label, value);
-            b.setOnClickListener(v -> openMotionPicker(ga, pad, rowId));
+            b.setOnClickListener(v -> {
+                if (!ga.hasGamepad(pad.id)) return;
+                motionPicker = new MotionPicker(ga, pad);
+                motionPicker.show();
+                padDialog(motionPicker);
+            });
         }
     }
 
@@ -1265,115 +1295,125 @@ final class SidePanel extends FrameLayout {
         return sensorName != null ? sensorName : Tx.s(R.string.game_motion_source_disconnected);
     }
 
-    private static final class MotionPickerState {
-        final java.util.List<TextView> meters;
-        final float[] rates;
-        final int[] lastDeg;
-        final java.util.List<SensorManager> sms;
-        final java.util.List<SensorEventListener> listeners;
+    private final class MotionPicker extends AlertDialog implements Runnable {
+        final GameActivity ga;
+        final PadOrder.Pad pad;
+        final LinearLayout options;
+        final float dp;
+        final Map<Integer, MotionMeter> meters = new HashMap<>();
+        int polls;
 
-        MotionPickerState(int cap) {
-            this.meters = new java.util.ArrayList<>(cap);
-            this.rates = new float[cap];
-            this.lastDeg = new int[cap];
-            this.sms = new java.util.ArrayList<>(cap);
-            this.listeners = new java.util.ArrayList<>(cap);
+        MotionPicker(GameActivity ga, PadOrder.Pad pad) {
+            super(ga);
+            this.ga = ga;
+            this.pad = pad;
+            dp = getResources().getDisplayMetrics().density;
+            setTitle(padsTitle(ga, pad));
+            LinearLayout list = new LinearLayout(ga);
+            list.setOrientation(LinearLayout.VERTICAL);
+            int inset = Math.round(16 * dp);
+            list.setPadding(inset, Math.round(8 * dp), inset, inset);
+            TextView hint = new TextView(ga);
+            hint.setText(Tx.s(R.string.game_motion_source_hint));
+            hint.setTextColor(Color.LTGRAY);
+            hint.setTextSize(12);
+            hint.setPadding(0, 0, 0, Math.round(10 * dp));
+            list.addView(hint);
+            options = new LinearLayout(ga);
+            options.setOrientation(LinearLayout.VERTICAL);
+            list.addView(options);
+            ScrollView scroll = new ScrollView(ga);
+            scroll.addView(list);
+            setView(scroll);
+            setButton(BUTTON_NEGATIVE, Tx.s(R.string.common_cancel), (d, w) -> dismiss());
         }
-    }
 
-    private void openMotionPicker(GameActivity ga, PadOrder.Pad pad, int rowId) {
-        java.util.List<MotionSource.Device> sources = ga.motionSources();
-        float dp = getResources().getDisplayMetrics().density;
-
-        LinearLayout list = new LinearLayout(act);
-        list.setOrientation(LinearLayout.VERTICAL);
-        int padPx = Math.round(16 * dp);
-        list.setPadding(padPx, Math.round(8 * dp), padPx, padPx);
-
-        TextView hint = new TextView(act);
-        hint.setText(Tx.s(R.string.game_motion_source_hint));
-        hint.setTextColor(Color.LTGRAY);
-        hint.setTextSize(12);
-        hint.setPadding(0, 0, 0, Math.round(10 * dp));
-        list.addView(hint);
-
-        ScrollView sc = new ScrollView(act);
-        sc.addView(list);
-        AlertDialog dialog = new AlertDialog.Builder(act).setTitle(padsTitle(ga, pad)).setView(sc)
-                .setNegativeButton(Tx.s(R.string.common_cancel), null).create();
-
-        MotionPickerState state = populateMotionOptions(ga, pad, rowId, list, dialog, sources, dp);
-        controllerDialog = padDialog(dialog);
-        dialog.show();
-        startMotionPoll(dialog, state);
-    }
-
-    private MotionPickerState populateMotionOptions(GameActivity ga, PadOrder.Pad pad, int rowId, LinearLayout list,
-            AlertDialog dialog, java.util.List<MotionSource.Device> sources, float dp) {
-        String saved = Prefs.motionSource(act, pad.key);
-        MotionSource.Resolution current = ga.motionResolution(pad);
-        addMotionOption(list, Tx.s(R.string.game_automatic), null, saved.isEmpty(), dp, () -> {
-            ga.chooseMotionSource(pad.id, pad.key, MotionSource.AUTO, MotionSource.NO_DEVICE);
-            dialog.dismiss();
-            restyle(rowId);
-        });
-        addMotionOption(list, Tx.s(R.string.game_motion_source_off), null, MotionSource.NONE.equals(saved), dp, () -> {
-            ga.chooseMotionSource(pad.id, pad.key, MotionSource.NONE, MotionSource.NO_DEVICE);
-            dialog.dismiss();
-            restyle(rowId);
-        });
-
-        int cap = Math.min(sources.size(), MotionSource.MAX_DEVICES);
-        MotionPickerState state = new MotionPickerState(cap);
-        for (int i = 0; i < cap; i++) {
-            MotionSource.Device src = sources.get(i);
-            boolean picked = !saved.isEmpty() && !MotionSource.NONE.equals(saved) && current.sensorId == src.id;
-            TextView meter = addMotionOption(list, src.name, "0 °/s", picked, dp, () -> {
-                ga.chooseMotionSource(pad.id, pad.key, src.key, src.id);
-                dialog.dismiss();
-                restyle(rowId);
-            });
-            state.meters.add(meter);
-            registerMeter(src.id, i, state.rates, state.sms, state.listeners);
+        @Override protected void onStart() {
+            super.onStart();
+            polls = 0;
+            showSources(ga.motionSources());
+            if (!postDelayed(this, 100)) stopPolling();
         }
-        return state;
-    }
 
-    private void startMotionPoll(AlertDialog dialog, MotionPickerState state) {
-        Runnable poll = new Runnable() {
-            private int polls;
-            @Override public void run() {
-                if (!dialog.isShowing() || polls++ >= MAX_PICKER_POLLS) return;
-                int limit = Math.min(state.meters.size(), MotionSource.MAX_DEVICES);
-                for (int i = 0; i < limit; i++) {
-                    int deg = Math.round(state.rates[i]);
-                    if (deg != state.lastDeg[i]) {
-                        state.meters.get(i).setText(deg + " °/s");
-                        state.lastDeg[i] = deg;
-                    }
-                    state.rates[i] *= 0.65f;
-                }
-                if (!postDelayed(this, 100)) unregisterMotionListeners(state);
+        void showSources(List<MotionSource.Device> sources) {
+            shownSources = sources;
+            View focus = options.findFocus();
+            Object tag = focus == null ? null : focus.getTag();
+            options.removeAllViews();
+            populateMotionOptions(sources);
+            if (tag != null) {
+                View row = options.findViewWithTag(tag);
+                if (row == null) row = options.findViewWithTag(MotionSource.AUTO);
+                row.requestFocus();
             }
-        };
-        dialog.setOnDismissListener(d -> {
-            if (controllerDialog == dialog) controllerDialog = null;
-            removeCallbacks(poll);
-            unregisterMotionListeners(state);
-        });
-        if (!postDelayed(poll, 100)) unregisterMotionListeners(state);
-    }
+        }
 
-    private static void unregisterMotionListeners(MotionPickerState state) {
-        int limit = Math.min(state.sms.size(), MotionSource.MAX_DEVICES);
-        for (int i = 0; i < limit; i++) state.sms.get(i).unregisterListener(state.listeners.get(i));
+        private void populateMotionOptions(List<MotionSource.Device> sources) {
+            String saved = Prefs.motionSource(act, pad.key);
+            MotionSource.Resolution current = ga.motionResolution(pad);
+            addMotionOption(options, MotionSource.AUTO, Tx.s(R.string.game_automatic), null, saved.isEmpty(), dp,
+                    () -> choose(MotionSource.AUTO, MotionSource.NO_DEVICE));
+            addMotionOption(options, MotionSource.NONE, Tx.s(R.string.game_motion_source_off), null, MotionSource.NONE.equals(saved), dp,
+                    () -> choose(MotionSource.NONE, MotionSource.NO_DEVICE));
+
+            int cap = Math.min(sources.size(), MotionSource.MAX_DEVICES);
+            Map<Integer, MotionMeter> previous = new HashMap<>(meters);
+            meters.clear();
+            for (int i = 0; i < cap; i++) {
+                MotionSource.Device src = sources.get(i);
+                boolean picked = !saved.isEmpty() && !MotionSource.NONE.equals(saved) && current.sensorId == src.id;
+                MotionMeter meter = previous.remove(src.id);
+                if (meter == null || !src.key.equals(meter.key)) {
+                    if (meter != null) meter.stop();
+                    meter = new MotionMeter(src, polls < MAX_PICKER_POLLS);
+                }
+                meter.text = addMotionOption(options, src.id, src.name, meter.lastDeg + " °/s", picked, dp, () -> choose(src.key, src.id));
+                meters.put(src.id, meter);
+            }
+            for (MotionMeter retired : previous.values()) retired.stop();
+        }
+
+        void choose(String key, int sourceId) {
+            if (!ga.hasGamepad(pad.id)) { dismiss(); return; }
+            if (sourceId >= 0) {
+                List<MotionSource.Device> sources = ga.motionSources();
+                MotionSource.Device source = MotionSource.byId(sources, sourceId);
+                if (source == null || !source.key.equals(key)) { showSources(sources); return; }
+            }
+            ga.chooseMotionSource(pad.id, pad.key, key, sourceId);
+            dismiss();
+            // A different controller may have left while this dialog was open.
+            List<PadOrder.Pad> pads = ga.gamepads();
+            for (int i = 0; i < pads.size(); i++) {
+                if (pads.get(i).id == pad.id) { restyle(ID_MOTION + i); break; }
+            }
+        }
+
+        @Override public void run() {
+            if (!isShowing()) return;
+            for (MotionMeter meter : meters.values()) meter.draw();
+            if (++polls >= MAX_PICKER_POLLS || !postDelayed(this, 100)) stopPolling();
+        }
+
+        private void stopPolling() {
+            polls = MAX_PICKER_POLLS;
+            for (MotionMeter meter : meters.values()) meter.stop();
+        }
+
+        @Override protected void onStop() {
+            removeCallbacks(this);
+            stopPolling();
+            meters.clear();
+            if (motionPicker == this) motionPicker = null;
+            super.onStop();
+        }
     }
 
     private String padsTitle(GameActivity ga, PadOrder.Pad pad) {
         return ga.gamepads().size() <= 1 ? Tx.s(R.string.game_motion_source) : Tx.s(R.string.game_motion_source_for, pad.name);
     }
 
-    private TextView addMotionOption(LinearLayout parent, String label, String initialMeter, boolean checked, float dp, Runnable onPick) {
+    private TextView addMotionOption(LinearLayout parent, Object tag, String label, String initialMeter, boolean checked, float dp, Runnable onPick) {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1397,28 +1437,43 @@ final class SidePanel extends FrameLayout {
             meter.setTypeface(Typeface.MONOSPACE);
             row.addView(meter);
         }
+        row.setTag(tag);
         row.setOnClickListener(v -> onPick.run());
         parent.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return meter;
     }
 
-    private static void registerMeter(int deviceId, int idx, float[] rates, java.util.List<SensorManager> sms,
-            java.util.List<SensorEventListener> listeners) {
-        InputDevice d = InputDevice.getDevice(deviceId);
-        if (d == null) return;
-        SensorManager sm = d.getSensorManager();
-        Sensor gyro = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        if (sm == null || gyro == null) return;
-        SensorEventListener l = new SensorEventListener() {
-            @Override public void onSensorChanged(SensorEvent e) {
-                float deg = (float) Math.toDegrees(Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]));
-                if (deg > rates[idx]) rates[idx] = deg;
-            }
-            @Override public void onAccuracyChanged(Sensor s, int acc) {}
-        };
-        if (sm.registerListener(l, gyro, SensorManager.SENSOR_DELAY_UI)) {
-            sms.add(sm);
-            listeners.add(l);
+    private static final class MotionMeter implements SensorEventListener {
+        final String key;
+        TextView text;
+        SensorManager manager;
+        float peak;
+        int lastDeg;
+
+        MotionMeter(MotionSource.Device source, boolean listen) {
+            key = source.key;
+            if (!listen) return;
+            InputDevice d = InputDevice.getDevice(source.id);
+            SensorManager sm = d == null ? null : d.getSensorManager();
+            Sensor gyro = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+            if (gyro != null && sm.registerListener(this, gyro, SensorManager.SENSOR_DELAY_UI)) manager = sm;
+        }
+
+        @Override public void onSensorChanged(SensorEvent e) {
+            float[] w = e.values;
+            float deg = (float) Math.toDegrees(Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
+            if (deg > peak) peak = deg;
+        }
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) {}
+
+        void draw() {
+            int deg = Math.round(peak);
+            if (lastDeg != deg) { text.setText(deg + " °/s"); lastDeg = deg; }
+            peak *= 0.65f;
+        }
+
+        void stop() {
+            if (manager != null) { manager.unregisterListener(this); manager = null; }
         }
     }
 

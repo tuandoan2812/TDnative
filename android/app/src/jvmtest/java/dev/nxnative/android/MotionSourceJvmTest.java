@@ -14,6 +14,23 @@ public final class MotionSourceJvmTest {
         if (!cond) throw new AssertionError(what);
     }
 
+    private static void testPickerHotplug() {
+        MotionSource.Device imu = new MotionSource.Device(12, "imu", "Motion sensor", 0, 0, true, true);
+        MotionSource.Device keyboard = new MotionSource.Device(20, "kbd", "Keyboard", 0, 0, true, false);
+        List<MotionSource.Device> empty = Collections.emptyList();
+        List<MotionSource.Device> plugged = MotionSource.candidates(Arrays.asList(imu, keyboard));
+        check(MotionSource.pickerChange(true, empty, plugged) == MotionSource.PickerChange.REFRESH, "sensor-only device arrives");
+        check(MotionSource.pickerChange(true, plugged, empty) == MotionSource.PickerChange.REFRESH, "sensor leaves, picker owner stays");
+        MotionSource.Device snapshot = new MotionSource.Device(imu.id, imu.key, imu.name, imu.vendor, imu.product, true, true);
+        List<MotionSource.Device> afterKeyboard = MotionSource.candidates(Collections.singletonList(snapshot));
+        check(MotionSource.pickerChange(true, plugged, afterKeyboard) == MotionSource.PickerChange.KEEP, "unrelated keyboard removed");
+        check(MotionSource.pickerChange(false, plugged, afterKeyboard) == MotionSource.PickerChange.CLOSE, "owner loses buttons, IMU survives");
+        check(MotionSource.pickerChange(false, plugged, empty) == MotionSource.PickerChange.CLOSE, "owner and IMU removed together");
+        MotionSource.Device replugged = new MotionSource.Device(25, imu.key, imu.name, imu.vendor, imu.product, true, true);
+        check(MotionSource.pickerChange(true, plugged, Collections.singletonList(replugged)) == MotionSource.PickerChange.REFRESH,
+                "same name and descriptor with a new device ID needs a new meter");
+    }
+
     private static void testDeviceCapBound() {
         List<MotionSource.Device> capped = new ArrayList<>();
         for (int i = 0; i < MotionSource.MAX_DEVICES; i++) {
@@ -34,6 +51,7 @@ public final class MotionSourceJvmTest {
         assert (ea = true);
         check(ea, "JVM assertions (-ea) must be enabled");
         testDeviceCapBound();
+        testPickerHotplug();
         // 1. Standard controller with its own gyro/accel uses itself in Auto.
         MotionSource.Device btPro = new MotionSource.Device(10, "bt-pro-1", "Pro Controller", 0x057e, 0x2009, true, true);
         MotionSource.Resolution r1 = MotionSource.resolve(btPro, Collections.singletonList(btPro), MotionSource.AUTO);
