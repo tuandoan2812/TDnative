@@ -16,6 +16,8 @@ The Android port runs the game's shaders as SPIR-V on Vulkan 1.3 (first device: 
 
 ## Build
 
+For a bundled profile whose shader map names runtime GLSLC outputs, Prepare checks for complete captures for the dump's main build. When they are missing, it boots the rewritten code in a separate process with scratch saves and muted audio for up to 30 seconds. The scanner reads the captured outputs before translation. An incomplete collection is recorded in `glslc-capture.log` and the normal shader coverage checks still apply. Normal gameplay also collects outputs for that build.
+
 ```sh
 DM_GAME=040074A01BF12000 python3 dm/gfx/tools/vk_android_build.py --target vulkan <package dir> <output cache dir> [key...]
 python3 dm/gfx/tools/vk_android_build.py --check <output cache dir>/v-<V>/dmsh_vk.lib    # read it back, spirv-val every module

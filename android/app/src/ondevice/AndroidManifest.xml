@@ -26,5 +26,9 @@
             android:name=".PackDecoderService"
             android:exported="false"
             android:process=":pack_decoder" />
+        <service
+            android:name=".PackCaptureService"
+            android:exported="false"
+            android:process=":pack_capture" />
     </application>
 </manifest>

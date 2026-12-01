@@ -1067,6 +1067,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             skipStart();
             prepareStart();   // the compiling-shaders screen (PrepareScreen)
             layerStart();
+            String mainBuild = pack.builds.stream().filter(row -> row.startsWith("main=")).findFirst().orElse("main=").substring(5);
+            File runtimeShaders = GlslcCaptures.folder(getFilesDir(), progId, mainBuild);
+            if (runtimeShaders != null && (runtimeShaders.isDirectory() || runtimeShaders.mkdirs())) {
+                env.add("DM_GLSLC_CAPTURE=" + runtimeShaders.getPath());
+            }
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
             env.addAll(user);

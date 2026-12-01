@@ -843,6 +843,9 @@ public final class PackService extends Service {
         // a profile with a selected set: the split keeps the code of only those shaders (and their pixel shaders), as the shaders step builds only them; a full
         // package of Pokopia held 4.3 GB and its scan ran out of memory (docs/reference/memory.md, A shader split that keeps every shader's code in memory)
         PackEngine.setenv("DM_SPLIT_SELECTED", s.equals("split") && selection(j) != null ? "1" : "0");
+        File capture = s.equals("split") ? GlslcCaptures.folder(getFilesDir(), j.titleId(), DumpLayout.mainBuild(dump, j.version())) : null;
+        PackEngine.setenv("DM_GLSLC_CAPTURE", GlslcCaptures.available(capture) ? capture.getPath() : "");
+        PackEngine.setenv("NX_GLSLC_ROOT", GlslcCaptures.root(getFilesDir()).getPath());
         // the split reads only the files the profile's shader_map.tsv names when the dump's build is the profile's, and keeps that result only when its tables are the
         // profile's; otherwise it scans every file (android/SHADERS.md, Targeted split)
         PackEngine.setenv("DM_SPLIT_TARGETED", "1");
@@ -896,6 +899,11 @@ public final class PackService extends Service {
         inTool = true;
         try {
             if (autoReason != null || stopReason != null) return "interrupted";
+            if (s.equals("split") && capture != null && !engine.simulated()) {
+                boolean useCapture = captureGlslc(j, upRomfs, capture, log);
+                if (autoReason != null || stopReason != null) return "interrupted";
+                if (useCapture) PackEngine.setenv("DM_GLSLC_CAPTURE", capture.getPath());
+            }
             code = s.equals("split") ? engine.runWithDecoder(this, j.titleId(), pack, tool, argv, log)
                     : engine.run(tool, argv, log.getPath());
         } finally {
@@ -920,6 +928,55 @@ public final class PackService extends Service {
         long t = j.stepTotal(i);
         j.stepProgress(s, t > 0 ? t : 1, t > 0 ? t : 1, "");
         return null;
+    }
+
+    private boolean captureGlslc(Job j, String romfs, File capture, File splitLog) throws IOException {
+        File map = new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv");
+        Pattern source = Pattern.compile("/glslc_capture/([0-9a-f]{16}\\.glslc)#");
+        java.util.Set<String> wanted = new java.util.HashSet<>();
+        try (java.io.BufferedReader lines = Files.newBufferedReader(map.toPath(), StandardCharsets.UTF_8)) {
+            for (String line; (line = lines.readLine()) != null;) {
+                java.util.regex.Matcher m = source.matcher(line);
+                if (m.find()) wanted.add(m.group(1));
+            }
+        }
+        if (wanted.isEmpty() || capturesComplete(capture, wanted)) return GlslcCaptures.available(capture);
+        if (Nup.parse(romfs) == null && capturesComplete(new File(new File(romfs).getParentFile(), "glslc_capture"), wanted)) {
+            PackEngine.setenv("DM_GLSLC_CAPTURE", "");
+            return false;
+        }
+
+        Files.write(splitLog.toPath(), "stage: capturing the game's startup shaders\n".getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+        Files.createDirectories(capture.toPath());
+        File state = Files.createTempDirectory(getCacheDir().toPath(), "glslc-boot-").toFile();
+        File captureLog = new File(splitLog.getParentFile(), "glslc-capture.log");
+        try (PackDecoderService.Session run = PackDecoderService.Session.capture(this, j.titleId(), j.pack(), captureLog, romfs, state, capture)) {
+            long end = android.os.SystemClock.elapsedRealtime() + 30_000;
+            while (stopReason == null && autoReason == null && android.os.SystemClock.elapsedRealtime() < end
+                    && !capturesComplete(capture, wanted) && !run.finished(200)) { }
+        } catch (IOException e) {
+            Files.write(splitLog.toPath(), ("[RED] GLSLC capture could not start: " + e.getMessage() + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+        } finally {
+            Job.deleteTree(state);
+        }
+        if (!capturesComplete(capture, wanted))
+            Files.write(splitLog.toPath(), ("[RED] GLSLC capture ended before all profile outputs were collected. See " + captureLog.getName() + "\n").getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+        return GlslcCaptures.available(capture);
+    }
+
+    private static boolean capturesComplete(File folder, java.util.Set<String> wanted) {
+        for (String name : wanted) {
+            File source = new File(folder, name);
+            if (source.length() < 0x48) return false;
+            try (RandomAccessFile file = new RandomAccessFile(source, "r")) {
+                if (file.readInt() != 0x91686819) return false;
+                file.seek(0x44);
+                if (Integer.toUnsignedLong(Integer.reverseBytes(file.readInt())) != file.length()) return false;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The steps that finished in this run of the job (work()): a step whose outputs are already gone again is not run a third time */

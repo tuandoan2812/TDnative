@@ -6,20 +6,44 @@
 // game itself reads after the call (main+0x9c8a04)
 #include "hle.h"
 #include <sys/stat.h>
+#include <unistd.h>
+
+static const char *capture_dir;
+static pthread_once_t capture_once = PTHREAD_ONCE_INIT;
+static void capture_init(void) {
+    const char *dir = getenv("DM_GLSLC_CAPTURE");
+    if (!dir || !*dir) return;
+    mkdir(dir, 0755);
+    capture_dir = dir;
+    LOG("glslc: run-time compile outputs are saved to %s", dir);
+}
 
 static void capture(const void *obj) {
-    static const char *dir; static int init;
-    if (!init) { init = 1; dir = getenv("DM_GLSLC_CAPTURE"); if (dir) { mkdir(dir, 0755); LOG("glslc: run-time compile outputs are saved to %s", dir); } }
+    pthread_once(&capture_once, capture_init);
+    const char *dir = capture_dir;
     if (!dir) return;
     const uint8_t *const *res = *(const uint8_t *const *const *)obj;
     if (!res || !res[0] || !res[1] || !res[0][0xc] || res[0][0xd]) return;
     const uint8_t *out = res[1]; uint32_t n = *(const uint32_t *)(out + 0x44);
     if (*(const uint32_t *)out != 0x19866891 || n < 0x48 || n > (64u << 20)) { LOG("[RED] glslc: unknown output header (magic %#x length %#x), not saved", *(const uint32_t *)out, n); return; }
     uint64_t h = 0xcbf29ce484222325ull; for (uint32_t i = 0; i < n; i++) h = (h ^ out[i]) * 0x100000001b3ull;
-    char path[1024]; snprintf(path, sizeof path, "%s/%016llx.glslc", dir, (unsigned long long)h);
-    struct stat st; if (!stat(path, &st)) return;
-    FILE *f = fopen(path, "wb"); if (!f) { LOG("[RED] glslc: cannot write %s", path); return; }
-    fwrite(out, 1, n, f); fclose(f);
+    char path[1024], tmp[sizeof(path) + 12];
+    if (snprintf(path, sizeof path, "%s/%016llx.glslc", dir, (unsigned long long)h) >= (int)sizeof path) return;
+    struct stat st; if (!stat(path, &st) && st.st_size == n) return;
+    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "wb");
+    if (!f) {
+        if (fd >= 0) { close(fd); unlink(tmp); }
+        LOG("[RED] glslc: cannot write %s", path);
+        return;
+    }
+    int wrote = fwrite(out, 1, n, f) == n;
+    if (fclose(f) != 0 || !wrote || rename(tmp, path) != 0) {
+        unlink(tmp);
+        LOG("[RED] glslc: could not finish %s", path);
+        return;
+    }
     LOG("glslc: saved a run-time compile output %s (%u bytes)", path, n);
 }
 

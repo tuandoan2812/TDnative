@@ -87,6 +87,10 @@ def shaderKeysOf = { String game ->
     keys
 }
 def shaderTotalOf = { String game -> shaderKeysOf(game).size() }
+def glslcProfiles = nxGames.findAll { g ->
+    def map = new File(repo, "dm/games/$g/shader_map.tsv")
+    map.isFile() && map.withReader('UTF-8') { lines -> lines.lines().anyMatch { it.contains('\t/glslc_capture/') } }
+}
 def nxRewriter = { def m = (new File(repo, 'scripts/pack_android.py').text =~ /(?m)^REWRITER = \(([^)]*)\)/); if (!m.find()) throw new GradleException('scripts/pack_android.py has no REWRITER tuple'); (m.group(1) =~ /'([^']+)'/).collect { it[1] }.join(' ') }()
 def shaderInputsOf = { String game -> try { def r = providers.exec { commandLine('python3', new File(repo, 'dm/gfx/tools/dmsh_chain.py').path, '--inputs'); environment('DM_GAME', game); ignoreExitValue = true }.standardOutput.asText.get().trim(); r ==~ /[0-9a-f]{12}/ ? r : 'unknown' } catch (Exception e) { 'unknown' } }
 // The games' profiles as the launcher reads them (Profile.java): one line per game, tab-separated: title ID, name, the shader count Prepare translates (shaderTotalOf:
@@ -267,6 +271,7 @@ android {
         // Join one Java string per title at runtime to stay below javac's per-constant UTF-8 limit.
         def profileLiterals = nxProfiles.collect { "\"$it\"" }
         buildConfigField 'String', 'NX_PROFILES', 'String.join("\\n", new String[] {' + profileLiterals.join(', ') + '})'
+        buildConfigField 'String', 'NX_GLSLC_PROFILES', '"' + glslcProfiles.join(',') + '"'
         buildConfigField 'String', 'NX_COMMIT', "\"${commit ?: 'unknown'}\""
         buildConfigField 'String', 'NX_BRANCH', "\"${branch ?: 'unknown'}\""
         buildConfigField 'String', 'NX_DIRTY', "\"${commit ? dirty : ''}\""

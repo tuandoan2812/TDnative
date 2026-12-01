@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Hosts one game's streaming decoder in its own address space. The native worker waits for the first request. */
-public final class PackDecoderService extends Service {
+public class PackDecoderService extends Service {
     private static final String TAG = "nxpack-decoder";
     private boolean running;
 
@@ -53,9 +53,16 @@ public final class PackDecoderService extends Service {
         }
         running = true;
         new Thread(() -> {
-            try (ParcelFileDescriptor owned = socket) {
+            ParcelFileDescriptor romfsFd = args.getParcelable("romfsFd");
+            try (ParcelFileDescriptor owned = socket; ParcelFileDescriptor romfsFile = romfsFd) {
                 System.loadLibrary("nxpack_decoder");
-                serve0(utf8(title), utf8(modules), utf8(log), owned.getFd());
+                String romfs = args.getString("romfs");
+                if (romfsFile != null) {
+                    Nup.Ref ref = Nup.parse(romfs);
+                    romfs = PickedPath.forHost(romfs, new File(ref.path), romfsFile.getFd());
+                }
+                serve0(utf8(title), utf8(modules), utf8(log), owned.getFd(),
+                        utf8(romfs), utf8(args.getString("state")), utf8(args.getString("capture")));
             } catch (IOException | UnsatisfiedLinkError e) {
                 Log.e(TAG, "decoder service failed", e);
             } finally {
@@ -66,11 +73,13 @@ public final class PackDecoderService extends Service {
     }
 
     private static byte[] utf8(String value) {
+        if (value == null) return null;
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         return Arrays.copyOf(bytes, bytes.length + 1);
     }
 
-    private static native void serve0(byte[] title, byte[] modules, byte[] log, int socket);
+    private static native void serve0(byte[] title, byte[] modules, byte[] log, int socket,
+            byte[] romfs, byte[] state, byte[] capture);
 
     /** The pack thread keeps this endpoint open only while the split runs. */
     static final class Session implements AutoCloseable, ServiceConnection {
@@ -82,15 +91,33 @@ public final class PackDecoderService extends Service {
         private Session(Context context) { this.context = context; }
 
         static Session open(Context context, String title, File modules, File log) throws IOException {
+            return open(context, PackDecoderService.class, title, modules, log, new Bundle());
+        }
+
+        static Session capture(Context context, String title, File modules, File log,
+                String romfs, File state, File capture) throws IOException {
+            Bundle args = new Bundle();
+            args.putString("romfs", romfs);
+            args.putString("state", state.getPath());
+            args.putString("capture", capture.getPath());
+            Nup.Ref ref = Nup.parse(romfs);
+            File source = ref == null ? null : new File(ref.path);
+            try (ParcelFileDescriptor fd = source != null && PickedNup.is(context, source) ? PickedNup.descriptor(context, source) : null) {
+                if (fd != null) args.putParcelable("romfsFd", fd);
+                return open(context, PackCaptureService.class, title, modules, log, args);
+            }
+        }
+
+        private static Session open(Context context, Class<? extends Service> service, String title,
+                File modules, File log, Bundle args) throws IOException {
             Session s = new Session(context);
             ParcelFileDescriptor[] ends = ParcelFileDescriptor.createSocketPair();
             s.socket = ends[0];
             boolean ready = false;
             try (ParcelFileDescriptor peer = ends[1]) {
-                s.bound = context.bindService(new Intent(context, PackDecoderService.class), s, Context.BIND_AUTO_CREATE);
+                s.bound = context.bindService(new Intent(context, service), s, Context.BIND_AUTO_CREATE);
                 if (!s.bound) throw new IOException("could not bind the Android game decoder");
                 Message start = Message.obtain();
-                Bundle args = new Bundle();
                 args.putString("title", title);
                 args.putString("modules", modules.getPath());
                 args.putString("log", log.getPath());
