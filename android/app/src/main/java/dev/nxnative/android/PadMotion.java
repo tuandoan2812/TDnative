@@ -4,6 +4,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.InputDevice;
@@ -15,18 +17,24 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * A gamepad's own motion sensors (a DualSense's or Switch Pro Controller's gyroscope and accelerometer) as the player's six-axis sensor:
- * InputDevice.getSensorManager() on Android 12+, forwarding paired samples to Native.padMotion under the button controller's device ID.
- * When a wired controller exposes buttons and IMU on sibling InputDevices (#676), {@link #attach(int, int)} reads sensors from {@code sensorId} while reporting
- * them for {@code padId}. Nothing of the phone's sensors is touched. Sensors run only while the screen is resumed and unpaused.
+ * Forwards paired accelerometer and gyroscope samples to Native.padMotion under the button controller's device ID.
+ * On Android 12+, {@link #attach(int, int)} can read the sensors from a separate InputDevice.
+ * Sensors run only while the screen is resumed and unpaused.
  */
 final class PadMotion {
     private static final int PERIOD_US = 5000;
-    // Nintendo's controllers (USB vendor 0x057e: Pro Controller, Joy-Con) through the kernel's hid-nintendo report the controller's own IMU frame (X toward
-    // the triggers, Y to the left, Z up out of the buttons; the driver turns the right Joy-Con to match), which is the six-axis sensor's frame turned half a turn about Z:
-    // yaw was right, pitch and roll came inverted (reported in Peanuts Native). X and Y of both sensors are negated, a rotation, so the accelerometer's gravity stays consistent with the gyro
-    static final int NINTENDO_VENDOR = 0x057e;
-    static boolean halfTurn(int vendorId) { return vendorId == NINTENDO_VENDOR; }
+    private final UsbManager usb;
+
+    PadMotion(UsbManager usb) { this.usb = usb; }
+
+    private boolean attachedViaUsb(InputDevice source) {
+        if (usb == null) return false;
+        for (UsbDevice d : usb.getDeviceList().values()) {
+            if (d.getVendorId() == source.getVendorId() && d.getProductId() == source.getProductId()) return true;
+        }
+        return false;
+    }
+
     private final Map<Integer, Pad> pads = new HashMap<>();   // main thread only
     private final Set<String> loggedMissing = new HashSet<>();
     private volatile HandlerThread thread;
@@ -40,31 +48,30 @@ final class PadMotion {
         final String name;
         final SensorManager sm;
         final Sensor acc, gyro;
-        final float s;   // -1 turns X and Y half a turn about Z (halfTurn), else 1
-        private final float[] a = new float[3];
+        final MotionAxes axes;
+        private final float[] a = new float[3], w = new float[3];
         private boolean haveA, dead;   // handler thread
         private volatile boolean registered;
 
-        Pad(int id, int sensorId, String name, SensorManager sm, Sensor acc, Sensor gyro, boolean halfTurn) {
+        Pad(int id, int sensorId, String name, SensorManager sm, Sensor acc, Sensor gyro, MotionAxes axes) {
             this.id = id;
             this.sensorId = sensorId;
             this.name = name;
             this.sm = sm;
             this.acc = acc;
             this.gyro = gyro;
-            this.s = halfTurn ? -1f : 1f;
+            this.axes = axes;
         }
 
         @Override public void onSensorChanged(SensorEvent e) {
             if (dead || e == null || e.values == null || e.values.length < 3) return;
             assert a.length == 3;
             if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-                a[0] = s * e.values[0];
-                a[1] = s * e.values[1];
-                a[2] = e.values[2];
+                axes.copy(e.values, a);
                 haveA = true;
-            } else if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE && haveA
-                    && !Native.padMotion(id, a[0], a[1], a[2], s * e.values[0], s * e.values[1], e.values[2])) {
+            } else if (e.sensor.getType() == Sensor.TYPE_GYROSCOPE && haveA) {
+                axes.copy(e.values, w);
+                if (Native.padMotion(id, a[0], a[1], a[2], w[0], w[1], w[2])) return;
                 dead = true;   // the host takes no controller motion: stop asking
                 if (handler == null || !handler.post(() -> unregister(this))) unregister(this);
             }
@@ -118,11 +125,12 @@ final class PadMotion {
             return;
         }
         String label = padId == sensorId ? pd.getName() : pd.getName() + " <- " + sd.getName();
-        boolean turn = halfTurn(sd.getVendorId());
-        Pad p = new Pad(padId, sensorId, label, sm, acc, gyro, turn);
+        MotionAxes axes = MotionAxes.forSource(sd.getVendorId(), sd.getProductId(), acc.getName(), acc.getVersion(),
+                gyro.getName(), gyro.getVersion(), () -> attachedViaUsb(sd));
+        Pad p = new Pad(padId, sensorId, label, sm, acc, gyro, axes);
         pads.put(padId, p);
         Native.note("padmotion: " + p.name + ": gyroscope " + gyro.getName() + ", accelerometer " + acc.getName()
-                + (turn ? "; Nintendo controller: X and Y turned half a turn about Z (hid-nintendo's frame)" : ""));
+                + "; axes " + axes);
         if (on) register(p);
     }
 

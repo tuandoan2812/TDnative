@@ -48,7 +48,7 @@ class MotionSourceJvm(unittest.TestCase):
     def test_jvm(self):
         with tempfile.TemporaryDirectory() as d:
             c = subprocess.run(
-                ['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(TEST)],
+                ['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', d, str(SRC), str(SRC.with_name('MotionAxes.java')), str(TEST)],
                 capture_output=True, text=True,
             )
             self.assertEqual(c.returncode, 0, c.stderr)

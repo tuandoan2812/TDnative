@@ -78,6 +78,21 @@ public final class MotionSourceJvmTest {
         List<MotionSource.Device> cands = MotionSource.candidates(Arrays.asList(phoneGyro, usbBtn, usbImu));
         check(cands.size() == 2 && cands.get(0).id == 12 && cands.get(1).id == 1, "candidates filter hasMotion & external first");
 
+        String imu = "Nintendo Switch Pro Controller IMU";
+        float[] sample = {2f, -3f, 5f}, mapped = new float[3];
+        MotionAxes wired = MotionAxes.forSource(0x057e, 0x2009, imu, 0x8111, imu, 0x8111, () -> true);
+        wired.copy(sample, mapped);
+        check(Arrays.equals(mapped, new float[]{3f, 2f, 5f}), "wired Pro pitch, roll and yaw");
+        MotionAxes bt = MotionAxes.forSource(0x057e, 0x2009, imu, 0x8001, imu, 0x8001, () -> true);
+        bt.copy(sample, mapped);
+        check(Arrays.equals(mapped, new float[]{-2f, 3f, 5f}), "Bluetooth Pro with a wired Pro also attached");
+        check(MotionAxes.forSource(0x057e, 0x2009, imu, 0x8111, imu, 0x8111, () -> false) == bt, "no USB Pro attached");
+        check(MotionAxes.forSource(0x057e, 0x2009, imu, 0x8111, imu, 1, () -> true) == bt, "unknown gyro revision");
+        check(MotionAxes.forSource(0x057e, 0x2009, "Other", 0x8111, imu, 0x8111, () -> true) == bt, "another accelerometer");
+        check(MotionAxes.forSource(0x057e, 0x2006, imu, 0x8111, imu, 0x8111, () -> true) == bt, "other Nintendo product");
+        MotionAxes.forSource(0x054c, 0x2009, imu, 0x8111, imu, 0x8111, () -> true).copy(sample, mapped);
+        check(Arrays.equals(mapped, sample), "other vendors keep the Android frame");
+
         System.out.println("ok");
     }
 }

@@ -1723,7 +1723,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (secondScreenMode > 0) { String n = SecondScreenActivity.open(this, secondScreenMode); if (n != null) Native.note(n); }   // a two-screen phone: the other screen is the game's too (SecondScreenActivity)
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, ui);
-        padMotion = new PadMotion();
+        padMotion = new PadMotion(getSystemService(android.hardware.usb.UsbManager.class));
         order = new PadOrder(new PadOrder.Host() {
             @Override public int add(PadOrder.Pad p) { int pl = Native.deviceAdded(p.id, p.name, odinLabelled(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
             @Override public int first(PadOrder.Pad p) {

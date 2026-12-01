@@ -134,6 +134,7 @@ Current (2026-11-13, branch `dkb-wide`): the 3D camera and the 2D layer follow t
 
 ## Found on this game
 
+- [Rolling the Switch Pro moved the aim vertically](../../../docs/reference/services.md#wired-switch-pro-tilt-moves-the-wrong-axis-on-android) on an AYN Odin 3 over USB.
 - [Passthrough geometry shaders drawn by the vertex shader](../../../docs/reference/shaders.md#passthrough-geometry-shaders-drawn-by-the-vertex-shader): mesh libraries for every variation's vertex / geometry pair (`geo_pairs.tsv`), so new areas' `SilverStarMaterial` variations (Sublayer 1200) no longer start on the compute path (Mac only; upstream nxnative PR #3191, resolved there).
 - [Half-float pair atomics in storage memory](../../../docs/reference/shaders.md#half-float-pair-atomics-in-storage-memory): the muck normal pass (`be71d8f78b52e62f`, `e5f7ed151822e560`) adds face normals with RED.ADD.F16x2, which the translator dropped. The normals stayed zero and melting muck in Layer 1400 drew black blots with a white bloom halo. Resolved on the Mac upstream (nxnative PR #3200); on Android the libraries get the swap loop with the next shader rebuild, not yet checked on a phone.
 - [Shaders in a loose file that only an archive's reader was reached for](../../../docs/reference/shaders.md#shaders-in-a-loose-file-that-only-an-archives-reader-was-reached-for): sead's NVN2 primitive drawer, two shaders the split passed over; open until the profile is split again.
