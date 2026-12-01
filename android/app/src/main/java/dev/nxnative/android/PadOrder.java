@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntPredicate;
 
 /**
  * Which gamepad is player 1 (GameActivity's input devices; pure Java, so PadOrderJvmTest checks it on the JVM). Android reports more than controllers as gamepads:
@@ -34,6 +35,7 @@ final class PadOrder {
     /** The host's players (Native.deviceAdded / deviceFirst / devicePlayer) */
     interface Host {
         int add(Pad p);     // the player it gets (0..7), -1 with every player taken
+        void remove(int id);
         int first(Pad p);   // it becomes player 1 (player 1's device takes its old player): 0, or -1
         int player(int id); // -1: none
     }
@@ -76,7 +78,27 @@ final class PadOrder {
         return atConnect(p, chosen) && join(p, false);
     }
 
-    void removed(int id) { pads.remove(id); playing.remove(id); }
+    boolean knows(int id) { return pads.containsKey(id); }
+
+    void removed(int id) {
+        pads.remove(id);
+        playing.remove(id);
+        host.remove(id);
+    }
+
+    /** An Android hotplug may move buttons to another ID without removing their old sensor interface. */
+    boolean prune(IntPredicate canSendInput) {
+        boolean changed = false;
+        for (java.util.Iterator<Integer> it = pads.keySet().iterator(); it.hasNext();) {
+            int id = it.next();
+            if (canSendInput.test(id)) continue;
+            it.remove();
+            playing.remove(id);
+            host.remove(id);
+            changed = true;
+        }
+        return changed;
+    }
 
     /** Whether the device's events go to the host: it has a player */
     boolean plays(int id) { return playing.contains(id); }

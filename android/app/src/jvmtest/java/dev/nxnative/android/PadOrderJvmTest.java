@@ -1,5 +1,7 @@
 package dev.nxnative.android;
 
+import android.view.InputDevice;
+
 import java.util.Arrays;
 
 /**
@@ -20,6 +22,7 @@ public final class PadOrderJvmTest {
             for (int i = 0; i < owner.length; i++) if (owner[i] < 0) { owner[i] = p.id; return i; }
             return -1;
         }
+        @Override public void remove(int id) { int p = player(id); if (p >= 0) owner[p] = -1; }
         @Override public int first(PadOrder.Pad p) {
             int at = add(p); if (at < 0) return -1;
             firsts++;
@@ -62,7 +65,7 @@ public final class PadOrderJvmTest {
         check(h.player(22) == 0 && h.player(3) == 1, "a controller connecting takes player 1 from it");
         o.connected(XBOX);
         check(h.player(30) == 2 && h.player(22) == 0, "a second controller is player 3, not player 1");
-        o.removed(22); h.owner[0] = -1;   // the host frees its player (nxhost_input_device_removed)
+        o.removed(22);
         o.connected(GAMESIR);
         check(h.player(22) == 0, "back: player 1 free again");
 
@@ -107,6 +110,35 @@ public final class PadOrderJvmTest {
         o.start(Arrays.asList(XIAOMI, GAMESIR));
         o.choose("d-uinput");
         check(h.player(3) == 0 && h.player(22) == 1 && o.plays(3), "a silent device chosen: player 1");
+
+        // The new button interface appears while the sensor interface still has live keys.
+        PadOrder.Pad imu = new PadOrder.Pad(24, "imu", "Gamepad", true, true, 1);
+        PadOrder.Pad buttons = new PadOrder.Pad(25, "buttons", "Gamepad", true, true, 2);
+        h = new Slots(); o = new PadOrder(h, "");
+        o.start(Arrays.asList(GAMESIR, imu));
+        o.connected(buttons);
+        check(o.known().size() == 3, "transient third button device");
+        InputDevice mixed = new InputDevice();
+        mixed.sources = InputDevice.SOURCE_SENSOR | InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK;
+        mixed.mappedKey = 203;
+        check(!o.prune(id -> id != imu.id || PadInput.canSend(mixed)), "mixed controller with a live numbered button stays");
+        mixed.mappedKey = -1;
+        check(o.prune(id -> id != imu.id || PadInput.canSend(mixed)), "same cached sources, no live buttons");
+        check(!PadInput.canSend(mixed, true), "a late stick event cannot reclaim the retired slot");
+        check(o.known().size() == 2 && !o.knows(imu.id) && h.player(imu.id) == -1, "retired ID also leaves the host");
+        check(o.plays(buttons.id) && o.plays(GAMESIR.id), "the button interface and the other gamepad keep their slots");
+        check(!o.prune(id -> id != imu.id), "a repeated hotplug notification leaves both controllers alone");
+        PadOrder.Pad otherPad = new PadOrder.Pad(26, "other", "Gamepad", true, true, 1);
+        mixed.mappedKey = 96;
+        o.connected(otherPad);
+        check(!o.prune(id -> id != otherPad.id || PadInput.canSend(mixed)) && o.plays(otherPad.id) && o.plays(buttons.id),
+                "two controllers with the same name keep their slots");
+        InputDevice stick = new InputDevice();
+        stick.sources = mixed.sources;
+        check(!PadInput.canSend(stick) && PadInput.canSend(stick, true) && PadInput.canSend(stick),
+                "a keyless mixed joystick stays after deliberate movement");
+        stick.sources = InputDevice.SOURCE_SENSOR;
+        check(!PadInput.canSend(stick), "a sensor-only source cannot own a player");
         System.out.println("ok");
     }
 }

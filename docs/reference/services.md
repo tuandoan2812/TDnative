@@ -612,6 +612,13 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** `PadOrder.java` ranks devices by what Android reports, never by name: the device chosen as player 1, then external devices (`InputDevice.isExternal`) with gamepad buttons and an X / Y stick, other external gamepads, built-in ones with gamepad buttons, a stick and a vendor ID, then the rest. External devices get a player when they connect, best rank first; built-in ones only from their first input (a gamepad button, or an axis past half), so a device that never sends any takes no player and does not hide the on-screen controls. A device that gets a player takes player 1 when player 1 is free or held by a worse-ranked device, through the host's `nxhost_input_device_first` (`pad_slot_first`: the two trade players). The in-game panel's **Controllers › Player 1** picks a device by hand (kept by its descriptor for every game) or **Automatic**.
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md) on a POCO F7 Ultra with a GameSir X3 Pro (Forgejo issues #42, #62). Not yet checked on a phone with a Xiaomi uinput device.
 
+### Duplicate motion-source row after a wired controller reconnects
+
+- **Symptom:** after one wired Switch Pro reconnects, two **Motion source** rows for that controller remain in Controls. The log assigns an extra player slot.
+- **Cause:** during reconnect the first Android input ID still supplies the IMU after a second ID takes over the buttons. The first ID continues to advertise gamepad and joystick input after its live pad keys disappear.
+- **Fix:** recheck the connected gamepads when devices change and during the player poll. Release the old ID's player slot when it loses its pad keys. The new button ID can still use the old ID's motion sensors.
+- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) with one wired Switch Pro and the Odin 3's built-in controller. Controls returned to two controller rows after replug. The two-controller case with identical names was checked on the JVM.
+
 ### A second controller on a player the game does not read
 
 - **Symptom:** in a two-player game a second controller does nothing, and every co-op start fails: the log has `input: device 13 (Xbox Wireless Controller) is player 3`, `hid: player 3's controller is not used: the game supports no npad 2`, then `hid controller applet: 2 to 2 players wanted, 1 connected: too few, closed as the player would (canceled)` at each try.

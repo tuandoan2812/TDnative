@@ -1726,6 +1726,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         padMotion = new PadMotion(getSystemService(android.hardware.usb.UsbManager.class));
         order = new PadOrder(new PadOrder.Host() {
             @Override public int add(PadOrder.Pad p) { int pl = Native.deviceAdded(p.id, p.name, odinLabelled(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
+            @Override public void remove(int id) { releaseButtonDevice(id); }
             @Override public int first(PadOrder.Pad p) {
                 int pl = Native.deviceFirst(p.id, p.name);
                 if (pl == 0 && rumble != null) rumble.reroute(pads);   // two players traded devices: each gets its device's vibrator
@@ -2009,7 +2010,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     /** Gamepads and joysticks only: a keyboard with arrow keys (SOURCE_DPAD) gets a player from its first pad key, if it ever sends one (PadOrder.active) */
     static boolean gamepadLike(InputDevice d) {   // (Settings › Player 1 lists the same devices)
-        return d != null && !d.isVirtual() && (d.supportsSource(InputDevice.SOURCE_GAMEPAD) || d.supportsSource(InputDevice.SOURCE_JOYSTICK));
+        return d != null && (d.supportsSource(InputDevice.SOURCE_GAMEPAD) || d.supportsSource(InputDevice.SOURCE_JOYSTICK)) && PadInput.canSend(d);
     }
     /** What PadOrder ranks a device by: external, gamepad buttons with a stick, a vendor ID; never its name */
     private static PadOrder.Pad pad(InputDevice d) {
@@ -2024,10 +2025,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         InputDevice d = InputDevice.getDevice(id);
         return d != null && OdinPad.labelled(d.getVendorId(), d.getProductId(), d.getName(), OdinPad.style());
     }
-    /** A pad key that gives a device without a player one (the keys the host takes: gamepad buttons and the D-pad) */
-    private static boolean padKey(int code) {
-        return KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_LEFT
-                || code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_CENTER;
+    private boolean pruneButtonDevices() {
+        return order != null && order.prune(id -> PadInput.canSend(inputManager.getInputDevice(id)));
+    }
+
+    // The same Android ID can still supply another controller's motion after its buttons move.
+    private void releaseButtonDevice(int id) {
+        Native.deviceRemoved(id);
+        deviceAxes.remove(id);
+        gameKeys.remove(id);
+        padPlayer.remove(id);
+        motionSessionSensor.remove(id);
+        loggedAmbiguousMotion.remove(id);
+        if (padMotion != null) padMotion.detach(id);
+        if (pads.remove(id)) controls.setGamepad(!pads.isEmpty());
     }
 
     /**
@@ -2037,6 +2048,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private final java.util.HashMap<Integer, Integer> padPlayer = new java.util.HashMap<>();
     private final Runnable padPlayers = new Runnable() {
         @Override public void run() {
+            if (pruneButtonDevices()) {
+                rebindMotion();
+                panel.controllersChanged();
+            }
             boolean moved = false;
             for (int id : pads) { int p = Native.devicePlayer(id); Integer was = padPlayer.put(id, p); if (was != null && was != p) moved = true; }
             padPlayer.keySet().retainAll(pads);
@@ -2045,21 +2060,27 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
     };
 
-    @Override public void onInputDeviceAdded(int id) {
-        InputDevice d = InputDevice.getDevice(id);
-        if (order != null && gamepadLike(d)) order.connected(pad(d));
+    @Override public void onInputDeviceAdded(int id) { updateInputDevice(id); }
+    @Override public void onInputDeviceChanged(int id) { updateInputDevice(id); }
+
+    private void updateInputDevice(int id) {
+        InputDevice d = inputManager.getInputDevice(id);
+        if (d == null) { onInputDeviceRemoved(id); return; }
+        boolean changed = pruneButtonDevices();
+        if (order != null && !order.knows(id) && gamepadLike(d)) {
+            order.connected(pad(d));
+            changed = true;
+        }
         deviceAxes.remove(id);
         rebindMotion();
+        if (changed) panel.controllersChanged();
     }
+
     @Override public void onInputDeviceRemoved(int id) {
-        Native.deviceRemoved(id); deviceAxes.remove(id);
-        motionSessionSensor.remove(id);
-        motionSessionSensor.values().removeIf(v -> v == id);
-        loggedAmbiguousMotion.remove(id);
-        if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
-        if (pads.remove(id)) controls.setGamepad(!pads.isEmpty());
+        motionSessionSensor.values().removeIf(v -> v == id);
         rebindMotion();
+        panel.controllersChanged();
     }
     private void padConnected(int id) {
         if (!pads.add(id)) return;
@@ -2067,7 +2088,6 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (rumble != null) rumble.route(id);
         rebindMotion();
     }
-    @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); rebindMotion(); }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown
@@ -2098,7 +2118,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // A device without a player gets one from its first pad key (PadOrder.active: a phone's own gamepad-like device that never sends one takes none)
         if (input && gamepad(e.getSource()) && e.getDevice() != null && !e.getDevice().isVirtual()
                 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)
-                && (order.plays(e.getDeviceId()) || e.getAction() == KeyEvent.ACTION_DOWN && padKey(e.getKeyCode()) && order.active(pad(e.getDevice())))
+                && (order.plays(e.getDeviceId()) || e.getAction() == KeyEvent.ACTION_DOWN && PadInput.padKey(e.getKeyCode())
+                        && PadInput.canSend(e.getDevice()) && order.active(pad(e.getDevice())))
                 && Native.key(e.getDeviceId(), e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN)) {
             HashSet<Integer> held = gameKeys.computeIfAbsent(e.getDeviceId(), x -> new HashSet<>());
             if (down) held.add(k); else held.remove(k);
@@ -2132,7 +2153,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         int[] have = axesOf(e.getDevice(), e.getSource());
         for (int i = 0; i < have.length; i++) axisValues[i] = e.getAxisValue(have[i]);
         // A device without a player gets one when a stick or trigger is pushed past half (PadOrder.wakes), not from a resting stick's noise
-        if (!order.plays(e.getDeviceId()) && !(gamepadLike(e.getDevice()) && PadOrder.wakes(axisValues, have.length) && order.active(pad(e.getDevice()))))
+        if (!order.plays(e.getDeviceId()) && !(PadOrder.wakes(axisValues, have.length) && PadInput.canSend(e.getDevice(), true) && order.active(pad(e.getDevice()))))
             return super.onGenericMotionEvent(e);
         return Native.axes(e.getDeviceId(), have, axisValues) || super.onGenericMotionEvent(e);   // the host reads have.length values
     }

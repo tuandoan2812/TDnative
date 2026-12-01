@@ -1202,6 +1202,16 @@ final class SidePanel extends FrameLayout {
         return map;
     }
 
+    private AlertDialog controllerDialog;
+
+    /** Rebuild the controller list after a hotplug. An open picker holds the old device IDs. */
+    void controllersChanged() {
+        if (!open || tab != TAB_CONTROLS) return;
+        if (controllerDialog != null && controllerDialog.isShowing()) controllerDialog.dismiss();
+        View focus = box.findFocus();
+        restyle(focus == null ? 0 : focus.getId());
+    }
+
     /**
      * Player 1 (PadOrder): the gamepad on player 1, and a choice of the gamepads connected or Automatic (an external controller before a phone's own gamepad-like
      * device). Applies at once and is kept for every game, by the device's descriptor.
@@ -1220,11 +1230,12 @@ final class SidePanel extends FrameLayout {
             names[0] = Tx.s(R.string.game_automatic);
             int checked = 0;
             for (int i = 0; i < pads.size(); i++) { names[i + 1] = pads.get(i).name; if (!chosen.isEmpty() && chosen.equals(pads.get(i).key)) checked = i + 1; }
-            padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
+            controllerDialog = padDialog(new AlertDialog.Builder(act).setTitle(Tx.s(R.string.game_player_1)).setSingleChoiceItems(names, checked, (d, w) -> {
                 ga.choosePlayerOne(w == 0 ? "" : pads.get(w - 1).key);
                 d.dismiss();
                 restyle(ID_ONE);
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show());
+            controllerDialog.setOnDismissListener(d -> { if (d == controllerDialog) controllerDialog = null; });
         });
         motionSourceRows(ga, pads);
     }
@@ -1292,7 +1303,7 @@ final class SidePanel extends FrameLayout {
                 .setNegativeButton(Tx.s(R.string.common_cancel), null).create();
 
         MotionPickerState state = populateMotionOptions(ga, pad, rowId, list, dialog, sources, dp);
-        padDialog(dialog);
+        controllerDialog = padDialog(dialog);
         dialog.show();
         startMotionPoll(dialog, state);
     }
@@ -1346,6 +1357,7 @@ final class SidePanel extends FrameLayout {
             }
         };
         dialog.setOnDismissListener(d -> {
+            if (controllerDialog == dialog) controllerDialog = null;
             removeCallbacks(poll);
             unregisterMotionListeners(state);
         });
