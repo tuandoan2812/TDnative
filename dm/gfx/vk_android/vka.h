@@ -461,7 +461,7 @@ VkImageView vka_fgui_view(VkImage img);
 int vka_fgmv_wanted(void); int vka_fgmv_engine(void); void vka_fgmv_op(VkCommandBuffer cb, const p_dlss *o); uint64_t vka_fgmv_op_q(uint64_t frame);
 int vka_fgmv_setup(uint32_t w, uint32_t h); void vka_fgmv_teardown(void); VkImage vka_fgmv_input(uint64_t count); vka_img *vka_fgmv_out(int g); VkImageView *vka_fgmv_out_views(void);
 int vka_fgmv_gen(VkCommandBuffer cb, unsigned k, uint64_t count, size_t ng, const vka_fgui_frame *u, int use_pre, uint64_t opq_a, int pre_a, int force, int dch);
-void vka_fgmv_done(unsigned k); void vka_fgmv_replay_poll(void);
+void vka_fgmv_done(unsigned k); void vka_fgmv_replay_poll(void); void vka_fgmv_unpin(unsigned fk, int all); unsigned vka_fgmv_pinned(void);
 int vka_fgmv_status(char *b, size_t n);   // the last pair: 0 generated, else why the game frame was shown again (b: the reason)
 void vka_fgui_nopre(const vka_fgui_frame *u, uint32_t w, uint32_t h, char *b, size_t n);   // why a frame has no picture without UI
 // vka_fgprof.c: the frame generator's per-game profile (game.tsv fg_* rows over the core defaults) and the engine choice
