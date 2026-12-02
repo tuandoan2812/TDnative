@@ -1423,4 +1423,7 @@
     <string name="settings_touch_look">Ekran kontrollerinin görünümü</string>
     <string name="settings_panel_look">Oyun içi panelin görünümü</string>
     <string name="settings_player_one_away">Seçilen kumanda (bağlı değil)</string>
+    <string name="home_moved_title">Güncellemeler yeni bir baş bakımcıya geçiyor</string>
+    <string name="home_moved_body">Banana Native’in bir sonraki sürümü bundan sonra yeni bakımcı tarafından derlenip imzalanacak. Bir kez yeni uygulama olarak kurulur ve güncellemeleri oradan almaya devam eder. Önceki sürümler çalışmaya devam eder. Proje sayfasını takip edin.</string>
+    <string name="home_moved_open">Proje sayfasını aç</string>
 </resources>

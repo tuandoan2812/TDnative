@@ -1439,4 +1439,7 @@
     <string name="settings_touch_look">Вигляд екранного керування</string>
     <string name="settings_panel_look">Вигляд ігрової панелі</string>
     <string name="settings_player_one_away">Вибраний контролер (не під’єднано)</string>
+    <string name="home_moved_title">Оновлення переходять до нового головного супровідника</string>
+    <string name="home_moved_body">Наступний випуск Banana Native відтепер збирає й підписує новий супровідник. Він встановлюється одноразово як нова програма й отримуватиме оновлення звідти. Попередні версії й надалі працюють. Стежте за сторінкою проєкту.</string>
+    <string name="home_moved_open">Відкрити сторінку проєкту</string>
 </resources>

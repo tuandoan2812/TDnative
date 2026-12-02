@@ -1415,4 +1415,7 @@
     <string name="settings_touch_look">螢幕控制外觀</string>
     <string name="settings_panel_look">遊戲內面板外觀</string>
     <string name="settings_player_one_away">所選控制器（未連線）</string>
+    <string name="home_moved_title">更新將轉由新的主要維護者負責</string>
+    <string name="home_moved_body">Banana Native 的下一個版本今後由新維護者建置並簽署。它將作為新應用程式安裝一次,並從此持續獲得更新。舊版本仍可繼續使用。請關注專案頁面。</string>
+    <string name="home_moved_open">開啟專案頁面</string>
 </resources>

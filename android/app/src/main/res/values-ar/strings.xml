@@ -1455,4 +1455,7 @@
     <string name="settings_touch_look">مظهر عناصر التحكم على الشاشة</string>
     <string name="settings_panel_look">مظهر اللوحة داخل اللعبة</string>
     <string name="settings_player_one_away">وحدة التحكم المختارة (غير متصلة)</string>
+    <string name="home_moved_title">التحديثات تنتقل إلى مشرف رئيسي جديد</string>
+    <string name="home_moved_body">سيُبنى الإصدار التالي من Banana Native ويُوقَّع من الآن فصاعدًا بواسطة المشرف الجديد. يُثبَّت مرة واحدة كتطبيق جديد ويتلقى التحديثات من هناك. تبقى الإصدارات السابقة تعمل. تابع صفحة المشروع.</string>
+    <string name="home_moved_open">فتح صفحة المشروع</string>
 </resources>

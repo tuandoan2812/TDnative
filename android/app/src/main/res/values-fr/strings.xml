@@ -1431,4 +1431,7 @@
     <string name="settings_touch_look">Apparence des commandes à l\'écran</string>
     <string name="settings_panel_look">Apparence du panneau en jeu</string>
     <string name="settings_player_one_away">La manette choisie (non connectée)</string>
+    <string name="home_moved_title">Les mises à jour passent à un nouveau responsable</string>
+    <string name="home_moved_body">La prochaine version de Banana Native est désormais compilée et signée par le nouveau responsable. Elle s’installe une seule fois comme nouvelle application et recevra les mises à jour à partir de là. Les versions précédentes continuent de fonctionner. Suivez la page du projet.</string>
+    <string name="home_moved_open">Ouvrir la page du projet</string>
 </resources>

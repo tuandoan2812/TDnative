@@ -1439,4 +1439,7 @@
     <string name="settings_touch_look">Wygląd sterowania na ekranie</string>
     <string name="settings_panel_look">Wygląd panelu w grze</string>
     <string name="settings_player_one_away">Wybrany kontroler (niepodłączony)</string>
+    <string name="home_moved_title">Aktualizacje przechodzą do nowego głównego opiekuna</string>
+    <string name="home_moved_body">Następne wydanie Banana Native będzie odtąd budowane i podpisywane przez nowego opiekuna. Instaluje się jednorazowo jako nowa aplikacja i tam będzie dostawać aktualizacje. Poprzednie wersje nadal działają. Śledź stronę projektu.</string>
+    <string name="home_moved_open">Otwórz stronę projektu</string>
 </resources>
