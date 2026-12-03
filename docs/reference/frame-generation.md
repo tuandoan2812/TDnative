@@ -68,8 +68,8 @@ Gates that stop the engine before any pair: no push descriptors or null descript
 The cut guard's motion-vector rules need the FSR 3.1 upscaler (`DM_VK_DLSS=4`): the vector copy it reads is taken only on that path, while the op pass runs in every mode. In another upscaler mode the guard decides on the picture residual and correlation alone (no mean-motion rule, no "DLSS ran in one frame only" rule).
 
 ## Choosing the engine
-Native FG is a global choice in the launcher, but only a game whose profile has `fg_mv on` runs the engine. For any other game the host decides **at each choice** (at start, and on a live switch of the in-game panel), never per frame, so the two engines do not alternate:
-- with a Lossless.dll present it runs LSFG with the player's saved LSFG settings (multiplier, target rate, flow scale), and the status says `Native FG is not available for this game: using LSFG, ...`;
+Native FG is a choice in the launcher (each game's own, else the default in Settings), but only a game whose profile has `fg_mv on` runs the engine. For any other game the host decides **at each choice** (at start, and on a live switch of the in-game panel), never per frame, so the two engines do not alternate:
+- with a Lossless.dll present it runs LSFG with the LSFG settings that game uses (multiplier, target rate, flow scale), and the status says `Native FG is not available for this game: using LSFG, ...`;
 - without a DLL, frame generation stays off, with the status `... LSFG's DLL is missing, frame generation off`.
 A game with a profile never needs the DLL. `DM_FG_ENGINE=mv` forces the engine on any game (bring-up). If the start-up self-test fails on a game with a profile, the generator takes the LSFG chain when the DLL is there, else frame generation is off; the log has a `[RED]` line, the status no fallback text.
 
@@ -119,10 +119,12 @@ One value a row; `game.py` validates them (`fg_rows`) and writes `DM_GAME_FG_*` 
 | `uicons` | 256 | `DM_FG_MV_UICONS` | `uigate` | Keep a group only when its move agrees with a vector around it | |
 | `uismall` | 512 | `DM_FG_MV_UISMALL` | `uigate` | Also move groups by 2 to 5 px when the vectors agree | |
 | `uicap` | 1024 | `DM_FG_MV_UICAP` | `uigate` | Tile cap 384 with a partial keep instead of the 128-tile whole-frame cliff; groups of more than 128 tiles never move | small, only on frames over 128 tiles |
+| `bothu` | 8192 | `DM_FG_MV_BOTHU` | | Both sides occluded and their unwarped pixels alike within `tol`: their blend (elsewhere `bothfar`'s rule) | about 0 |
+| `onespill` | 16384 | `DM_FG_MV_ONESPILL` (1; `2`, everywhere, is a test arm with no row) | `bothu` | A side whose sample lies in a nearer object's outline spill counts as occluded too, on flat background only (a thin dark rim in gaps beside a moving character) | about 0.003 |
 | `stfix` | 4096 | `DM_FG_MV_STFIX` | `static` | Unwarped blend also for a screen-fixed additive overlay without vectors (a 3D cursor that the camera follows) | about +0.03 (in the static pass) |
 | `uisplit` | 2048 | `DM_FG_MV_UISPLIT` (`DM_FG_MV_UISGUARD`, `DM_FG_MV_UISPASTE`) | `uipick`, `uicons`, `uismall` | Move the label part of a group that does not move (a label touching HUD); a guard next to changing HUD; a paste that keeps still HUD | only on frames with groups that do not move |
 
-The first game's rows set every rule but `dither` (mask `0x1fdf`). The costs are those measured on the version before the speed-ups of the same stages (4.91 ms in total); the three UI rules were measured in this version.
+The first game's rows set every rule but `dither` (mask `0x7fdf`). The costs are those measured on the version before the speed-ups of the same stages (4.91 ms in total); the three UI rules were measured in this version.
 
 ### Tuning (`fg_tune`)
 | Name | Env | Core default | Range | Effect |
