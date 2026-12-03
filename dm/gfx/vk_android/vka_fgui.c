@@ -41,11 +41,14 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_n, g_dn;                 // snapshots / motion vector copies begun (the recording thread writes, the present thread reads under g_mu)
 static fgp_state g_pin; static uint64_t g_held_fr;   // the slots frame generation's submissions read (vka_fgpin.h); the last frame that took no copy for it (under g_mu)
 static _Atomic unsigned g_npin;            // pins held (g_pin's count, for vka_fgui_pinned without the lock)
-static uint64_t g_nlay; static int g_badfmt, g_badfmt_vk;   // layers snapped; the pre-UI target / UI layer refused for their format (1 / 2) and its VkFormat (vka_fgui_nopre; under g_mu)
+static uint64_t g_nlay; static int g_badfmt, g_badfmt_vk;   // layers snapped; the pre-UI target / UI layer refused for its format (1 / 2, until that one passes again) and the VkFormat (vka_fgui_nopre; under g_mu)
+static uint64_t g_badfmt_tex, g_badfmt_img;   // the refused one's texture (pre-UI: serial; UI layer: texture ID) and its image's serial (a shared image has another's)
 static vka_img *g_pass_c0; static int g_pass_pre, g_pass_comp, g_layer_tid;   // the pass in progress (recording thread)
+static VkFormat g_pass_fmt; static uint64_t g_pass_tex;   // the pre-UI target's format as the pass writes it and its texture's serial (vka_draw.c vka_rp_att_fmt)
 static _Atomic uint64_t g_win[2];          // the last presented window texture serials (vka_fgui_note_present)
 
 uint64_t vka_exec_cur_fence(void); uint64_t vka_frame(void); uint64_t now_ns(void);
+VkFormat vka_rp_att_fmt(const vka_img *im, uint64_t *tex);   // vka_draw.c
 // The switches, as one snapshot both threads read (vka_gensnap.h): built whole when vka_env_gen moved, and the changes logged once, by the thread that built it. keys()
 // is never called under g_mu
 typedef struct { uint32_t gen; uint64_t kpre, kcomp; int on, lay, cut, log; } fgui_keys;
@@ -107,7 +110,16 @@ static int snap(VkCommandBuffer cb, const vka_img *src, oimg *dst, VkFormat fmt,
     return 1;
 }
 
-static int rgba8(const vka_img *im) { return im->f.vk == VK_FORMAT_R8G8B8A8_UNORM || im->f.vk == VK_FORMAT_R8G8B8A8_SRGB; }   // the pre-UI and layer formats the composite reads
+// The pre-UI and layer formats the composite reads: the format the pass writes / the composite samples, not the image's own. Textures of one storage and shape may
+// share an image of another format of the same texel size (vka_tex.c same_shape); its bits are then RGBA8 texels, and snap() copies them as they are
+static int rgba8(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB; }
+// The pre-UI target (1) or the UI layer (2) refused for its format: the reason vka_fgui_nopre gives until that one passes again ([RED] the first 4 times it starts)
+static void bad_fmt(int what, VkFormat f, uint64_t tex, uint64_t img) {
+    pthread_mutex_lock(&g_mu); int was = g_badfmt; g_badfmt = what; g_badfmt_vk = f; g_badfmt_tex = tex; g_badfmt_img = img; pthread_mutex_unlock(&g_mu);
+    static int told[3]; if (was != what && told[what]++ < 4)
+        VRED("fg ui: the %s (%s %llu, image serial %llu) is VkFormat %d, not RGBA8: no picture without UI", what == 1 ? "pre-UI target" : "UI layer",
+             what == 1 ? "texture serial" : "texture ID", (unsigned long long)tex, (unsigned long long)img, f);
+}
 static void held_log(const char *what, unsigned k, uint64_t n) {   // a slot frame generation still reads was not rewritten (logged the 1st, 2nd, 4th, 8th ... time)
     if (n & (n - 1)) return;
     VLOG("fg ui: %s slot %u still read by frame generation: no copy this frame (%llu so far; the present runs behind the game)", what, k, (unsigned long long)n);
@@ -115,24 +127,21 @@ static void held_log(const char *what, unsigned k, uint64_t n) {   // a slot fra
 // The recording thread: each draw (vka_draw.c), each texture binding of a fragment shader (vka_draw.c stage_writes), each pass end (vka_draw.c vka_rp_end)
 void vka_fgui_draw(uint64_t fkey, vka_img *c0) {
     const fgui_keys *K = keys(); if (!K->on || !fkey) return;
-    if (fkey == K->kpre) { g_pass_pre = 1; g_pass_c0 = c0; }
+    if (fkey == K->kpre) { g_pass_pre = 1; g_pass_c0 = c0; g_pass_fmt = c0 ? vka_rp_att_fmt(c0, &g_pass_tex) : VK_FORMAT_UNDEFINED; }
     else if (fkey == K->kcomp) g_pass_comp = 1;
 }
 void vka_fgui_tex(uint64_t key, int tid) { const fgui_keys *K = keys(); if (K->on && key == K->kcomp && tid) g_layer_tid = tid; }
 void vka_fgui_pass_end(VkCommandBuffer cb) {
     const fgui_keys *K = keys();
     if (!g_pass_pre && !g_pass_comp) return;
-    int pre = g_pass_pre, comp = g_pass_comp; vka_img *c0 = g_pass_c0; g_pass_pre = g_pass_comp = 0; g_pass_c0 = NULL;
+    int pre = g_pass_pre, comp = g_pass_comp; vka_img *c0 = g_pass_c0; VkFormat cf = g_pass_fmt; uint64_t ct = g_pass_tex; g_pass_pre = g_pass_comp = 0; g_pass_c0 = NULL;
     if (!K->on || !cb) return;
     uint64_t fr = vka_frame(), fe = vka_exec_cur_fence();
-    if (pre && c0 && !rgba8(c0)) {   // (a 32-bit target of another format would be read as RGBA8: no snapshot)
-        pthread_mutex_lock(&g_mu); int was = g_badfmt; g_badfmt = 1; g_badfmt_vk = c0->f.vk; pthread_mutex_unlock(&g_mu);
-        if (!was) VRED("fg ui: the pre-UI target (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)c0->serial, c0->f.vk);
-        pre = 0;
-    }
+    if (pre && c0 && !rgba8(cf)) { bad_fmt(1, cf, ct, c0->serial); pre = 0; }   // (a target written in another format would be read as RGBA8: no snapshot)
     if (pre && c0) {   // (a slot frame generation still reads is neither rewritten nor resized: no snapshot this frame, which is then generated from its window texture)
         pthread_mutex_lock(&g_mu); unsigned k = (unsigned)(g_n % NS); int free_ = fgp_may_write(&g_pin, FGP_SNAP, k); uint64_t held = g_pin.held[FGP_SNAP];
         if (free_) S[k].has_pre = S[k].has_layer = 0; else g_held_fr = fr;   // (taken as not ready while it is rewritten)
+        if (g_badfmt == 1) g_badfmt = 0;
         pthread_mutex_unlock(&g_mu);
         if (!free_) { held_log("snapshot", k, held); pre = 0; }
     }
@@ -142,7 +151,7 @@ void vka_fgui_pass_end(VkCommandBuffer cb) {
         int ok = snap(cb, c0, &S[k].pre, VK_FORMAT_R8G8B8A8_UNORM, 0xF6100000ull + k);
         vka_barrier(cb);
         pthread_mutex_lock(&g_mu); S[k].fence = fe; S[k].frame = fr; S[k].n = g_n; S[k].has_pre = ok; S[k].pre_serial = c0->serial; g_n++; pthread_mutex_unlock(&g_mu);
-        static int told; if (!told && ok) { told = 1; VLOG("fg ui: first pre-UI snapshot: serial %llu %ux%u VkFormat %d, frame %llu fence %llu", (unsigned long long)c0->serial, c0->w, c0->h, c0->f.vk, (unsigned long long)fr, (unsigned long long)fe); }
+        static int told; if (!told && ok) { told = 1; VLOG("fg ui: first pre-UI snapshot: texture serial %llu (image serial %llu) %ux%u VkFormat %d, frame %llu fence %llu", (unsigned long long)ct, (unsigned long long)c0->serial, c0->w, c0->h, cf, (unsigned long long)fr, (unsigned long long)fe); }
         if (!ok) { static int bad; if (!bad++) VRED("fg ui: the pre-UI target (serial %llu, VkFormat %d, %u bytes a texel) cannot be copied: no snapshot", (unsigned long long)c0->serial, c0->f.vk, c0->f.bpb); }
     }
     if (comp) {
@@ -152,16 +161,13 @@ void vka_fgui_pass_end(VkCommandBuffer cb) {
         pthread_mutex_unlock(&g_mu);
         if (!same) return;
         vka_img *L = g_layer_tid ? vka_tex_id_img(g_layer_tid, cb) : NULL;
+        VkFormat lf = L ? vka_tex_id_vkfmt(g_layer_tid) : VK_FORMAT_UNDEFINED;   // (the texture's own format, as the composite samples it)
         vka_barrier(cb);
-        if (L && !rgba8(L)) {
-            pthread_mutex_lock(&g_mu); int was = g_badfmt; g_badfmt = 2; g_badfmt_vk = L->f.vk; pthread_mutex_unlock(&g_mu);
-            if (was != 2) VRED("fg ui: the UI layer (serial %llu) is VkFormat %d, not RGBA8: no picture without UI", (unsigned long long)L->serial, L->f.vk);
-            return;
-        }
+        if (L && !rgba8(lf)) { bad_fmt(2, lf, (uint64_t)g_layer_tid, L->serial); return; }
         int ok = L && L->w == S[k].pre.im->w && L->h == S[k].pre.im->h && snap(cb, L, &S[k].layer, VK_FORMAT_R8G8B8A8_UNORM, 0xF6200000ull + k);
         vka_barrier(cb);
-        pthread_mutex_lock(&g_mu); S[k].has_layer = ok; S[k].layer_serial = L ? L->serial : 0; if (ok) g_nlay++; pthread_mutex_unlock(&g_mu);
-        static int told; if (!told && ok) { told = 1; VLOG("fg ui: first UI layer snapshot: serial %llu %ux%u VkFormat %d (texture ID %d), frame %llu fence %llu", (unsigned long long)L->serial, L->w, L->h, L->f.vk, g_layer_tid, (unsigned long long)fr, (unsigned long long)fe); }
+        pthread_mutex_lock(&g_mu); S[k].has_layer = ok; S[k].layer_serial = L ? L->serial : 0; if (ok) g_nlay++; if (g_badfmt == 2) g_badfmt = 0; pthread_mutex_unlock(&g_mu);
+        static int told; if (!told && ok) { told = 1; VLOG("fg ui: first UI layer snapshot: serial %llu %ux%u VkFormat %d (texture ID %d), frame %llu fence %llu", (unsigned long long)L->serial, L->w, L->h, lf, g_layer_tid, (unsigned long long)fr, (unsigned long long)fe); }
         if (!ok) { static int bad; if (bad++ < 4) VRED("fg ui: UI layer (texture ID %d, %s) not snapped", g_layer_tid, L ? "other size or format" : "no image"); }
     }
 }
@@ -243,9 +249,10 @@ uint64_t vka_fgui_snap_q(VkImage pre, unsigned margin) {
 void vka_fgui_nopre(const vka_fgui_frame *u, uint32_t w, uint32_t h, char *b, size_t n) {
     const fgui_keys *K = keys();
     if (!K->kpre || !K->kcomp) { snprintf(b, n, "%s", "the game's profile names no pre-UI pass and UI layer (fg_ui_pre, fg_ui_layer; DM_FG_UI_PRE, DM_FG_UI_COMP)"); return; }
-    pthread_mutex_lock(&g_mu); uint64_t np = g_n, nl = g_nlay, hf = g_held_fr; int bad = g_badfmt, bad_vk = g_badfmt_vk; pthread_mutex_unlock(&g_mu);
+    pthread_mutex_lock(&g_mu); uint64_t np = g_n, nl = g_nlay, hf = g_held_fr, bad_t = g_badfmt_tex, bad_i = g_badfmt_img; int bad = g_badfmt, bad_vk = g_badfmt_vk; pthread_mutex_unlock(&g_mu);
     unsigned long long fr = (unsigned long long)vka_frame();
-    if (bad) snprintf(b, n, "the %s is VkFormat %d, not RGBA8", bad == 1 ? "pre-UI target" : "UI layer", bad_vk);
+    if (bad) snprintf(b, n, "the %s (%s %llu, image serial %llu) is VkFormat %d, not RGBA8", bad == 1 ? "pre-UI target" : "UI layer", bad == 1 ? "texture serial" : "texture ID",
+                      (unsigned long long)bad_t, (unsigned long long)bad_i, bad_vk);
     else if (!np) snprintf(b, n, "the pre-UI pass key %016llx never matched in %llu frames", (unsigned long long)K->kpre, fr);
     else if (!nl) snprintf(b, n, "the UI composite key %016llx never matched in %llu frames", (unsigned long long)K->kcomp, fr);
     else if (u && u->has_ui && (u->w != w || u->h != h)) snprintf(b, n, "it is %ux%u, the window's picture %ux%u", u->w, u->h, w, h);
