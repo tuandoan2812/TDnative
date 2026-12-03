@@ -232,6 +232,7 @@ static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut;   // classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
     uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf;
     vka_img *cim[8]; uint32_t clv[8], cl0[8]; int nci;   // the colour attachments (DM_VK_NANSCAN)
+    VkFormat cwf[8]; uint64_t cts[8];                     // each one's format as the pass writes it (its view's) and its texture's serial (vka_rp_att_fmt)
     p_set_rt rt; int has_rt;                             // the targets it was opened for: a later SET_RT of the same targets keeps it open
     uint32_t cnl[8], dnl; VkExtent2D cext[8], dext;      // each attachment's layers and level size (clears in the pass must cover what they would outside it)
     int swrite;                                          // a draw of the pass wrote memory (storage buffers or images, raw global stores, a geometry shader's claim)
@@ -535,6 +536,13 @@ void vka_rp_end(void) {
     vka_crumb(g_cb, CR_PASS_END, (uint64_t)R.area.extent.width << 32 | R.area.extent.height);   // DM_VK_CRUMBS=2
     if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
 }
+// The format colour attachment im of the open pass is written in (its view's: a texture may share an image of another format of the same texel size), and its texture's
+// serial; VK_FORMAT_UNDEFINED = not an attachment of the pass (vka_fgui.c)
+VkFormat vka_rp_att_fmt(const vka_img *im, uint64_t *tex) {
+    for (int i = 0; i < R.nci; i++) if (R.cim[i] == im) { if (tex) *tex = R.cts[i]; return R.cwf[i]; }
+    if (tex) *tex = 0;
+    return VK_FORMAT_UNDEFINED;
+}
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
 // Block-compressed textures as render targets. A GPU block encoder (agl's BC4 encoder; Ocarina of Time fills a 64x64x64 BC4 volume one depth plane a pass) draws into
@@ -725,6 +733,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         VkImageView v = vka_view(im, f.view, nl > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, l0, nl, NULL);
         if (!v) continue;
         ca[i].imageView = v; R.cf[i] = f.view; R.ckind[i] = f.kind; samples = im->samples; fb_im[nfb] = im; fb_lv[nfb++] = lv; s_im[i] = im; s_lv[i] = lv; s_nl[i] = nl;
+        R.cwf[R.nci] = vkfl_has(&im->fl, im->f.vk, f.view) ? f.view : im->f.vk; R.cts[R.nci] = t->serial;   // (vka_view: a format outside the image's list is viewed in the image's own)
         R.cim[R.nci] = im; R.clv[R.nci] = lv; R.cl0[R.nci++] = l0;
         rt_peek("colour", i, t, im, lv, l0, nl);
         uint32_t lw = im->w >> lv ? im->w >> lv : 1, lh = im->h >> lv ? im->h >> lv : 1;
