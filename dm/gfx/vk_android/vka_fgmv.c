@@ -93,8 +93,8 @@ static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
     n->uisr = VKA_ENV("DM_FG_MV_UISR", P->uisr); if (n->uisr < 1) n->uisr = 1; if (n->uisr > 12) n->uisr = 12;
     n->stat = VKA_ENV("DM_FG_MV_STATIC", !!(F & VKA_FGF_STATIC)); if (n->stat < 0 || n->stat > 2) n->stat = 1;
     n->staticz = VKA_ENV("DM_FG_MV_STATICZ", !!(F & VKA_FGF_STATICZ)); n->stfix = VKA_ENV("DM_FG_MV_STFIX", !!(F & VKA_FGF_STFIX)); n->bothfar = VKA_ENV("DM_FG_MV_BOTHFAR", !!(F & VKA_FGF_BOTHFAR));
-    n->bothu = VKA_ENV("DM_FG_MV_BOTHU", 0);   // (no profile feature yet)
-    n->onespill = VKA_ENV("DM_FG_MV_ONESPILL", 0); if (n->onespill < 0 || n->onespill > 2) n->onespill = 0;   // (acts only with bothu)
+    n->bothu = VKA_ENV("DM_FG_MV_BOTHU", !!(F & VKA_FGF_BOTHU));
+    n->onespill = VKA_ENV("DM_FG_MV_ONESPILL", !!(F & VKA_FGF_ONESPILL)); if (n->onespill < 0 || n->onespill > 2) n->onespill = 0;   // (acts only with bothu)
     n->opsync = VKA_ENV("DM_FG_MV_OPSYNC", 0);
     if (was->want != n->want) VLOG("fg mv: frame generation engine %s%s", n->want ? "motion vectors" : "LSFG", env ? " (DM_FG_ENGINE)" : " (the launcher's choice)");
     if (n->want && !was->want && !P->mv) VRED_ONCE("fg mv: this game's profile has no fg_mv row: the engine was not validated on it (dm/games/README.md, the fg_* keys)");
