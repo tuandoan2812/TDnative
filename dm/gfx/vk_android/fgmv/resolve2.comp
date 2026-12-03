@@ -10,7 +10,9 @@
 // and C by the bilinear static weight, stws.comp), 0x40000 BOTHFAR (both sides occluded: the side whose occluder is farther, ties C), 0x80000 the UI flow (C's layer
 // with its moving tile groups pasted at time t, ugrp.comp's table: gather form), 0x100000 the occluded side's Catmull-Rom skipped, 0x200000 the split rule's rank-2 paste
 // on its R2 tiles (ui.glsl R_SPASTE; the tile flag 32 of usplit.comp / ugrp.comp phase 5; binding 13 the A2 layer), 0x400000 BOTHU (both sides occluded, both places on
-// the picture and the unwarped A(q), C(q) luma within tol: the unwarped t blend, else the BOTHFAR / C rule); debug 5: the layer the composite uses
+// the picture and the unwarped A(q), C(q) luma within tol: the unwarped t blend, else the BOTHFAR / C rule), 0x800000 ONESPILL (one side in, but its 3x3-max depth at the
+// sample (binding 14 / 15: the op pass's dilated depth) is nearer than the limit: the outline spill, treated as occluded, then BOTHU / BOTHFAR), 0x1000000 its flat test
+// (only where the 3x3 luma range of A and of C at q and |Y(A(q)) - Y(C(q))| are all below 6); debug 1: ONESPILL px magenta; debug 5: the layer the composite uses
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D ia;                  // A (display, UNORM view of the sRGB bits, linear, clamp)
 layout(set = 0, binding = 1) uniform sampler2D ic;                  // C
@@ -26,6 +28,8 @@ layout(set = 0, binding = 10) uniform sampler2D sw;                 // the stati
 layout(set = 0, binding = 11, rgba8) uniform readonly image2D layera; // A's UI layer
 layout(set = 0, binding = 12, std430) buffer UI { uint u[]; };   // (read; the first thread writes the UI flow's C_MAXSRC, C_ON, C_NM from phase 2's verdicts)
 layout(set = 0, binding = 13, rgba8) uniform readonly image2D layera2; // the A2 layer (the real frame's before A; the rank-2 paste)
+layout(set = 0, binding = 14, r32f) uniform readonly image2D da;     // A's dilated depth (op.comp od: the 3x3 max)
+layout(set = 0, binding = 15, r32f) uniform readonly image2D dc;     // C's
 layout(push_constant) uniform PC {
     int W, H, iw, ih;
     float t, mvx, mvy, ratio;
@@ -121,6 +125,21 @@ void main() {
         float lim = zt * pc.ratio + 1e-6;   // (ratio = 1.05)
         float zsA = imageLoad(za, xa).r, zsC = imageLoad(zc, xc).r;
         bool okA = inA && !(zsA > lim), okC = inC && !(zsC > lim);
+        bool os = false;
+        if ((pc.flags & 0x800000u) != 0u && okA != okC && (okA ? imageLoad(da, xa).r : imageLoad(dc, xc).r) > lim) {   // ONESPILL
+            bool fl = true;
+            if ((pc.flags & 0x1000000u) != 0u) {   // the flat test: the 3x3 luma range of A and of C at q, and |Y(A(q)) - Y(C(q))|, all below 6 (encoded 0..255, as BOTHU)
+                float amn = 1e9, amx = -1e9, cmn = 1e9, cmx = -1e9;
+                for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    ivec2 s = clamp(p + ivec2(dx, dy), ivec2(0), ivec2(pc.W, pc.H) - 1);
+                    float ya = dot(texelFetch(ia, s, 0).rgb * 255.0, LW), yc = dot(texelFetch(ic, s, 0).rgb * 255.0, LW);
+                    amn = min(amn, ya); amx = max(amx, ya); cmn = min(cmn, yc); cmx = max(cmx, yc);
+                }
+                float d0 = abs(dot((texelFetch(ia, p, 0).rgb - texelFetch(ic, p, 0).rgb) * 255.0, LW));
+                fl = max(max(amx - amn, cmx - cmn), d0) < 6.0;
+            }
+            if (fl) { okA = false; okC = false; os = true; }
+        }
         bool bu = false; vec3 a0 = vec3(0.0), c0 = vec3(0.0);
         if ((pc.flags & 0x400000u) != 0u && !okA && !okC && inA && inC) {   // BOTHU
             a0 = texelFetch(ia, p, 0).rgb; c0 = texelFetch(ic, p, 0).rgb;
@@ -154,7 +173,8 @@ void main() {
             float sB = textureLod(sw, (q + 0.5) / D, 0.0).r;
             if (sB > 0.0) { vec3 S0 = texelFetch(ia, p, 0).rgb * (1.0 - pc.t) + texelFetch(ic, p, 0).rgb * pc.t; G = G * (1.0 - sB) + S0 * sB; }
         }
-        if (dbg == 1u && bu) G = vec3(1.0, 1.0, 0.0) * (0.35 + 0.65 * G.g);   // BOTHU px: yellow
+        if (dbg == 1u && os) G = vec3(1.0, 0.0, 1.0) * (0.35 + 0.65 * G.g);   // ONESPILL px: magenta
+        else if (dbg == 1u && bu) G = vec3(1.0, 1.0, 0.0) * (0.35 + 0.65 * G.g);   // BOTHU px: yellow
         else if (dbg == 1u) G = vec3(okA && !okC ? 1.0 : 0.0, okC && !okA ? 1.0 : 0.0, okA && okC ? (agree ? 1.0 : 0.4) : 0.0) * (0.35 + 0.65 * G.g);
         else if (dbg == 2u) G = clamp(vec3(0.5 + v / 64.0, zt > 0.0 ? 0.5 : 0.0), 0.0, 1.0);
         else if (dbg == 3u) G = vec3(dnC);

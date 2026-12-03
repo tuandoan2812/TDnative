@@ -106,6 +106,7 @@ DM_FG_MV_DEBUG	developer	Diagnostics			text			both
 DM_FG_MV_DITHER	developer	Performance			text			both			fg_feature				
 DM_FG_MV_EDGE_THR	developer	Performance			text			both			fg_tune				
 DM_FG_MV_FILL	developer	Performance			text			both			fg_tune				
+DM_FG_MV_ONESPILL	developer	Performance			text			both							
 DM_FG_MV_OPSYNC	developer	Diagnostics			text			both							
 DM_FG_MV_RATIO	developer	Performance			text			both			fg_tune				
 DM_FG_MV_REPLAY	internal	Diagnostics			text			both						test harness: replays frames from files	
