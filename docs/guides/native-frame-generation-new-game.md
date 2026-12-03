@@ -73,6 +73,7 @@ Each rule is a `fg_feature` row, off for a game with no row. Enable it with its 
 | `uipick`, `uicons`, `uismall` (`DM_FG_MV_UIPICK`, `_UICONS`, `_UISMALL`) | the HUD has look-alike icons side by side (a row of portraits) or eased pans | fast pan and slow cursor steps over a row of identical icons: no icon pasted the wrong way. Counters `repicked`, `vetoed ... cons`, `small` in the `fg mv ui:` line | about 0.07 ms together |
 | `static` + `staticz` (`DM_FG_MV_STATIC=1`, `DM_FG_MV_STATICZ=1`) | decals or shadows have no vector of their own | the shadow under a walking character: no double edge; flickering objects (fire) not faded | 0.7-0.9 ms |
 | `stfix` (`DM_FG_MV_STFIX=1`, with `static`) | a cursor or marker drawn into the scene without vectors, that the camera follows | a fast pan with the camera locked on the cursor: the cursor stays in every frame | about 0.03 ms |
+| `bothu`, `onespill` (`DM_FG_MV_BOTHU=1`, `DM_FG_MV_ONESPILL=1`) | slabs or torn shards in gaps beside a moving character (between arm and body, between the legs); `onespill` then for a thin dark dashed rim left in those gaps | orbit a running character over flat background: the gaps show the background, no new shape on sky, columns or patterned floors (`DM_FG_MV_DEBUG=1`: yellow, magenta) | about 0.003 ms |
 | `dither` (`DM_FG_MV_DITHER=1`) | near-camera geometry is dithered in a 2x2 pattern: a slab of near depth appears at awnings and railings | `DM_FG_MV_DEBUG=3` and a walk past an awning | in the op pass |
 
 Tuning (`fg_tune`): keep the core defaults until a scene shows a problem. `fill` trades 0.35 ms (walking) for holes (0 to 6 steps), `soft` is 0 or 1, `ratio`, `tol` and `edge` are the occlusion, agreement and edge thresholds ([the tuning table](../reference/frame-generation.md#tuning-fg_tune)).
@@ -98,6 +99,9 @@ fg_feature	staticz
 fg_feature	stfix
 fg_feature	bothfar
 fg_feature	cut
+# Gaps beside a running character: the both-occluded blend and its one-side spill rule
+fg_feature	bothu
+fg_feature	onespill
 # The core defaults written out; cut_mv is 250 px at 1132 render width as a fraction of it
 fg_tune	ratio	0.05
 fg_tune	tol	40
