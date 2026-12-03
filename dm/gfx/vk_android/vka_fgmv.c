@@ -21,7 +21,9 @@
 // content without its own vectors such as a character's shadow blended unwarped where that explains A and C better, fgmv/stws.comp), DM_FG_MV_STATICZ (not where the
 // field's surface is in front of what A and C show there), DM_FG_MV_STFIX (the static candidate also for a screen-fixed additive overlay without vectors: a 3D cursor
 // the camera follows), DM_FG_MV_BOTHFAR (both sides occluded: the side whose occluder is farther, not C), DM_FG_MV_BOTHU (both sides occluded, both places on the
-// picture and the unwarped A and C luma there within the tolerance: the unwarped t blend of A and C; else the rule before; default 0).
+// picture and the unwarped A and C luma there within the tolerance: the unwarped t blend of A and C; else the rule before; default 0), DM_FG_MV_ONESPILL (only with
+// DM_FG_MV_BOTHU on: one side in, but its dilated (3x3 max) depth at the sample nearer than the limit, the occluder's outline spill: that side counts as occluded too, so
+// the pixel takes the BOTHU / BOTHFAR rule; 1 only where A and C are flat there (3x3 luma range and their difference below 6), 2 everywhere (a test arm); default 0).
 // Diagnostics: DM_VK_FG_GPUTIME=<s> ("fg mv gpu:" per pass, "fg mv op gpu:"), DM_FG_MV_OPSYNC=1 (the op pass's timestamps after an encoder sync: a valid op time, it
 // stalls the recording thread each frame), DM_FG_MV_REPLAY=<tag> (a new value runs once): <DM_CTL folder>/fgmv/r<tag>/manifest.txt through the same passes, each pair
 // twice (see mv_replay), DM_FG_MV_REPLAY_DUMP=1.
@@ -65,7 +67,7 @@ enum { LEV = 1 | 2 | 4 };   // the UI flow shaders' bits (ui.glsl L_*: 1 split o
 // built it. An entry point copies it once (Kv) and hands K to what it calls, so one call never mixes two snapshots
 typedef struct {
     uint32_t gen; int want, dbg, soft; float ratio, tol, thr; int fill, dither;
-    int uiflow, uigate, uirules, x17, npass, uicapn, uisr, stat, staticz, stfix, bothfar, bothu, opsync;   // stat: DM_FG_MV_STATIC (0, 1, 2 quarter size)
+    int uiflow, uigate, uirules, x17, npass, uicapn, uisr, stat, staticz, stfix, bothfar, bothu, onespill, opsync;   // stat: DM_FG_MV_STATIC (0, 1, 2 quarter size)
 } fgmv_keys;
 static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
     const vka_fgprof *P = vka_fgprof_get(); unsigned F = P->features; int env;
@@ -92,6 +94,7 @@ static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
     n->stat = VKA_ENV("DM_FG_MV_STATIC", !!(F & VKA_FGF_STATIC)); if (n->stat < 0 || n->stat > 2) n->stat = 1;
     n->staticz = VKA_ENV("DM_FG_MV_STATICZ", !!(F & VKA_FGF_STATICZ)); n->stfix = VKA_ENV("DM_FG_MV_STFIX", !!(F & VKA_FGF_STFIX)); n->bothfar = VKA_ENV("DM_FG_MV_BOTHFAR", !!(F & VKA_FGF_BOTHFAR));
     n->bothu = VKA_ENV("DM_FG_MV_BOTHU", 0);   // (no profile feature yet)
+    n->onespill = VKA_ENV("DM_FG_MV_ONESPILL", 0); if (n->onespill < 0 || n->onespill > 2) n->onespill = 0;   // (acts only with bothu)
     n->opsync = VKA_ENV("DM_FG_MV_OPSYNC", 0);
     if (was->want != n->want) VLOG("fg mv: frame generation engine %s%s", n->want ? "motion vectors" : "LSFG", env ? " (DM_FG_ENGINE)" : " (the launcher's choice)");
     if (n->want && !was->want && !P->mv) VRED_ONCE("fg mv: this game's profile has no fg_mv row: the engine was not validated on it (dm/games/README.md, the fg_* keys)");
@@ -143,15 +146,15 @@ static void opset_free(opset *s) { img_free(&s->z); img_free(&s->d); img_free(&s
 static const VkDescriptorType DS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, DI = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, DB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 static const VkDescriptorType T_OP[] = {DS, DS, DI, DI, DI, DI, DI}, T_SP[] = {DI, DI, DI, DI}, T_RE[] = {DS, DS, DI, DI, DI, DS, DS, DI, DI, DB}, T_AT[] = {DI},
                               T_F2[] = {DI, DI, DI, DI, DI}, T_Q4[] = {DI, DB, DI}, T_TI[] = {DB}, T_GR[] = {DB, DI}, T_RF[] = {DI, DI, DB}, T_SS[] = {DS, DS, DI, DI, DI, DI, DI, DI, DI},
-                              T_R2[] = {DS, DS, DI, DI, DI, DS, DS, DI, DI, DB, DS, DI, DB, DI}, T_SPL[] = {DB, DI, DI, DI};
+                              T_R2[] = {DS, DS, DI, DI, DI, DS, DS, DI, DI, DB, DS, DI, DB, DI, DI, DI}, T_SPL[] = {DB, DI, DI, DI};
 static const VkDescriptorType *const TY[NP] = {T_OP, T_SP, T_RE, T_AT, T_F2, T_Q4, T_TI, T_GR, T_RF, T_R2, T_SS, T_TI, T_OP, T_SPL};
-static const uint32_t NB[NP] = {7, 4, 10, 1, 5, 3, 1, 2, 3, 14, 9, 1, 7, 4};
+static const uint32_t NB[NP] = {7, 4, 10, 1, 5, 3, 1, 2, 3, 16, 9, 1, 7, 4};
 #define MAXNB 16   // the largest binding count of any pipeline (the stack arrays in pipes() and bind() are sized by it)
-_Static_assert(sizeof T_OP / sizeof *T_OP == 7 && sizeof T_RE / sizeof *T_RE == 10 && sizeof T_SS / sizeof *T_SS == 9 && sizeof T_R2 / sizeof *T_R2 == 14 && sizeof T_R2 / sizeof *T_R2 <= MAXNB, "binding type lists and NB disagree");
+_Static_assert(sizeof T_OP / sizeof *T_OP == 7 && sizeof T_RE / sizeof *T_RE == 10 && sizeof T_SS / sizeof *T_SS == 9 && sizeof T_R2 / sizeof *T_R2 == 16 && sizeof T_R2 / sizeof *T_R2 <= MAXNB, "binding type lists and NB disagree");
 typedef struct { int iw, ih; float thr, zmin; uint32_t flags; } pc_op;   // flags: 1 dither rule, 2 separable edge distance
 typedef struct { int iw, ih; float t, mvx, mvy; uint32_t cshift; int coff, cmax; uint32_t ishift, imask; } pc_sp;   // the key's layout (key_lay)
 typedef struct { int iw, ih, iters; uint32_t flags, imask; } pc_f2;   // flags: 1 pick map, 2 field
-typedef struct { int W, H, iw, ih; float t, mvx, mvy, ratio, tol, feather, ew, eh; uint32_t flags; } pc_re;   // ew, eh: the op images' size when larger than iw x ih (else 0)   // flags 0x20000 static, 0x40000 bothfar, 0x80000 UI flow, 0x400000 bothu (resolve2)
+typedef struct { int W, H, iw, ih; float t, mvx, mvy, ratio, tol, feather, ew, eh; uint32_t flags; } pc_re;   // ew, eh: the op images' size when larger than iw x ih (else 0)   // flags 0x20000 static, 0x40000 bothfar, 0x80000 UI flow, 0x400000 bothu, 0x800000 onespill, 0x1000000 its flat test (resolve2)
 typedef struct { int slot, W, H, store; } pc_q4;
 typedef struct { int slot, sr; } pc_ti;
 typedef struct { int phase, slot, gate, wcap, big; float t, mvx, mvy, kx, ky, sx, sy; int capn, lev; } pc_gr;   // capn: the tile cap (ui.glsl R_CAP); lev: ui.glsl L_*
@@ -652,13 +655,15 @@ static void rec_gen(VkCommandBuffer cb, const fgmv_keys *K, const opset *A, cons
         gen_pass(cb, 4, &r); vka_barrier(cb);
     }
     if (mark) mark(cb, 7);
-    dsc dr[14] = {{aview, g_lin}, {cview, g_lin}, {rep ? VK_NULL_HANDLE : pick ? M.pick.v : M.field.v}, {rep ? VK_NULL_HANDLE : A->z.v}, {rep ? VK_NULL_HANDLE : C->z.v},
+    dsc dr[16] = {{aview, g_lin}, {cview, g_lin}, {rep ? VK_NULL_HANDLE : pick ? M.pick.v : M.field.v}, {rep ? VK_NULL_HANDLE : A->z.v}, {rep ? VK_NULL_HANDLE : C->z.v},
                   {rep ? VK_NULL_HANDLE : A->e.v, g_lin}, {rep ? VK_NULL_HANDLE : C->e.v, g_lin}, {layer}, {out}, {.b = rbuf ? rbuf : M.zb, .off = rbuf ? roff : 0, .range = 32},
-                  {stb ? sw->v : VK_NULL_HANDLE, g_lin}, {ui ? x->la : VK_NULL_HANDLE}, {.b = M.ub}, {ui && (K->uirules & 160) == 160 ? x->a2 : VK_NULL_HANDLE}};
+                  {stb ? sw->v : VK_NULL_HANDLE, g_lin}, {ui ? x->la : VK_NULL_HANDLE}, {.b = M.ub}, {ui && (K->uirules & 160) == 160 ? x->a2 : VK_NULL_HANDLE},
+                  {rep ? VK_NULL_HANDLE : A->d.v}, {rep ? VK_NULL_HANDLE : C->d.v}};
     int big = !rep && (C->cw != C->w || C->ch != C->h);   // (op images larger than the size in use: the edge distance is sampled in their corner)
     pc_re pr = {(int)w, (int)h, rep ? 1 : (int)C->w, rep ? 1 : (int)C->h, t, sc ? sc[0] : 1, sc ? sc[1] : 1, K->ratio, K->tol, 0.0f, big ? (float)C->cw : 0, big ? (float)C->ch : 0,
                 (layer ? 1u : 0u) | (rep ? 2u : 0u) | (cutf ? 4u : 0u) | (K->soft ? 8u : 0u) | ((uint32_t)(dbg & 15) << 8) | (pick ? 0x10000u : 0u) |
-                (stb ? 0x20000u : 0u) | (b4 && K->bothfar ? 0x40000u : 0u) | (b4 && K->bothu ? 0x400000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
+                (stb ? 0x20000u : 0u) | (b4 && K->bothfar ? 0x40000u : 0u) | (b4 && K->bothu ? 0x400000u : 0u) |
+                (b4 && K->bothu && K->onespill ? 0x800000u : 0u) | (b4 && K->bothu && K->onespill == 1 ? 0x1000000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
                 (ui && (K->uirules & 160) == 160 && x->a2 ? 0x200000u : 0u)};
     bind(cb, b4 ? PR2 : PR, dr, &pr); vk.vkCmdDispatch(cb, (w + 15) / 16, (h + 15) / 16, 1);
     if (x && x->hslot >= 0 && ui && x->first) {   // the counters (vka_fgmv_done)
@@ -798,9 +803,9 @@ void vka_fgmv_done(unsigned k) {
     if (now - M.tt0 >= VKA_ENVF("DM_VK_FG_GPUTIME", 10) && M.tn) {
         double s = 0; for (int i = 1; i < NQ - 1; i++) s += M.tsum[i];
         VLOG("fg mv gpu: %u frames, mean ms: input copy tail %.3f, cut guard %.3f, key clear %.3f, splat %.3f, fill %.3f, ui flow %.3f, static %.3f, resolve+UI %.3f, more generated %.3f"
-             " (total %.3f; after the copy %.3f) [dither %d uiflow %d uigate %d static %d staticz %d bothfar %d]", M.tn, M.tsum[0] / M.tn,
+             " (total %.3f; after the copy %.3f) [dither %d uiflow %d uigate %d static %d staticz %d bothfar %d bothu %d onespill %d]", M.tn, M.tsum[0] / M.tn,
              M.tsum[1] / M.tn, M.tsum[2] / M.tn, M.tsum[3] / M.tn, M.tsum[4] / M.tn, M.tsum[5] / M.tn, M.tsum[6] / M.tn, M.tsum[7] / M.tn, M.tsum[8] / M.tn,
-             (s + M.tsum[0]) / M.tn, s / M.tn, K->dither, K->uiflow, K->uigate, K->stat, K->staticz, K->bothfar);
+             (s + M.tsum[0]) / M.tn, s / M.tn, K->dither, K->uiflow, K->uigate, K->stat, K->staticz, K->bothfar, K->bothu, K->onespill);
         memset(M.tsum, 0, sizeof M.tsum); M.tn = 0; M.tt0 = now; }
 }
 
@@ -914,8 +919,8 @@ static void mv_replay(int tag) {
             memset(map + off[6], 0, rone);   // mvA: zero (A's op pass gives its depth and edges only)
             snprintf(path, sizeof path, "%s/replay.txt", dir); rf = fopen(path, "w");
             if (rf) fprintf(rf, "# fg mv replay r%d: %ux%u render %ux%u, ratio %.3f tol %.1f thr %.3f fill %d soft %d dither %d debug %d"
-                            " uiflow %d uigate %d uisr %d static %d staticz %d bothfar %d; per pair: name t hash1 hash2 same|DIFFERS\n",
-                            tag, W, H, RW, RH, K->ratio, K->tol, K->thr, K->fill, K->soft, K->dither, K->dbg, K->uiflow, K->uigate, K->uisr, K->stat, K->staticz, K->bothfar);
+                            " uiflow %d uigate %d uisr %d static %d staticz %d bothfar %d bothu %d onespill %d; per pair: name t hash1 hash2 same|DIFFERS\n",
+                            tag, W, H, RW, RH, K->ratio, K->tol, K->thr, K->fill, K->soft, K->dither, K->dbg, K->uiflow, K->uigate, K->uisr, K->stat, K->staticz, K->bothfar, K->bothu, K->onespill);
             setup = 1; continue;
         }
         if (!setup || nt < 11 || strcmp(tok[0], "pair")) continue;
