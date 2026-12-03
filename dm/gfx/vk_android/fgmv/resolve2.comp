@@ -9,7 +9,8 @@
 // resolve2 (the extended rules, used when one of them is on; resolve.comp is the same without them): flags 0x20000 the static candidate (G toward the unwarped t blend of A
 // and C by the bilinear static weight, stws.comp), 0x40000 BOTHFAR (both sides occluded: the side whose occluder is farther, ties C), 0x80000 the UI flow (C's layer
 // with its moving tile groups pasted at time t, ugrp.comp's table: gather form), 0x100000 the occluded side's Catmull-Rom skipped, 0x200000 the split rule's rank-2 paste
-// on its R2 tiles (ui.glsl R_SPASTE; the tile flag 32 of usplit.comp / ugrp.comp phase 5; binding 13 the A2 layer); debug 5: the layer the composite uses
+// on its R2 tiles (ui.glsl R_SPASTE; the tile flag 32 of usplit.comp / ugrp.comp phase 5; binding 13 the A2 layer), 0x400000 BOTHU (both sides occluded, both places on
+// the picture and the unwarped A(q), C(q) luma within tol: the unwarped t blend, else the BOTHFAR / C rule); debug 5: the layer the composite uses
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D ia;                  // A (display, UNORM view of the sRGB bits, linear, clamp)
 layout(set = 0, binding = 1) uniform sampler2D ic;                  // C
@@ -120,11 +121,16 @@ void main() {
         float lim = zt * pc.ratio + 1e-6;   // (ratio = 1.05)
         float zsA = imageLoad(za, xa).r, zsC = imageLoad(zc, xc).r;
         bool okA = inA && !(zsA > lim), okC = inC && !(zsC > lim);
+        bool bu = false; vec3 a0 = vec3(0.0), c0 = vec3(0.0);
+        if ((pc.flags & 0x400000u) != 0u && !okA && !okC && inA && inC) {   // BOTHU
+            a0 = texelFetch(ia, p, 0).rgb; c0 = texelFetch(ic, p, 0).rgb;
+            bu = abs(dot(a0 * 255.0, LW) - dot(c0 * 255.0, LW)) < pc.tol;
+        }
         float nb = (pc.flags & 0x40000u) != 0u ? (zsC <= zsA ? 1.0 : 0.0) : 1.0;
         // flags 0x100000: not both in: C's weight is exactly 0 or 1 (no blend, no soft band, no feather), so the other side's Catmull-Rom is skipped (the same G:
         // the op pass's vectors are finite, so both places and samples are, and the skipped one is multiplied by 0)
         bool one = (pc.flags & 0x100000u) != 0u && !(okA && okC); float w1 = okC ? 1.0 : (okA ? 0.0 : nb);
-        vec3 sa = one && w1 == 1.0 ? vec3(0.0) : cr9(ia, a, D), sc = one && w1 == 0.0 ? vec3(0.0) : cr9(ic, c, D);
+        vec3 sa = (bu || (one && w1 == 1.0)) ? vec3(0.0) : cr9(ia, a, D), sc = (bu || (one && w1 == 0.0)) ? vec3(0.0) : cr9(ic, c, D);
         float la = dot(sa * 255.0, LW), lc = dot(sc * 255.0, LW);
         bool agree = abs(la - lc) < pc.tol;
         float wb = pc.t, wC = (okA && okC) ? (agree ? wb : 1.0) : (okC ? 1.0 : (okA ? 0.0 : nb));
@@ -143,11 +149,13 @@ void main() {
             wC = wC * fC + (1.0 - wC) * (1.0 - fA);
         }
         G = sa * (1.0 - wC) + sc * wC;
+        if (bu) G = a0 * (1.0 - pc.t) + c0 * pc.t;
         if ((pc.flags & 0x20000u) != 0u) {
             float sB = textureLod(sw, (q + 0.5) / D, 0.0).r;
             if (sB > 0.0) { vec3 S0 = texelFetch(ia, p, 0).rgb * (1.0 - pc.t) + texelFetch(ic, p, 0).rgb * pc.t; G = G * (1.0 - sB) + S0 * sB; }
         }
-        if (dbg == 1u) G = vec3(okA && !okC ? 1.0 : 0.0, okC && !okA ? 1.0 : 0.0, okA && okC ? (agree ? 1.0 : 0.4) : 0.0) * (0.35 + 0.65 * G.g);
+        if (dbg == 1u && bu) G = vec3(1.0, 1.0, 0.0) * (0.35 + 0.65 * G.g);   // BOTHU px: yellow
+        else if (dbg == 1u) G = vec3(okA && !okC ? 1.0 : 0.0, okC && !okA ? 1.0 : 0.0, okA && okC ? (agree ? 1.0 : 0.4) : 0.0) * (0.35 + 0.65 * G.g);
         else if (dbg == 2u) G = clamp(vec3(0.5 + v / 64.0, zt > 0.0 ? 0.5 : 0.0), 0.0, 1.0);
         else if (dbg == 3u) G = vec3(dnC);
     }

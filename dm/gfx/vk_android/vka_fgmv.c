@@ -20,7 +20,8 @@
 // tile grid's 1920x1088), DM_FG_MV_UIGATE (a group moves only with C's vectors about as large as its flow), DM_FG_MV_STATIC (1 half size, 2 quarter: the static candidate,
 // content without its own vectors such as a character's shadow blended unwarped where that explains A and C better, fgmv/stws.comp), DM_FG_MV_STATICZ (not where the
 // field's surface is in front of what A and C show there), DM_FG_MV_STFIX (the static candidate also for a screen-fixed additive overlay without vectors: a 3D cursor
-// the camera follows), DM_FG_MV_BOTHFAR (both sides occluded: the side whose occluder is farther, not C).
+// the camera follows), DM_FG_MV_BOTHFAR (both sides occluded: the side whose occluder is farther, not C), DM_FG_MV_BOTHU (both sides occluded, both places on the
+// picture and the unwarped A and C luma there within the tolerance: the unwarped t blend of A and C; else the rule before; default 0).
 // Diagnostics: DM_VK_FG_GPUTIME=<s> ("fg mv gpu:" per pass, "fg mv op gpu:"), DM_FG_MV_OPSYNC=1 (the op pass's timestamps after an encoder sync: a valid op time, it
 // stalls the recording thread each frame), DM_FG_MV_REPLAY=<tag> (a new value runs once): <DM_CTL folder>/fgmv/r<tag>/manifest.txt through the same passes, each pair
 // twice (see mv_replay), DM_FG_MV_REPLAY_DUMP=1.
@@ -64,7 +65,7 @@ enum { LEV = 1 | 2 | 4 };   // the UI flow shaders' bits (ui.glsl L_*: 1 split o
 // built it. An entry point copies it once (Kv) and hands K to what it calls, so one call never mixes two snapshots
 typedef struct {
     uint32_t gen; int want, dbg, soft; float ratio, tol, thr; int fill, dither;
-    int uiflow, uigate, uirules, x17, npass, uicapn, uisr, stat, staticz, stfix, bothfar, opsync;   // stat: DM_FG_MV_STATIC (0, 1, 2 quarter size)
+    int uiflow, uigate, uirules, x17, npass, uicapn, uisr, stat, staticz, stfix, bothfar, bothu, opsync;   // stat: DM_FG_MV_STATIC (0, 1, 2 quarter size)
 } fgmv_keys;
 static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
     const vka_fgprof *P = vka_fgprof_get(); unsigned F = P->features; int env;
@@ -90,6 +91,7 @@ static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
     n->uisr = VKA_ENV("DM_FG_MV_UISR", P->uisr); if (n->uisr < 1) n->uisr = 1; if (n->uisr > 12) n->uisr = 12;
     n->stat = VKA_ENV("DM_FG_MV_STATIC", !!(F & VKA_FGF_STATIC)); if (n->stat < 0 || n->stat > 2) n->stat = 1;
     n->staticz = VKA_ENV("DM_FG_MV_STATICZ", !!(F & VKA_FGF_STATICZ)); n->stfix = VKA_ENV("DM_FG_MV_STFIX", !!(F & VKA_FGF_STFIX)); n->bothfar = VKA_ENV("DM_FG_MV_BOTHFAR", !!(F & VKA_FGF_BOTHFAR));
+    n->bothu = VKA_ENV("DM_FG_MV_BOTHU", 0);   // (no profile feature yet)
     n->opsync = VKA_ENV("DM_FG_MV_OPSYNC", 0);
     if (was->want != n->want) VLOG("fg mv: frame generation engine %s%s", n->want ? "motion vectors" : "LSFG", env ? " (DM_FG_ENGINE)" : " (the launcher's choice)");
     if (n->want && !was->want && !P->mv) VRED_ONCE("fg mv: this game's profile has no fg_mv row: the engine was not validated on it (dm/games/README.md, the fg_* keys)");
@@ -149,7 +151,7 @@ _Static_assert(sizeof T_OP / sizeof *T_OP == 7 && sizeof T_RE / sizeof *T_RE == 
 typedef struct { int iw, ih; float thr, zmin; uint32_t flags; } pc_op;   // flags: 1 dither rule, 2 separable edge distance
 typedef struct { int iw, ih; float t, mvx, mvy; uint32_t cshift; int coff, cmax; uint32_t ishift, imask; } pc_sp;   // the key's layout (key_lay)
 typedef struct { int iw, ih, iters; uint32_t flags, imask; } pc_f2;   // flags: 1 pick map, 2 field
-typedef struct { int W, H, iw, ih; float t, mvx, mvy, ratio, tol, feather, ew, eh; uint32_t flags; } pc_re;   // ew, eh: the op images' size when larger than iw x ih (else 0)   // flags 0x20000 static, 0x40000 bothfar, 0x80000 UI flow (resolve2)
+typedef struct { int W, H, iw, ih; float t, mvx, mvy, ratio, tol, feather, ew, eh; uint32_t flags; } pc_re;   // ew, eh: the op images' size when larger than iw x ih (else 0)   // flags 0x20000 static, 0x40000 bothfar, 0x80000 UI flow, 0x400000 bothu (resolve2)
 typedef struct { int slot, W, H, store; } pc_q4;
 typedef struct { int slot, sr; } pc_ti;
 typedef struct { int phase, slot, gate, wcap, big; float t, mvx, mvy, kx, ky, sx, sy; int capn, lev; } pc_gr;   // capn: the tile cap (ui.glsl R_CAP); lev: ui.glsl L_*
@@ -625,7 +627,7 @@ static void gen_pass(VkCommandBuffer cb, int i, const rgs *r) {
 static void rec_gen(VkCommandBuffer cb, const fgmv_keys *K, const opset *A, const opset *C, const float *sc, VkImageView aview, VkImageView cview, VkImageView layer, VkImageView out,
                     uint32_t w, uint32_t h, float t, VkBuffer rbuf, VkDeviceSize roff, int cutf, int dbg, int fieldf, void (*mark)(VkCommandBuffer, int), const gx *x) {
     int rep = !A || !C, pick = !rep;   // fieldf: also store the plain field (for the replay dump)
-    int ui = x && !rep && x->la && layer && K->uiflow, stb = x && !rep && K->stat, b4 = x && !rep && (ui || K->stat || K->bothfar);
+    int ui = x && !rep && x->la && layer && K->uiflow, stb = x && !rep && K->stat, b4 = x && !rep && (ui || K->stat || K->bothfar || K->bothu);
     rgs r = {K, A, C, sc, aview, cview, w, h, t, pick, fieldf, stb, dbg, x};
     if (!rep) {
         gen_pass(cb, 0, &r); vka_barrier(cb); if (mark) mark(cb, 3);
@@ -656,7 +658,7 @@ static void rec_gen(VkCommandBuffer cb, const fgmv_keys *K, const opset *A, cons
     int big = !rep && (C->cw != C->w || C->ch != C->h);   // (op images larger than the size in use: the edge distance is sampled in their corner)
     pc_re pr = {(int)w, (int)h, rep ? 1 : (int)C->w, rep ? 1 : (int)C->h, t, sc ? sc[0] : 1, sc ? sc[1] : 1, K->ratio, K->tol, 0.0f, big ? (float)C->cw : 0, big ? (float)C->ch : 0,
                 (layer ? 1u : 0u) | (rep ? 2u : 0u) | (cutf ? 4u : 0u) | (K->soft ? 8u : 0u) | ((uint32_t)(dbg & 15) << 8) | (pick ? 0x10000u : 0u) |
-                (stb ? 0x20000u : 0u) | (b4 && K->bothfar ? 0x40000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
+                (stb ? 0x20000u : 0u) | (b4 && K->bothfar ? 0x40000u : 0u) | (b4 && K->bothu ? 0x400000u : 0u) | (ui ? 0x80000u : 0u) | (b4 ? 0x100000u : 0u) |
                 (ui && (K->uirules & 160) == 160 && x->a2 ? 0x200000u : 0u)};
     bind(cb, b4 ? PR2 : PR, dr, &pr); vk.vkCmdDispatch(cb, (w + 15) / 16, (h + 15) / 16, 1);
     if (x && x->hslot >= 0 && ui && x->first) {   // the counters (vka_fgmv_done)
