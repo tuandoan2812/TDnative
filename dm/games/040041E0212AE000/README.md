@@ -90,6 +90,7 @@ Regression level: moderate, because shared shader extraction and translation cha
 - [DLSS debug overlay setters](../../../docs/reference/rendering.md#dlss-debug-overlay-setters): `nvnDlssParametersSetOverlayDebugLayer`, `nvnDlssParametersSetOverlayFullScreen`, `nvnDlssParametersSetOverlayJitterDebug`, and `nvnDlssParametersSetOverlayShowNans` implemented as no-ops (Android app on the Odin 3, system driver and Turnip v32).
 - [Shin'en engine runs at half speed under a 30 fps cap](../../../docs/reference/frame-rate.md#shinen-engine-runs-at-half-speed-under-a-30-fps-cap): fixed `1/60 s` step requires `eFrameskipType` `odd` at 30 fps (0.97–1.03× speed on the Android app on the Odin 3, system driver and Turnip v32).
 - [NVN2 draws with 32 vertex attributes](../../../docs/reference/rendering.md#nvn2-draws-with-32-vertex-attributes-android) (Android): `BindVertexAttribState` with `n=32` recorded and replayed on Android Vulkan (Android app on the Odin 3, system driver and Turnip v32).
+- [A pixel shader's quad shuffles rewritten for a one-lane subgroup](../../../docs/reference/shaders.md#a-pixel-shaders-quad-shuffles-rewritten-for-a-one-lane-subgroup-android) (Android, #308): flat sand and a textureless orange band in the desert on drivers that run pixel shaders as one lane (Retroid Pocket 5, Turnip 26.2.0-R5); resolved.
 
 ## Open
 

@@ -135,10 +135,15 @@ fail:
 // black holes in the cave walls. Rewritten as subgroups of one invocation, which every warp-level algorithm must already handle (a warp with one active lane): the
 // invocation's id is 0, the subgroup size 1, a ballot is its predicate in bit 0, the equal / less-or-equal / greater-or-equal masks are bit 0, the less / greater masks 0,
 // a shuffle or broadcast returns its own value, all / any return the predicate, all-equal and elect true. Ballot counts, finds and inverse ballots are refused (none met)
-enum { OpTypeBool = 20, OpConstantTrue = 41, OpConstant = 43, OpConstantComposite = 44, OpCompositeConstruct = 80, OpCopyObject = 83, OpSelect = 169,
+enum { OpTypeBool = 20, OpConstantTrue = 41, OpConstant = 43, OpConstantComposite = 44, OpCompositeConstruct = 80, OpCompositeExtract = 81, OpCopyObject = 83,
+       OpConvertFToU = 109, OpFNegate = 127, OpFAdd = 129, OpSelect = 169, OpIEqual = 170, OpINotEqual = 171,
+       OpShiftRightLogical = 194, OpShiftLeftLogical = 196, OpBitwiseOr = 197, OpBitwiseXor = 198, OpBitwiseAnd = 199, OpDPdxFine = 210, OpDPdyFine = 211, OpCapabilitySP = 17, CapDerivativeControl = 51,
        OpGNUElect = 333, OpGNUAll = 334, OpGNUAny = 335, OpGNUAllEqual = 336, OpGNUBroadcast = 337, OpGNUBroadcastFirst = 338, OpGNUBallot = 339,
        OpGNUShuffle = 345, OpGNUShuffleXor = 346, OpGNUShuffleUp = 347, OpGNUShuffleDown = 348 };
-enum { DecBuiltIn = 11, BISubgroupSize = 36, BISubgroupLocalInvocationId = 41, BIEq = 4416, BIGe = 4417, BIGt = 4418, BILe = 4419, BILt = 4420 };
+enum { DecBuiltIn = 11, BIFc = 15, BISubgroupSize = 36, BISubgroupLocalInvocationId = 41, BIEq = 4416, BIGe = 4417, BIGt = 4418, BILe = 4419, BILt = 4420 };
+static int is_annot_op(uint32_t op) {
+    return op == OpDecorate || op == OpMemberDecorate || op == 73 || op == 74 || op == 75 || op == OpDecorateId || op == OpDecorateString || op == OpMemberDecorateString;
+}
 static int bi_kind(uint32_t b) {   // 1 = value 0 (id, lt, gt), 2 = value 1 (size, eq, le, ge), 0 = not a subgroup built-in
     switch (b) { case BISubgroupLocalInvocationId: case BILt: case BIGt: return 1; case BISubgroupSize: case BIEq: case BILe: case BIGe: return 2; default: return 0; }
 }
@@ -154,6 +159,16 @@ int vka_spv_subgroup_rows(const uint32_t *w, size_t nw) {
     }
     return 0;
 }
+static int emit_frag_qlane(vec_t *o, uint32_t *nb, uint32_t t_u32, uint32_t t_f32, uint32_t t_v4f, uint32_t fc_var, uint32_t c1,
+                           uint32_t *out_ql, uint32_t *out_px, uint32_t *out_py) {
+    uint32_t fc = (*nb)++, fx = (*nb)++, fy = (*nb)++, ix = (*nb)++, iy = (*nb)++, px = (*nb)++, py = (*nb)++, py2 = (*nb)++, ql = (*nb)++;
+    uint32_t x[] = {4u << 16 | OpLoad, t_v4f, fc, fc_var, 5u << 16 | OpCompositeExtract, t_f32, fx, fc, 0, 5u << 16 | OpCompositeExtract, t_f32, fy, fc, 1,
+                    4u << 16 | OpConvertFToU, t_u32, ix, fx, 4u << 16 | OpConvertFToU, t_u32, iy, fy, 5u << 16 | OpBitwiseAnd, t_u32, px, ix, c1,
+                    5u << 16 | OpBitwiseAnd, t_u32, py, iy, c1, 5u << 16 | OpShiftLeftLogical, t_u32, py2, py, c1, 5u << 16 | OpBitwiseOr, t_u32, ql, px, py2};
+    if (!put_n(o, x, sizeof x / 4)) return 0;
+    *out_ql = ql; if (out_px) *out_px = px; if (out_py) *out_py = py;
+    return 1;
+}
 uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     uint8_t *bi = NULL, *chain = NULL; int32_t *cval = NULL; vec_t o = {0}; *changed = 0;
@@ -162,33 +177,70 @@ uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, 
     bi = calloc(bound, 1); chain = calloc(bound, 1); cval = malloc((size_t)bound * 4);
     if (!bi || !chain || !cval) FAIL("out of memory");
     for (uint32_t i = 0; i < bound; i++) cval[i] = -1;
-    uint32_t t_u32 = 0, t_v4u = 0, t_bool = 0; size_t first_fn = nw; int any = 0;
+    uint32_t t_u32 = 0, t_v4u = 0, t_bool = 0, t_f32 = 0, t_v4f = 0, p_in_v4f = 0, fc_bi = 0, fc_var = 0;
+    size_t first_fn = nw, first_annot = nw, ep_at = nw; int any = 0, is_frag = 0, has_lane = 0, has_fshfl = 0, has_dc = 0;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
-        if (op == OpDecorate && len >= 4 && w[i + 2] == DecBuiltIn && w[i + 1] < bound && bi_kind(w[i + 3])) bi[w[i + 1]] = (uint8_t)bi_kind(w[i + 3]) | (w[i + 3] >= BIEq ? 4 : 0);   // bit 2: a vec4 mask
+        if (op == OpCapabilitySP && len >= 2 && w[i + 1] == CapDerivativeControl) has_dc = 1;
+        if (op == OpEntryPoint && len >= 3 && w[i + 1] == 4) { is_frag = 1; ep_at = i; }
+        else if (op == OpDecorate && len >= 4 && w[i + 2] == DecBuiltIn && w[i + 1] < bound) {
+            if (bi_kind(w[i + 3])) { bi[w[i + 1]] = (uint8_t)bi_kind(w[i + 3]) | (w[i + 3] >= BIEq ? 4 : 0); if (w[i + 3] == BISubgroupLocalInvocationId) has_lane = 1; }
+            else if (w[i + 3] == BIFc) fc_bi = w[i + 1];
+        }
         else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32 && !w[i + 3]) t_u32 = w[i + 1];
+        else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32) t_f32 = w[i + 1];
         else if (op == OpTypeBool && len >= 2) t_bool = w[i + 1];
         else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4 && w[i + 2] == t_u32 && t_u32) t_v4u = w[i + 1];
+        else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4 && w[i + 2] == t_f32 && t_f32) t_v4f = w[i + 1];
+        else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCInput && w[i + 3] == t_v4f && t_v4f) p_in_v4f = w[i + 1];
+        else if (op == OpVariable && len >= 4 && w[i + 3] == SCInput && fc_bi && w[i + 2] == fc_bi) fc_var = w[i + 2];
         else if (op == OpConstant && len >= 4 && w[i + 2] < bound) cval[w[i + 2]] = (int32_t)w[i + 3];
-        else if (op == OpFunction && first_fn == nw) first_fn = i;
-        else if (op >= OpGNUElect && op <= OpGNUShuffleDown) any = 1;
+        else if (op >= OpGNUElect && op <= OpGNUShuffleDown) {
+            any = 1;
+            if ((op == OpGNUShuffle || op == OpGNUShuffleXor) && t_f32 && w[i + 1] == t_f32) has_fshfl = 1;
+        }
+        if (is_annot_op(op) && first_annot == nw) first_annot = i;
+        if (op == OpFunction && first_fn == nw) first_fn = i;
         i += len;
     }
     for (uint32_t i = 0; i < bound && !any; i++) any = bi[i] != 0;
     if (!any) { free(bi); free(chain); free(cval); return NULL; }   // nothing to do
     if (!t_u32) FAIL("no 32-bit unsigned type");
+    if (first_annot > first_fn) first_annot = first_fn;
+    int need_fc = is_frag && (has_lane || has_fshfl);
     uint32_t mk_v4 = t_v4u ? 0 : nb++, mk_bool = t_bool ? 0 : nb++; if (!t_v4u) t_v4u = mk_v4; if (!t_bool) t_bool = mk_bool;
     uint32_t c0 = nb++, c1 = nb++, cv0 = nb++, cv1 = nb++, ctrue = nb++;   // uint 0, uint 1, uvec4(0), uvec4(1, 0, 0, 0), true
+    uint32_t mk_f32 = (need_fc && !t_f32) ? nb++ : 0; if (mk_f32) t_f32 = mk_f32;
+    uint32_t mk_v4f = (need_fc && !t_v4f) ? nb++ : 0; if (mk_v4f) t_v4f = mk_v4f;
+    uint32_t mk_pfc = (need_fc && !p_in_v4f) ? nb++ : 0; if (mk_pfc) p_in_v4f = mk_pfc;
+    uint32_t mk_fc = (need_fc && !fc_var) ? nb++ : 0; if (mk_fc) fc_var = mk_fc;
+    uint32_t cmask = need_fc ? nb++ : 0;
     if (!put_n(&o, w, 5)) FAIL("out of memory");
+    // the quad shuffles below read the neighbour through fine derivatives (a coarse one is the same for the whole quad); DerivativeControl is core in Vulkan
+    if (is_frag && has_fshfl && !has_dc) { uint32_t x[2] = {2u << 16 | OpCapabilitySP, CapDerivativeControl}; if (!put_n(&o, x, 2)) FAIL("out of memory"); }
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (i == ep_at && mk_fc) {
+            size_t at = o.n;
+            if (!put_n(&o, in, len) || !put(&o, fc_var)) FAIL("out of memory");
+            o.w[at] = (uint32_t)(o.n - at) << 16 | OpEntryPoint; i += len; continue;
+        }
+        if (i == first_annot && mk_fc) {
+            uint32_t y[] = {4u << 16 | OpDecorate, fc_var, DecBuiltIn, BIFc};
+            if (!put_n(&o, y, 4)) FAIL("out of memory");
+        }
         if (i == first_fn) {
             if (mk_bool) { uint32_t x[2] = {2u << 16 | OpTypeBool, mk_bool}; if (!put_n(&o, x, 2)) FAIL("out of memory"); }
+            if (mk_f32) { uint32_t x[3] = {3u << 16 | OpTypeFloat, mk_f32, 32}; if (!put_n(&o, x, 3)) FAIL("out of memory"); }
             if (mk_v4) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4, t_u32, 4}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            if (mk_v4f) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4f, t_f32, 4}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            if (mk_pfc) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_pfc, SCInput, t_v4f}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            if (mk_fc) { uint32_t x[4] = {4u << 16 | OpVariable, p_in_v4f, mk_fc, SCInput}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
             uint32_t x[] = {4u << 16 | OpConstant, t_u32, c0, 0, 4u << 16 | OpConstant, t_u32, c1, 1, 7u << 16 | OpConstantComposite, t_v4u, cv0, c0, c0, c0, c0,
                             7u << 16 | OpConstantComposite, t_v4u, cv1, c1, c0, c0, c0, 3u << 16 | OpConstantTrue, t_bool, ctrue};
             if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
+            if (need_fc) { uint32_t y[4] = {4u << 16 | OpConstant, t_u32, cmask, ~3u}; if (!put_n(&o, y, 4)) FAIL("out of memory"); }
         }
         if (i >= first_fn) {
             if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && bi[w[i + 3]]) {   // a component of a mask
@@ -197,12 +249,40 @@ uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, 
                 i += len; continue;   // dropped: its loads become constants
             }
             if (op == OpLoad && len >= 4 && w[i + 3] < bound && (bi[w[i + 3]] || chain[w[i + 3]])) {
-                uint32_t v = chain[w[i + 3]] ? (chain[w[i + 3]] == 2 ? c1 : c0) : (bi[w[i + 3]] & 4) ? ((bi[w[i + 3]] & 3) == 2 ? cv1 : cv0) : ((bi[w[i + 3]] & 3) == 2 ? c1 : c0);
-                uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], v}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                if (is_frag && !chain[w[i + 3]] && bi[w[i + 3]] == 1) {
+                    uint32_t ql = 0;
+                    if (!emit_frag_qlane(&o, &nb, t_u32, t_f32, t_v4f, fc_var, c1, &ql, NULL, NULL)) FAIL("out of memory");
+                    uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], ql}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                } else {
+                    uint32_t v = chain[w[i + 3]] ? (chain[w[i + 3]] == 2 ? c1 : c0) : (bi[w[i + 3]] & 4) ? ((bi[w[i + 3]] & 3) == 2 ? cv1 : cv0) : ((bi[w[i + 3]] & 3) == 2 ? c1 : c0);
+                    uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], v}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                }
                 i += len; *changed = 1; continue;
             }
             if (op >= OpGNUElect && op <= OpGNUShuffleDown) {
                 uint32_t rt = w[i + 1], r = w[i + 2], v;
+                if (is_frag && (op == OpGNUShuffle || op == OpGNUShuffleXor) && rt == t_f32 && len >= 6) {
+                    uint32_t val = w[i + 4], arg = w[i + 5], ql = 0, px = 0, py = 0;
+                    if (!emit_frag_qlane(&o, &nb, t_u32, t_f32, t_v4f, fc_var, c1, &ql, &px, &py)) FAIL("out of memory");
+                    uint32_t idx = arg;
+                    if (op == OpGNUShuffleXor) { idx = nb++; uint32_t x[5] = {5u << 16 | OpBitwiseXor, t_u32, idx, ql, arg}; if (!put_n(&o, x, 5)) FAIL("out of memory"); }
+                    uint32_t x = nb++, hi = nb++, inq = nb++, qx = nb++, qy1 = nb++, qy = nb++;
+                    uint32_t dx = nb++, ndx = nb++, px0 = nb++, sdx = nb++, vx = nb++, wx = nb++, s1 = nb++;
+                    uint32_t dy = nb++, ndy = nb++, py0 = nb++, sdy = nb++, vy = nb++, wy = nb++, s2 = nb++;
+                    uint32_t seq[] = {
+                        5u << 16 | OpBitwiseXor, t_u32, x, idx, ql, 5u << 16 | OpBitwiseAnd, t_u32, hi, x, cmask, 5u << 16 | OpIEqual, t_bool, inq, hi, c0,
+                        5u << 16 | OpBitwiseAnd, t_u32, qx, idx, c1, 5u << 16 | OpShiftRightLogical, t_u32, qy1, idx, c1, 5u << 16 | OpBitwiseAnd, t_u32, qy, qy1, c1,
+                        4u << 16 | OpDPdxFine, t_f32, dx, val, 4u << 16 | OpFNegate, t_f32, ndx, dx, 5u << 16 | OpIEqual, t_bool, px0, px, c0,
+                        6u << 16 | OpSelect, t_f32, sdx, px0, dx, ndx, 5u << 16 | OpFAdd, t_f32, vx, val, sdx, 5u << 16 | OpINotEqual, t_bool, wx, qx, px,
+                        6u << 16 | OpSelect, t_f32, s1, wx, vx, val,
+                        4u << 16 | OpDPdyFine, t_f32, dy, s1, 4u << 16 | OpFNegate, t_f32, ndy, dy, 5u << 16 | OpIEqual, t_bool, py0, py, c0,
+                        6u << 16 | OpSelect, t_f32, sdy, py0, dy, ndy, 5u << 16 | OpFAdd, t_f32, vy, s1, sdy, 5u << 16 | OpINotEqual, t_bool, wy, qy, py,
+                        6u << 16 | OpSelect, t_f32, s2, wy, vy, s1,
+                        6u << 16 | OpSelect, t_f32, r, inq, s2, val
+                    };
+                    if (!put_n(&o, seq, sizeof seq / 4)) FAIL("out of memory");
+                    i += len; *changed = 1; continue;
+                }
                 switch (op) {
                 case OpGNUElect: case OpGNUAllEqual: v = ctrue; break;
                 case OpGNUAll: case OpGNUAny: case OpGNUBroadcast: case OpGNUBroadcastFirst: case OpGNUShuffle: case OpGNUShuffleXor: case OpGNUShuffleUp: case OpGNUShuffleDown:
@@ -243,7 +323,7 @@ fail:
 // on failure; with out and a count above 0, the rewritten module (malloc'd, *out_nw words)
 enum { OpUndef = 1, OpExecutionMode = 16, OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypeForwardPointer = 39,
        OpFunctionEnd = 56, OpFunctionParameter = 55, OpImageTexelPointer = 60, OpStore = 62, OpCopyMemory = 63, OpCopyMemorySized = 64, OpPtrAccessChain = 67,
-       OpInBoundsPtrAccessChain = 70, OpImageWrite = 99, OpConvertUToPtr = 120, OpIEqual = 170, OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248,
+       OpInBoundsPtrAccessChain = 70, OpImageWrite = 99, OpConvertUToPtr = 120, OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248,
        OpBranch = 249, OpBranchConditional = 250, OpSwitch = 251, OpKill = 252, OpReturn = 253, OpReturnValue = 254, OpUnreachable = 255, OpTerminateInvocation = 4416,
        OpAtomicStore = 228, OpAtomicExchange = 229, OpAtomicCompareExchange = 230, OpAtomicCompareExchangeWeak = 231, OpAtomicXor = 242,
        OpAtomicFMinEXT = 5614, OpAtomicFMaxEXT = 5615, OpAtomicFAddEXT = 6035, OpDecorationGroup = 73, OpGroupDecorate = 74, OpGroupMemberDecorate = 75 };

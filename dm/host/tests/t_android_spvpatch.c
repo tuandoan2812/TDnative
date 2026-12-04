@@ -487,6 +487,27 @@ int main(void) {
         CHECK(!n && !ch && !err[0], "a pixel shader without shuffles left alone");
         free(n);
     }
+    {   // one-lane fragment: SubgroupLocalInvocationId uses FragCoord quad lane and float OpGroupNonUniformShuffle uses OpDPdxFine/OpDPdyFine (no Subgroup ops left)
+        size_t sn = 0; int ch = 0; uint32_t *sg = vka_spv_subgroup_single(SPV_QUAD_FRAG, sizeof SPV_QUAD_FRAG / 4, &sn, &ch, err, sizeof err);
+        CHECK(sg && ch, "one-lane fragment rewrite made (%s)", err);
+        if (sg) {
+            CHECK(count_op(sg, sn, 345) == 0, "no OpGroupNonUniformShuffle left (%d)", count_op(sg, sn, 345));
+            // fine derivatives: a coarse one (OpDPdx / OpDPdy, the driver's choice) is the same for the whole quad and gives one row the wrong neighbour
+            CHECK(count_op(sg, sn, 210) == 2, "OpDPdxFine emitted for each float shuffle (%d)", count_op(sg, sn, 210));
+            CHECK(count_op(sg, sn, 211) == 2, "OpDPdyFine emitted for each float shuffle (%d)", count_op(sg, sn, 211));
+            CHECK(count_op(sg, sn, 207) == 0 && count_op(sg, sn, 208) == 0, "no coarse-or-unspecified OpDPdx / OpDPdy (%d, %d)", count_op(sg, sn, 207), count_op(sg, sn, 208));
+            int has_dc = 0;
+            for (size_t i = 5; i < sn; i += sg[i] >> 16) if ((sg[i] & 0xffff) == 17 && sg[i + 1] == 51) has_dc = 1;
+            CHECK(has_dc, "OpCapability DerivativeControl declared");
+            CHECK(count_op(sg, sn, 109) >= 2, "OpConvertFToU emitted for FragCoord quad lane (%d)", count_op(sg, sn, 109));
+            int has_fc = 0;
+            for (size_t i = 5; i < sn; i += sg[i] >> 16)
+                if ((sg[i] & 0xffff) == 71 && (sg[i] >> 16) >= 4 && sg[i + 2] == 11 && sg[i + 3] == 15) has_fc = 1;
+            CHECK(has_fc, "BuiltIn FragCoord declared");
+            if (val) CHECK(validate(sg, sn, "one-lane frag quad"), "one-lane frag quad module valid");
+            free(sg);
+        }
+    }
     const char *gs = getenv("DM_VK_GS_SPV");
     if (gs) {
         FILE *f = fopen(gs, "rb"); CHECK(f, "%s not readable", gs);
