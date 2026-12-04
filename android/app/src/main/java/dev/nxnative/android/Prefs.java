@@ -134,6 +134,21 @@ final class Prefs {
         int i = java.util.Arrays.asList(WINDOWS).indexOf(v);
         return i < 0 ? v : (shortName ? WINDOW_SHORT : WINDOW_NAMES)[i];
     }
+    /** A game's Game resolution choices: its own when its profile names them by the 3D scene (Profile.sceneWindows), else WINDOWS */
+    static String[] windows(String titleId) { Profile p = Profile.of(titleId); String[] s = p == null ? null : p.sceneWindows(); return s != null ? s : WINDOWS; }
+    static String[] windowNames(String titleId) {
+        String[] ws = windows(titleId), n = new String[ws.length];
+        for (int i = 0; i < ws.length; i++) n[i] = windowName(titleId, ws[i], false);
+        return n;
+    }
+    /** windowName for a game: its scene names where it has them (a stored phone size it does not list shows as what it runs: the game's own) */
+    static String windowName(String titleId, String v, boolean shortName) {
+        Profile p = Profile.of(titleId);
+        if (p == null || p.sceneWindows() == null) return windowName(v, shortName);
+        return p.sceneName(p.sceneChoice(v), shortName);
+    }
+    /** A stored or default choice as the game's list holds it (Profile.sceneChoice), for the dialogs' checked row */
+    static String windowValue(String titleId, String v) { Profile p = Profile.of(titleId); return p == null || p.sceneWindows() == null ? v : p.sceneChoice(v); }
     static String window(Context c) { return of(c).getString("window", WINDOW_DEFAULT); }
     static void window(Context c, String v) { of(c).edit().putString("window", v).commit(); }
 
