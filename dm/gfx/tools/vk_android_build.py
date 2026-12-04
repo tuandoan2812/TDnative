@@ -733,6 +733,7 @@ def finish(key, w, job, c1):
     if stage == 'ms':   # the translator adds the constant itself (job gl_depth_spec: a mesh program may not read its outputs back)
         gl = any(d.get(spv.DEC_SPEC_ID) == [VK['SPEC_GL_DEPTH']] for d in m.decos.values())
     alpha = stage == 'ps' and spv.alpha_test(m, VK['SPEC_ALPHA_FUNC'])
+    spv.rect_coords(m, VK['SUPPORT_RECT_OFF'])
     mods = [(VK['MOD_BASE'], m.data())]
     if stage == 'cs':   # its subgroup shuffles through workgroup memory, for drivers without an arbitrary-index shuffle instruction (vk_android_spv.py shuffle_lds)
         x = spv.Module(m.data())

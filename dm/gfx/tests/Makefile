@@ -93,6 +93,8 @@ t_cover: t_cover.c ../nvn/nvn_cover.h
 # the guest Vulkan layer's SPIR-V rewrites (plain C, no Vulkan): runs anywhere
 t_guest_spv: t_guest_spv.c ../vk_android/vka_guest_vin.c
 	clang -O1 -Wall -Werror -o $@ t_guest_spv.c ../vk_android/vka_guest_vin.c
+t_vk_rectcoord: t_vk_rectcoord.c ../vk_android/vka_bind.c ../vk_android/vka_bind.h ../nvn/dmsh_abi_vk.h
+	clang -O1 -Wall -Werror -I../vk_android -I../nvn -o $@ t_vk_rectcoord.c ../vk_android/vka_bind.c
 t_pace: t_pace.c ../nvn/nvn_pace.h
 	clang -O1 -Wall -o $@ t_pace.c
 t_timestamp: t_timestamp.c ../nvn/nvn_timestamp.h

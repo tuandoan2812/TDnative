@@ -3627,6 +3627,26 @@ int vka_tex_id_3d_mismatch(int id, uint8_t dim) {
     pthread_mutex_unlock(&g_tmu);
     return mismatch;
 }
+int vka_tex_id_rect(int id, uint32_t *w, uint32_t *h) {
+    pthread_mutex_lock(&g_tmu);
+    const treg_ent *te = treg_lookup(id);
+    int ok = 0;
+    if (id > 0 && te->t.serial) {
+        int t = te->has_v && te->v.set_target ? te->v.target : te->t.d.target;
+        if (t == NVN_TEXTURE_TARGET_RECTANGLE) {
+            uint32_t tw = te->t.d.width, th = te->t.d.height;
+            if (te->has_v && te->v.set_levels && te->v.base_level) {
+                tw = tw >> te->v.base_level ? tw >> te->v.base_level : 1;
+                th = th >> te->v.base_level ? th >> te->v.base_level : 1;
+            }
+            if (w) *w = tw;
+            if (h) *h = th;
+            ok = tw && th;
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return ok;
+}
 // 1 when texture ID id's image (or registration) can form a Vulkan cube / cube-array view (square, 6+ layers a multiple of 6, 1 sample, view layers >= 6); 0 otherwise
 int vka_tex_id_can_cube(int id) {
     pthread_mutex_lock(&g_tmu);

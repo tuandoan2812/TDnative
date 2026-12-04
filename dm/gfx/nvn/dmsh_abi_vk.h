@@ -84,6 +84,9 @@
 #define DMSH_VK_KIND_IMG_UBO 23          // img_ubo: image handle in uniform slot reg at byte off (low 20 bits the texture ID, as tex_ubo's), STORAGE_IMAGE or STORAGE_TEXEL_BUFFER; flag ATOMIC
 #define DMSH_VK_KIND_TBUF_UBO 24         // tbuf_ubo: buffer texture handle in uniform slot reg at byte off (low 20 bits texture ID), UNIFORM_TEXEL_BUFFER (vk_android_spv.py row_fetch_buffers)
 #define DMSH_VK_KIND_UNKNOWN 255         // ?: not placed; the replay refuses the shader
+// Byte offset in Ryujinx's support_buffer (VKA_SUPPORT_SIZE = 2048, after TfeVertexCount at 1376) of the 64 per-binding vec2 scale terms (1/width - 1, 1/height - 1)
+// for set-0 bindings bound to NVN_TEXTURE_TARGET_RECTANGLE (zero elsewhere; 64 * 8 = 512 bytes, ending at 1904)
+#define DMSH_VK_SUPPORT_RECT_OFF 1392
 
 // Binding record flags
 #define DMSH_VK_BF_RW 1                  // the shader writes it (storage buffer, image)

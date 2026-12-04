@@ -1,5 +1,6 @@
 // The binding walker (vka_bind.h): nvn_mtl.m encode_args' sources for each binding kind, written once for the Vulkan replay and its Mac test
 #include "vka_bind.h"
+#include "../nvn/include/nvn.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -200,4 +201,22 @@ void vka_drv_fill(const vka_bstate *s, int st, int bank, int pool, uint8_t *d) {
 void vka_support_fill(uint8_t *d, size_t n) {
     memset(d, 0, n);
     for (size_t o = 192; o + 4 <= n && o < 192 + 16 * 73; o += 16) { const float one = 1.0f; memcpy(d + o, &one, 4); }   // render_scale[73] (nvn_mtl.m support_buf)
+}
+
+uint64_t vka_support_rect_scales(const vka_res *r, int n, int stage_range, vka_rect_fn rect_fn, float out[DMSH_VK_STAGE_BINDINGS * 2]) {
+    if (!r || n <= 0 || stage_range < 0 || !rect_fn || !out) return 0;
+    uint64_t mask = 0, lo = (uint64_t)stage_range * DMSH_VK_STAGE_BINDINGS;
+    for (int i = 0; i < n; i++) {
+        if (r[i].what != VKA_R_TEX || !r[i].tid) continue;
+        if (r[i].binding < lo || r[i].binding >= lo + DMSH_VK_STAGE_BINDINGS) continue;
+        uint32_t w = 0, h = 0;
+        if (rect_fn(r[i].tid, &w, &h) && w && h) {
+            if (!mask) memset(out, 0, DMSH_VK_STAGE_BINDINGS * 2 * sizeof(float));
+            uint32_t lb = (uint32_t)(r[i].binding - lo);
+            out[lb * 2 + 0] = 1.0f / (float)w - 1.0f;
+            out[lb * 2 + 1] = 1.0f / (float)h - 1.0f;
+            mask |= 1ull << lb;
+        }
+    }
+    return mask;
 }

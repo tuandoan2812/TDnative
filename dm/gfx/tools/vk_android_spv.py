@@ -2361,3 +2361,163 @@ def hmma_lds(m, keep=None):
     m.index()
     promote_locals(m)
     return calls
+
+
+_RECT_SAMPLE_OPS = {87, 88, 89, 90, 91, 92, 93, 94, 96, 97, 101, 305, 306, 307, 308, 309, 310, 311, 312, 314, 315}
+
+
+def rect_coords(m, rect_offset=1392):
+    """Branch-free normalization of 2D non-array non-MS set-0 texture samples using per-binding vec2 scale terms s = (1/width - 1, 1/height - 1) in support_buffer
+    at byte offset `rect_offset` (32 vec4s = 64 vec2s, zero elsewhere). Computes coord.xy = fma(coord.xy, s, coord.xy), leaving control flow untouched and returning
+    coord unchanged for non-RECTANGLE bindings. OpImageFetch / OpImageRead / OpImageWrite are untouched; shaders without matching 2D sample instructions are left
+    byte-identical. → number of sample instructions rewritten"""
+    sb = next((v for v, (p, sc) in m.vars.items() if sc == SC_UNIFORM and m.names.get(v) == 'support_buffer'), None)
+    if sb is None: return 0
+    st = m.pointee(m.vars[sb][0])[1]
+    if m.op(st) != OP_TYPE_STRUCT: return 0
+    u32 = m.types[st][2]
+    if m.int_type(u32) != (32, 0): return 0
+
+    defs = {}
+    type_of = {}
+    for y in m.ins:
+        op = y[0] & 0xffff
+        if len(y) >= 3 and y[1] in m.types:
+            type_of[y[2]] = y[1]
+            if op in (OP_LOAD, OP_SAMPLED_IMAGE, OP_COPY_OBJECT, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN):
+                defs[y[2]] = y
+
+    def var_of(vid):
+        seen = set()
+        cur = vid
+        while cur not in seen:
+            seen.add(cur)
+            if cur in m.vars: return cur
+            y = defs.get(cur)
+            if not y: return None
+            op = y[0] & 0xffff
+            if op in (OP_LOAD, OP_SAMPLED_IMAGE, OP_COPY_OBJECT, OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN):
+                cur = y[3]
+            else:
+                return None
+        return None
+
+    hits = []
+    for k, x in enumerate(m.ins):
+        op = x[0] & 0xffff
+        if op not in _RECT_SAMPLE_OPS: continue
+        si, coord = x[3], x[4]
+        si_t = type_of.get(si)
+        if not si_t or m.op(si_t) != OP_TYPE_SAMPLED_IMAGE: continue
+        img_t = m.types[si_t][2]
+        it = m.types.get(img_t)
+        if not it or m.op(img_t) != OP_TYPE_IMAGE or it[3] != 1 or it[5] != 0 or it[6] != 0 or it[7] != 1: continue
+        ct = type_of.get(coord)
+        if not ct or m.op(ct) != OP_TYPE_VECTOR: continue
+        comp_t = m.types[ct][2]
+        if m.op(comp_t) != OP_TYPE_FLOAT or m.types[comp_t][2] != 32: continue
+        vid = var_of(si)
+        if vid is None or vid not in m.vars or m.vars[vid][1] != SC_UNIFORM_CONSTANT: continue
+        d = m.decos.get(vid, {})
+        if d.get(DEC_SET, [0])[0] != 0 or DEC_BINDING not in d: continue
+        local_b = d[DEC_BINDING][0] % 64
+        hits.append((k, ct, local_b))
+
+    if not hits: return 0
+    hit_objs = {id(m.ins[k]): (ct, local_b) for k, ct, local_b in hits}
+
+    st_ins = m.types[st]
+
+    def place_before_st(x):
+        st_at = m.ins.index(st_ins)
+        cur_at = m.ins.index(x)
+        if cur_at > st_at:
+            m.ins.pop(cur_at)
+            m.ins.insert(st_at, x)
+
+    def ensure_type_before_st(op, *operands):
+        i = m.find_type(op, *operands)
+        if i is not None:
+            place_before_st(m.types[i])
+            return i
+        i = m.new_id(); x = [(2 + len(operands)) << 16 | op, i, *operands]
+        m.ins.insert(m.ins.index(st_ins), x); m.types[i] = x
+        return i
+
+    glsl = ensure_glsl(m)
+    i32 = m.find_type(OP_TYPE_INT, 32, 1) or m.add_type(OP_TYPE_INT, 32, 1)
+    f32 = ensure_type_before_st(OP_TYPE_FLOAT, 32)
+    v2f = m.add_type(OP_TYPE_VECTOR, f32, 2)
+    v4f = ensure_type_before_st(OP_TYPE_VECTOR, f32, 4)
+    c32_u = next((i for i, (t, v) in m.consts.items() if t == u32 and v == [32]), None)
+    if c32_u is None:
+        c32_u = m.new_id(); cx = [4 << 16 | OP_CONSTANT, u32, c32_u, 32]
+        m.ins.insert(m.ins.index(st_ins), cx); m.consts[c32_u] = (u32, [32])
+    else:
+        cx = next(x for x in m.ins if (x[0] & 0xffff) == OP_CONSTANT and x[2] == c32_u)
+        place_before_st(cx)
+
+    arr_v4f = None
+    for tid, tx in m.types.items():
+        if tx[0] & 0xffff == OP_TYPE_ARRAY and tx[2:] == [v4f, c32_u] and m.decos.get(tid, {}).get(6) == [16]:
+            arr_v4f = tid
+            place_before_st(tx)
+            break
+    if arr_v4f is None:
+        arr_v4f = m.new_id()
+        ax = [4 << 16 | OP_TYPE_ARRAY, arr_v4f, v4f, c32_u]
+        m.ins.insert(m.ins.index(st_ins), ax)
+        m.types[arr_v4f] = ax
+        dec_at = max(k for k, y in enumerate(m.ins) if y[0] & 0xffff in (OP_DECORATE, OP_MEMBER_DECORATE)) + 1
+        m.ins.insert(dec_at, [4 << 16 | OP_DECORATE, arr_v4f, 6, 16])   # ArrayStride 16
+        m.decos.setdefault(arr_v4f, {})[6] = [16]
+
+    pu_v4f = m.add_type(OP_TYPE_POINTER, SC_UNIFORM, v4f)
+
+    member_rect = len(st_ins) - 2
+    st_ins.append(arr_v4f)
+    st_ins[0] = (len(st_ins) << 16) | OP_TYPE_STRUCT
+    dec_at = max(k for k, y in enumerate(m.ins) if y[0] & 0xffff in (OP_DECORATE, OP_MEMBER_DECORATE)) + 1
+    m.ins.insert(dec_at, [5 << 16 | OP_MEMBER_DECORATE, st, member_rect, 35, rect_offset])
+
+    c_member = m.add_const(i32, member_rect)
+    for _, _, local_b in hits:
+        m.add_const(i32, local_b >> 1)
+
+    out = []
+    count = 0
+    for x in m.ins:
+        info = hit_objs.get(id(x))
+        if info is None:
+            out.append(x)
+            continue
+        ct, local_b = info
+        coord = x[4]
+        c_idx = m.add_const(i32, local_b >> 1)
+        p, v4, sc = m.new_id(), m.new_id(), m.new_id()
+        s0, s1 = (2, 3) if (local_b & 1) else (0, 1)
+        out += [
+            [6 << 16 | OP_ACCESS_CHAIN, pu_v4f, p, sb, c_member, c_idx],
+            [4 << 16 | OP_LOAD, v4f, v4, p],
+            [7 << 16 | 79, v2f, sc, v4, v4, s0, s1],   # OpVectorShuffle
+        ]
+        nc = m.types[ct][3]
+        if nc == 2:
+            ncoord = m.new_id()
+            out.append([8 << 16 | OP_EXT_INST, v2f, ncoord, glsl, 50, coord, sc, coord])   # GLSL.std.450 Fma
+        else:
+            xy, nxy, ncoord = m.new_id(), m.new_id(), m.new_id()
+            rest_idx = list(range(4, 2 + nc))
+            out += [
+                [7 << 16 | 79, v2f, xy, coord, coord, 0, 1],
+                [8 << 16 | OP_EXT_INST, v2f, nxy, glsl, 50, xy, sc, xy],
+                [(5 + 2 + len(rest_idx)) << 16 | 79, ct, ncoord, nxy, coord, 0, 1, *rest_idx],
+            ]
+        new_x = list(x)
+        new_x[4] = ncoord
+        out.append(new_x)
+        count += 1
+
+    m.ins = out
+    m.index()
+    return count

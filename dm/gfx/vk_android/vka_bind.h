@@ -71,7 +71,12 @@ size_t vka_drv_size(int bank);
 // The handle the driver's c2 holds at byte off for a stage (nvn_mtl.m c2_handle), and a combined texture slot's handle (tex_slot_h: past slot 31 an image slot shares the word)
 uint64_t vka_c2_handle(const vka_bstate *s, int nvn_stage, unsigned off);
 uint64_t vka_tex_slot(const vka_bstate *s, int nvn_stage, unsigned reg);
-// Ryujinx's support buffer (SupportBuffer.cs: 1,392 bytes): word 0 the alpha test reference (float bits, DMSH_VK_SPEC_ALPHA_FUNC), zeros, render_scale floats at 192 + 16 i set to 1.0
+// Ryujinx's support buffer (SupportBuffer.cs: 1,392 bytes): word 0 the alpha test reference (float bits, DMSH_VK_SPEC_ALPHA_FUNC), zeros, render_scale floats at 192 + 16 i set to 1.0,
+// followed by 64 per-binding vec2 scale terms (1/width - 1, 1/height - 1) for NVN_TEXTURE_TARGET_RECTANGLE at DMSH_VK_SUPPORT_RECT_OFF (1392)
 #define VKA_SUPPORT_SIZE 2048
 // The support buffer's contents; n bytes
 void vka_support_fill(uint8_t *d, size_t n);
+// Callback returning 1 with non-zero w, h when texture ID tid has view target NVN_TEXTURE_TARGET_RECTANGLE
+typedef int (*vka_rect_fn)(int tid, uint32_t *w, uint32_t *h);
+// Fills out[lb * 2 + 0..1] = (1/w - 1, 1/h - 1) for set-0 VKA_R_TEX bindings with rect_fn(tid) == 1 (zero elsewhere only when non-zero). Returns bitmask of hit bindings
+uint64_t vka_support_rect_scales(const vka_res *r, int n, int stage_range, vka_rect_fn rect_fn, float out[DMSH_VK_STAGE_BINDINGS * 2]);
