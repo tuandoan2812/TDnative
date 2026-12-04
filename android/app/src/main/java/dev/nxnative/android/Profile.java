@@ -88,7 +88,45 @@ final class Profile {
     String romfsChecks = "";   // game.tsv romfs_check rows (build.gradle romfsChecksOf): "<path>|<line>|<expected or main>", ';' between them (RomfsCheck)
 
     /** Whether Game resolution does something for this game (its profile has window_fn, res_levels or graphics_scale rows) */
-    boolean hasResolution() { return resolution.equals("window") || resolution.startsWith("scale:"); }
+    boolean hasResolution() { return resolution.equals("window") || resolution.startsWith("window:") || resolution.startsWith("scale:"); }
+
+    /**
+     * A window_row game whose 3D scene is a part of its frame (game.tsv window_scene; resolution "window:<n>:<the game's own WxH>:<the largest WxH>", build.gradle
+     * windowSceneOf): Game resolution lists the frames that give a scene of 1080, 900, 720 and 540 lines, from the largest the game's targets hold down to its own frame
+     * (stored "original"), and names them by the scene. Xenoblade Chronicles X: Definitive Edition: 3840x2160, 3200x1800, 2560x1440 and its own 1920x1080 (scenes 1080p
+     * to 540p). Null for any other game: the phone sizes (Prefs.WINDOWS)
+     */
+    String[] sceneWindows() {
+        int[] f = sceneFields(); if (f == null) return null;
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (int sh : SCENE_LINES) {
+            int h = sh * f[0], w = (int) Math.round((double) h * f[1] / f[2] / 2) * 2;
+            if (h == f[2]) out.add("original"); else if (h > f[2] && h <= f[4] && w <= f[3]) out.add(w + "x" + h);
+        }
+        return out.isEmpty() ? null : out.toArray(new String[0]);
+    }
+    static final int[] SCENE_LINES = {1080, 900, 720, 540};
+    /** A sceneWindows choice's name ("1080p · 3D 1920x1080, frame 3840x2160"), or null for a value that is none of them or another game */
+    String sceneName(String v, boolean shortName) {
+        int[] f = sceneFields(); String[] ws = sceneWindows();
+        if (f == null || ws == null || v == null || !java.util.Arrays.asList(ws).contains(v)) return null;
+        int fw = v.equals("original") ? f[1] : Integer.parseInt(v.substring(0, v.indexOf('x'))), fh = v.equals("original") ? f[2] : Integer.parseInt(v.substring(v.indexOf('x') + 1));
+        String p = fh / f[0] + "p";
+        if (shortName) return p;
+        String scene = fw / f[0] + "x" + fh / f[0], frame = fw + "x" + fh;
+        return v.equals("original") ? Words.s("game_scene_window_own", "%1$s \u00b7 3D %2$s, frame %3$s (the game's own)", p, scene, frame)
+                : Words.s("game_scene_window", "%1$s \u00b7 3D %2$s, frame %3$s", p, scene, frame);
+    }
+    /** A stored or default Game resolution choice as such a game takes it: one of sceneWindows, else the game's own ("original": a phone size would give a scene below 540p) */
+    String sceneChoice(String v) { String[] ws = sceneWindows(); return ws == null || (v != null && java.util.Arrays.asList(ws).contains(v)) ? v : "original"; }
+    private int[] sceneFields() {   // {n, own width, own height, largest width, largest height}, or null
+        if (!resolution.startsWith("window:")) return null;
+        String[] s = resolution.split(":");
+        try {
+            String[] o = s[2].split("x"), m = s[3].split("x");
+            return new int[]{Integer.parseInt(s[1]), Integer.parseInt(o[0]), Integer.parseInt(o[1]), Integer.parseInt(m[0]), Integer.parseInt(m[1])};
+        } catch (RuntimeException e) { return null; }
+    }
 
     /**
      * The host's environment lines for a Game resolution choice (Prefs.WINDOWS: "original", "2560x1440", "1920x1080", "1600x900", "1280x720", "960x540", "848x480"): DM_WINDOW_SIZE=&lt;choice&gt; for a game with
@@ -100,6 +138,7 @@ final class Profile {
     List<String> resolutionEnv(String choice) {
         List<String> env = new ArrayList<>();
         if (resolution.equals("window")) env.add("DM_WINDOW_SIZE=" + choice);
+        else if (resolution.startsWith("window:")) env.add("DM_WINDOW_SIZE=" + sceneChoice(choice));   // a choice its list lacks: the game's own
         else {
             int[] m = scaleRow(choice);
             if (m != null) { env.add("DM_GRAPHICS_SCALE=" + m[0]); env.add("DM_OPMODE=" + m[1]); }

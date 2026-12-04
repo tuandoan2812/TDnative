@@ -146,7 +146,10 @@ def windowTableOf = { String game ->
     def perf = kv['performance'].split(':', 2), dr = tsvRows(game, 'dlss_input_range')
     "render:720:${orig}:${top}:::0:wt:${kv['res'].replace(',', '/')}:${qs}:${perf[1]}:${sizes[perf[0] as int]}:${kv['disp'] == 'on' ? 'd' : ''}:${dr.isEmpty() ? '0' : dr[0][1].trim()}${rs ? ":${rs}" : ''}"
 }
-def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
+// A window_row game with window_scene: "window:<n>:<the game's own WxH>:<the largest WxH>" (the launcher lists its choices by the 3D scene: Profile.sceneWindows)
+def windowSceneOf = { String game -> def s = tsvRows(game, 'window_scene'); def w = tsvRows(game, 'window_row')
+    s.isEmpty() || w.isEmpty() || s[0].size() < 2 || w[0].size() < 4 ? '' : "window:${s[0][1].trim()}:${w[0][3].trim()}:${(w[0].size() > 4 ? w[0][4] : w[0][3]).trim()}" }
+def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !windowSceneOf(game).isEmpty() ? windowSceneOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() || !tsvRows(game, 'window_row').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
 // The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
 def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
 // The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission, the host's default when it has no row): Game settings › GPU timing names it as "Game default"

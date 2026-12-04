@@ -620,6 +620,7 @@
     <string name="game_menu_gpu_driver">Driver de GPU: %1$s</string>
     <string name="game_menu_system_driver">Sistema</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Padrão, %1$d fps</string>
     <string name="game_size_percent">Tamanho %1$d %%</string>
     <string name="game_button_mapping_applies">Mapeamento de botões: %1$s, aplica na próxima inicialização</string>
     <string name="game_whole_frames">Este jogo avança em quadros inteiros: %1$d fps roda a %2$d fps, na velocidade total do jogo.</string>
@@ -1042,6 +1043,8 @@
     <string name="game_phone_540p_960x540">Celular 540p (960x540)</string>
     <string name="game_phone_720p_1280x720">Celular 720p (1280x720)</string>
     <string name="game_phone_900p_1600x900">Celular 900p (1600x900)</string>
+    <string name="game_scene_window">%1$s · 3D %2$s, quadro %3$s</string>
+    <string name="game_scene_window_own">%1$s · 3D %2$s, quadro %3$s (o do próprio jogo)</string>
     <string name="game_phone_1080p_1920x1080">Celular 1080p (1920x1080)</string>
     <string name="game_phone_1440p_2560x1440">Celular 1440p (2560x1440)</string>
     <string name="game_original_the_game_s_own">Original (tamanho próprio do jogo)</string>

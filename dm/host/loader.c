@@ -925,6 +925,25 @@ static int levels_apply(module_t *m, unsigned cw, unsigned ch) {
     return 1;
 }
 
+// A game that reads its frame size from its read-only data (profile key window_row): {u32 width, u32 height} at a fixed offset of main, the row of the operation mode the profile
+// starts in (Xenoblade Chronicles X: Definitive Edition's Switch 2 Edition keeps six sizes at main+0x189fd68, 3840x2160 down to 1280x720; its handheld frame is the fourth,
+// 1920x1080: with 1600x900 there the game composes, crops and presents 1600x900). DM_WINDOW_SIZE=<w>x<h> writes a size no larger than the row's largest there (window_row's
+// fourth column: the largest a mode of the game uses, so its targets hold it; Xenoblade Chronicles X: its docked 3840x2160, a 3D scene of 1920x1080; the game's own size
+// without it); a larger one keeps the game's. Checked at load: the row must hold the game's own size, so the offset never runs on other data
+static int row_apply(module_t *m, unsigned cw, unsigned ch) {
+    static const struct { const char *build; uint64_t off; unsigned w, h, mw, mh; } rows[] = DM_GAME_WINDOW_ROW;
+    int r = -1;
+    for (int i = 0; i < DM_GAME_NWINDOW_ROW; i++) if (!strcmp(rows[i].build, m->build_id)) r = i;
+    if (r < 0) return 0;
+    uint32_t *p = (uint32_t *)(m->base + rows[r].off);
+    if (rows[r].off + 8 > m->size || rows[r].off < m->text_end) { LOG("[RED] window_row: main+%#llx is not in main's data; the resolution stays the game's", (unsigned long long)rows[r].off); return 1; }
+    if (p[0] != rows[r].w || p[1] != rows[r].h) { LOG("[RED] window_row: main+%#llx holds %ux%u, not the game's %ux%u; the resolution stays the game's", (unsigned long long)rows[r].off, p[0], p[1], rows[r].w, rows[r].h); return 1; }
+    if (cw > rows[r].mw || ch > rows[r].mh) { LOG("resolution: %ux%u, the game's own (DM_WINDOW_SIZE=%ux%u is larger than %ux%u: the game's targets are sized for its own modes)", rows[r].w, rows[r].h, cw, ch, rows[r].mw, rows[r].mh); return 1; }
+    p[0] = cw & ~1u; p[1] = ch & ~1u;
+    LOG("resolution: %ux%u (DM_WINDOW_SIZE; main+%#llx, the game's own %ux%u)", p[0], p[1], (unsigned long long)rows[r].off, rows[r].w, rows[r].h);
+    return 1;
+}
+
 // A main build with a render_cfg row takes DM_WINDOW_SIZE as the output of its render configurations instead (hle_render.c), at run time
 #include "render_cfg.h"
 static int render_cfg_row(const char *build) {
@@ -944,7 +963,7 @@ static void window_apply(module_t *m) {
         if (own) return;
         if (sscanf(e, "%ux%u%c", &a, &b, &x) != 2 || !a || !b) { LOG("[RED] DM_WINDOW_SIZE=%s: must be <width>x<height> or original; the size stays the game's", e); return; }
         if (wtab_takes_size(m->build_id)) return;   // the window table's Resolution (window_table_apply logs it)
-        if (!levels_apply(m, a, b)) LOG("[RED] DM_WINDOW_SIZE=%s: the profile has no window_fn or res_levels row for main build %s; the window stays the game's", e, m->build_id);
+        if (!row_apply(m, a, b) && !levels_apply(m, a, b)) LOG("[RED] DM_WINDOW_SIZE=%s: the profile has no window_fn, window_row or res_levels row for main build %s; the window stays the game's", e, m->build_id);
         return;
     }
     unsigned w = rows[r].w, h = rows[r].h;
