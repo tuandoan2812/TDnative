@@ -49,6 +49,11 @@ window_scene	2
 # (patches.py OBS rows). Other rates are not offered: the game steps by frames, and each of the 32 readers would have to read a scale. The pair's meaning follows
 # github.com/jmars125/xcx-recomp's notes on the Switch game's 2.0.0 main (recomp/patches-upd.txt)
 fps_vmode	cecd404955035a51747c746cfa652e10	0x1e37da8	0x0	0x1ec9018	0x301
+# The launcher's note under the Frame rate cap (fps_note). In play 60 runs at about 58 fps (Adreno 830, 900p, GPU at 832 MHz: 57.8, frame time 17.0-17.2 ms) since
+# #642 (merge ba290dd9): an acquired window image comes back once the next present's GPU work is done, as on the console (nxnative PR #3372; Xenoblade Chronicles DE drew
+# flat, NaN-exposed frames without it). The game waits only on its acquire syncs and has two images, so it keeps one frame less in flight than before; with the image's own
+# present fence instead it ran at 60.0, with no corruption seen in 68 screenshots, but that is the race #3372 closed. Kept for correctness (docs/reference/frame-rate.md)
+fps_note	60 fps runs at about 58 here. Each frame waits for the one before it to finish on the GPU, as on the Switch: this keeps the picture correct and costs about 2 fps.
 
 # ---- Recommended settings (the launcher, Recommend.java; dm/games/README.md recommend) ----
 # Phone's own driver Qualcomm's (driverID 8): an installed Turnip (driverID 18). On 512.800.72 (Adreno 830) the title scene's foreground is black; Turnip Gen8 V39

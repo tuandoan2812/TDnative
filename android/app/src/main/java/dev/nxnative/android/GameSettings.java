@@ -413,8 +413,10 @@ final class GameSettings {
             Ui.Setting fixed = speed.add(new Ui.Setting(a, "⏱️", Tx.s(R.string.common_frame_rate_cap), null).value(Tx.s(R.string.game_this_game_picks_its_own)));
             fixed.view.setClickable(false);
             fixed.view.setAlpha(0.6f);
+            fixed.note(Prefs.fpsNote(id));   // fps_note
         } else {
             Ui.Setting cap = speed.add(track(recRows, Recommend.FPS_CAP, new Ui.Setting(a, "⏱️", Tx.s(R.string.common_frame_rate_cap), v -> cap(a, g, again)).value(capLabel(a, id)).chevron(a)));
+            cap.note(Prefs.fpsNote(id));   // fps_note: the profile's note on its frame rate
             if (Prefs.limited(id) && Prefs.presentOnly(id)) { cap.badge(Tx.s(R.string.game_experimental)); speed.info += " " + Prefs.PRESENT_ONLY_NOTE(); }   // fps_limit_present: the limit paces the presents only
         }
         if (Prefs.steps(id)) {   // a framework of whole steps a frame (fps_steps): Hold 60 fps keeps one step at the cap of 60. The in-game panel changes it live
@@ -794,7 +796,9 @@ final class GameSettings {
     static void decorate(MainActivity a, String id, Ui.Setting row, Recommend.State st) {
         String t = Recommend.tag(st);
         row.tag(a, t, st.changed());
-        row.note(st.changed() ? Tx.s(R.string.game_recommended_colon, Prefs.recName(a, id, st.setting, st.recommended)) : null);
+        String own = Recommend.FPS_CAP.equals(st.setting) ? Prefs.fpsNote(id) : "";   // the cap row keeps the profile's fps_note under the Recommended line
+        String rec = st.changed() ? Tx.s(R.string.game_recommended_colon, Prefs.recName(a, id, st.setting, st.recommended)) : "";
+        row.note(rec.isEmpty() ? own : own.isEmpty() ? rec : rec + "\n" + own);
     }
 
     static final String[] GPU_TS = {"segment", "submission"};

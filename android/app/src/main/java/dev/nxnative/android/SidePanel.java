@@ -732,6 +732,7 @@ final class SidePanel extends FrameLayout {
             });
         }
         box.addView(caps);
+        if (!Prefs.fpsNote(game()).isEmpty()) note(Prefs.fpsNote(game()));   // fps_note: the profile's note on its frame rate
         if (Prefs.limited(game()) && Prefs.presentOnly(game())) note(Prefs.PRESENT_ONLY_NOTE());   // fps_limit_present: the limit paces the presents only
         if (Prefs.fullSpeed(game())) {   // Full game speed at low frame rates: sead's controller at the measured rate, or late frames skipped (Game settings has the same), live in the host
             android.widget.CheckBox full = new android.widget.CheckBox(act);
