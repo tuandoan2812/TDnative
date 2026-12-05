@@ -493,8 +493,9 @@ int main(void) {
         if (sg) {
             CHECK(count_op(sg, sn, 345) == 0, "no OpGroupNonUniformShuffle left (%d)", count_op(sg, sn, 345));
             // fine derivatives: a coarse one (OpDPdx / OpDPdy, the driver's choice) is the same for the whole quad and gives one row the wrong neighbour
-            CHECK(count_op(sg, sn, 210) == 2, "OpDPdxFine emitted for each float shuffle (%d)", count_op(sg, sn, 210));
-            CHECK(count_op(sg, sn, 211) == 2, "OpDPdyFine emitted for each float shuffle (%d)", count_op(sg, sn, 211));
+            // each quad read moves two 16-bit halves; each half takes the other column (dx), the other row (dy) and the other row's other column (dy of the first)
+            CHECK(count_op(sg, sn, 210) == 4, "OpDPdxFine: one per half of each float shuffle (%d)", count_op(sg, sn, 210));
+            CHECK(count_op(sg, sn, 211) == 8, "OpDPdyFine: two per half of each float shuffle (%d)", count_op(sg, sn, 211));
             CHECK(count_op(sg, sn, 207) == 0 && count_op(sg, sn, 208) == 0, "no coarse-or-unspecified OpDPdx / OpDPdy (%d, %d)", count_op(sg, sn, 207), count_op(sg, sn, 208));
             int has_dc = 0;
             for (size_t i = 5; i < sn; i += sg[i] >> 16) if ((sg[i] & 0xffff) == 17 && sg[i + 1] == 51) has_dc = 1;

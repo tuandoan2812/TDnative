@@ -132,21 +132,38 @@ fail:
 // (VkPhysicalDeviceSubgroupProperties::supportedStages 0xf0), and the translator emits them wherever the Maxwell code votes or shuffles: in Donkey Kong Bananza four geometry
 // shaders (the terrain's culling shader 5d537f7630ec3671 among them) count each warp's surviving triangles with a ballot, let one lane add them to the chunk's indirect draw
 // record and hand the base to the others with a shuffle. The driver takes the module and gives no meaningful lanes, so triangles were dropped or written over each other:
-// black holes in the cave walls. Rewritten as subgroups of one invocation, which every warp-level algorithm must already handle (a warp with one active lane): the
-// invocation's id is 0, the subgroup size 1, a ballot is its predicate in bit 0, the equal / less-or-equal / greater-or-equal masks are bit 0, the less / greater masks 0,
-// a shuffle or broadcast returns its own value, all / any return the predicate, all-equal and elect true. Ballot counts, finds and inverse ballots are refused (none met)
+// black holes in the cave walls. Outside pixel shaders they are rewritten as subgroups of one invocation, which every warp-level algorithm must already handle (a warp with
+// one active lane): the invocation's id is 0, the subgroup size 1, a ballot is its predicate in bit 0, the equal / less-or-equal / greater-or-equal masks are bit 0, the
+// less / greater masks 0, a shuffle or broadcast returns its own value, all / any return the predicate, all-equal and elect true.
+//
+// A pixel shader is rewritten instead as a subgroup of four: its 2x2 quad, the one group of invocations a pixel shader can always exchange values in (through fine
+// derivatives). Maxwell's quad operations need the neighbours, not a lane of its own: Fast Fusion's pixel shaders (111 of them) take screen-space differences with
+// SHFL.BFLY 1 / 2 and FSWZADD, whose operation each lane picks by its id (`lane & 3`), and as subgroups of one every lane read its own value and took lane 0's operation: a
+// flat orange band over the desert on drivers without fragment subgroups (#308). In the quad model the id is the pixel's place in its quad, (x & 1) | (y & 1) << 1 from
+// FragCoord; the size is 4; the masks are those of that id within 4 lanes; a ballot gathers the four lanes' predicates (a helper invocation, HelperInvocation, counts as
+// inactive), all / any / all-equal / elect / broadcast-first follow from it and from the active lanes; a shuffle, broadcast, xor, up or down reads its source lane through the
+// quad, and a source outside the quad (undefined in a subgroup of four) returns the lane's own value. A quad read is exact: the 32-bit value goes as two 16-bit halves, each
+// a float integer below 65536, whose differences and sums are exact in float32, so any bits arrive (NaN, infinities, denormals, a 0.25 beside 16777216); each lane reads the
+// other row's own and opposite-column values before choosing, so lanes asking for different columns get their own. As with any derivative, the quad must be uniform at
+// the instruction (no lane of it in another branch). Ballot counts, finds and inverse ballots, and 64-bit or 16-bit values, are refused (none met).
 enum { OpTypeBool = 20, OpConstantTrue = 41, OpConstant = 43, OpConstantComposite = 44, OpCompositeConstruct = 80, OpCompositeExtract = 81, OpCopyObject = 83,
        OpConvertFToU = 109, OpFNegate = 127, OpFAdd = 129, OpSelect = 169, OpIEqual = 170, OpINotEqual = 171,
        OpShiftRightLogical = 194, OpShiftLeftLogical = 196, OpBitwiseOr = 197, OpBitwiseXor = 198, OpBitwiseAnd = 199, OpDPdxFine = 210, OpDPdyFine = 211, OpCapabilitySP = 17, CapDerivativeControl = 51,
        OpGNUElect = 333, OpGNUAll = 334, OpGNUAny = 335, OpGNUAllEqual = 336, OpGNUBroadcast = 337, OpGNUBroadcastFirst = 338, OpGNUBallot = 339,
        OpGNUShuffle = 345, OpGNUShuffleXor = 346, OpGNUShuffleUp = 347, OpGNUShuffleDown = 348 };
+enum { QL_ConvertUToF = 112, QL_IAdd = 128, QL_ISub = 130, QL_LogicalOr = 166, QL_LogicalAnd = 167, QL_LogicalNot = 168, QL_ULessThan = 176, QL_ULessThanEqual = 178,
+       QL_Not = 200, QL_Label = 248, QL_DecVolatile = 21, QL_BIHelper = 23 };
 enum { DecBuiltIn = 11, BIFc = 15, BISubgroupSize = 36, BISubgroupLocalInvocationId = 41, BIEq = 4416, BIGe = 4417, BIGt = 4418, BILe = 4419, BILt = 4420 };
 static int is_annot_op(uint32_t op) {
     return op == OpDecorate || op == OpMemberDecorate || op == 73 || op == 74 || op == 75 || op == OpDecorateId || op == OpDecorateString || op == OpMemberDecorateString;
 }
-static int bi_kind(uint32_t b) {   // 1 = value 0 (id, lt, gt), 2 = value 1 (size, eq, le, ge), 0 = not a subgroup built-in
-    switch (b) { case BISubgroupLocalInvocationId: case BILt: case BIGt: return 1; case BISubgroupSize: case BIEq: case BILe: case BIGe: return 2; default: return 0; }
+// the subgroup built-ins: 1 the invocation's id, 2 the size, 3.. the masks (eq, ge, gt, le, lt); 0 not one
+enum { SB_ID = 1, SB_SIZE = 2, SB_EQ = 3, SB_GE = 4, SB_GT = 5, SB_LE = 6, SB_LT = 7 };
+static int sb_code(uint32_t b) {
+    switch (b) { case BISubgroupLocalInvocationId: return SB_ID; case BISubgroupSize: return SB_SIZE; case BIEq: return SB_EQ; case BIGe: return SB_GE;
+                 case BIGt: return SB_GT; case BILe: return SB_LE; case BILt: return SB_LT; default: return 0; }
 }
+static uint32_t sb_single(int code) { return code == SB_SIZE || code == SB_EQ || code == SB_LE || code == SB_GE; }   // its value in a subgroup of one: 1 (bit 0) or 0
 int vka_spv_subgroup_rows(const uint32_t *w, size_t nw) {
     enum { BINumSubgroups = 38, BISubgroupId = 40 };
     if (nw < 5 || w[0] != 0x07230203) return 0;
@@ -159,158 +176,299 @@ int vka_spv_subgroup_rows(const uint32_t *w, size_t nw) {
     }
     return 0;
 }
-static int emit_frag_qlane(vec_t *o, uint32_t *nb, uint32_t t_u32, uint32_t t_f32, uint32_t t_v4f, uint32_t fc_var, uint32_t c1,
-                           uint32_t *out_ql, uint32_t *out_px, uint32_t *out_py) {
-    uint32_t fc = (*nb)++, fx = (*nb)++, fy = (*nb)++, ix = (*nb)++, iy = (*nb)++, px = (*nb)++, py = (*nb)++, py2 = (*nb)++, ql = (*nb)++;
-    uint32_t x[] = {4u << 16 | OpLoad, t_v4f, fc, fc_var, 5u << 16 | OpCompositeExtract, t_f32, fx, fc, 0, 5u << 16 | OpCompositeExtract, t_f32, fy, fc, 1,
-                    4u << 16 | OpConvertFToU, t_u32, ix, fx, 4u << 16 | OpConvertFToU, t_u32, iy, fy, 5u << 16 | OpBitwiseAnd, t_u32, px, ix, c1,
-                    5u << 16 | OpBitwiseAnd, t_u32, py, iy, c1, 5u << 16 | OpShiftLeftLogical, t_u32, py2, py, c1, 5u << 16 | OpBitwiseOr, t_u32, ql, px, py2};
-    if (!put_n(o, x, sizeof x / 4)) return 0;
-    *out_ql = ql; if (out_px) *out_px = px; if (out_py) *out_py = py;
-    return 1;
+
+// The pixel shader's quad as a subgroup of four: instruction emitters. Each returns the new id (0 once out of memory; q->bad is then set)
+typedef struct {
+    vec_t *o; uint32_t *nb; int bad;
+    uint32_t u32, f32, bl, v4u, v4f, fc, hv;   // types; the FragCoord and HelperInvocation variables
+    uint32_t c0, c1, c2, c3, c4, c15, c16, clo, cq;   // uint 0, 1, 2, 3, 4, 15, 16, 0xffff, ~3
+    const uint8_t *tk; const uint32_t *tvc, *tvn;   // type kinds (1 float, 2 int, 3 uint, 4 bool), a vector's component type and count
+    uint32_t ql, px, py, act;   // the lane's id in its quad, its x and y in it, the active lanes (made where first needed in a block)
+} quad_t;
+static uint32_t qe(quad_t *q, uint32_t op, uint32_t t, int n, uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t r = (*q->nb)++, x[6] = {(uint32_t)(3 + n) << 16 | op, t, r, a, b, c};
+    if (!put_n(q->o, x, 3 + (size_t)n)) { q->bad = 1; return 0; }
+    return r;
 }
+#define Q1(op, t, a) qe(q, op, t, 1, a, 0, 0)
+#define Q2(op, t, a, b) qe(q, op, t, 2, a, b, 0)
+#define Q3(op, t, a, b, c) qe(q, op, t, 3, a, b, c)
+static void quad_lane(quad_t *q) {   // ql = (x & 1) | (y & 1) << 1 of FragCoord
+    uint32_t fc = Q1(OpLoad, q->v4f, q->fc), fx = Q2(OpCompositeExtract, q->f32, fc, 0), fy = Q2(OpCompositeExtract, q->f32, fc, 1);
+    q->px = Q2(OpBitwiseAnd, q->u32, Q1(OpConvertFToU, q->u32, fx), q->c1); q->py = Q2(OpBitwiseAnd, q->u32, Q1(OpConvertFToU, q->u32, fy), q->c1);
+    q->ql = Q2(OpBitwiseOr, q->u32, q->px, Q2(OpShiftLeftLogical, q->u32, q->py, q->c1));
+}
+// the four lanes' values of float f: [0] own, [1] the other column's (same row), [2] the other row's (same column), [3] the other row's other column. Fine derivatives:
+// dPdxFine is the right pixel's value minus the left one's in both, so the left one adds it and the right one subtracts it; the other row's opposite-column value is read
+// from the own row's opposite-column value, so each lane has both values of the other row whatever the other row's lanes ask for
+static void quad_gather(quad_t *q, uint32_t f, uint32_t g[4]) {
+    uint32_t x0 = Q2(OpIEqual, q->bl, q->px, q->c0), y0 = Q2(OpIEqual, q->bl, q->py, q->c0);
+    uint32_t dx = Q1(OpDPdxFine, q->f32, f); g[0] = f; g[1] = Q2(OpFAdd, q->f32, f, Q3(OpSelect, q->f32, x0, dx, Q1(OpFNegate, q->f32, dx)));
+    uint32_t dy = Q1(OpDPdyFine, q->f32, f); g[2] = Q2(OpFAdd, q->f32, f, Q3(OpSelect, q->f32, y0, dy, Q1(OpFNegate, q->f32, dy)));
+    uint32_t dz = Q1(OpDPdyFine, q->f32, g[1]); g[3] = Q2(OpFAdd, q->f32, g[1], Q3(OpSelect, q->f32, y0, dz, Q1(OpFNegate, q->f32, dz)));
+}
+// the bits of uint v in lane t of the quad (t's low two bits), or v where ok (a bool, 0 for always) is false
+static uint32_t quad_read_u(quad_t *q, uint32_t v, uint32_t t, uint32_t ok) {
+    uint32_t col = Q2(OpIEqual, q->bl, Q2(OpBitwiseAnd, q->u32, t, q->c1), q->px);
+    uint32_t row = Q2(OpIEqual, q->bl, Q2(OpBitwiseAnd, q->u32, Q2(OpShiftRightLogical, q->u32, t, q->c1), q->c1), q->py);
+    uint32_t half[2] = {Q2(OpBitwiseAnd, q->u32, v, q->clo), Q2(OpShiftRightLogical, q->u32, v, q->c16)}, got[2];
+    for (int h = 0; h < 2; h++) {
+        uint32_t g[4]; quad_gather(q, Q1(QL_ConvertUToF, q->f32, half[h]), g);
+        uint32_t own_row = Q3(OpSelect, q->f32, col, g[0], g[1]), other_row = Q3(OpSelect, q->f32, col, g[2], g[3]);
+        got[h] = Q1(OpConvertFToU, q->u32, Q3(OpSelect, q->f32, row, own_row, other_row));
+    }
+    uint32_t r = Q2(OpBitwiseOr, q->u32, got[0], Q2(OpShiftLeftLogical, q->u32, got[1], q->c16));
+    return ok ? Q3(OpSelect, q->u32, ok, r, v) : r;
+}
+// the same for a value of type t (32-bit float / int / uint, bool, or a vector of them); 0 with q->bad = 2 for another type
+static uint32_t quad_read(quad_t *q, uint32_t t, uint32_t v, uint32_t lane, uint32_t ok) {
+    switch (q->tk[t]) {
+    case 1: case 2: return Q1(OpBitcast, t, quad_read_u(q, Q1(OpBitcast, q->u32, v), lane, ok));
+    case 3: return quad_read_u(q, v, lane, ok);
+    case 4: return Q2(OpINotEqual, q->bl, quad_read_u(q, Q3(OpSelect, q->u32, v, q->c1, q->c0), lane, ok), q->c0);
+    default: break;
+    }
+    if (q->tvn[t] < 2 || q->tvn[t] > 4 || !q->tk[q->tvc[t]]) { q->bad = 2; return 0; }
+    uint32_t c[4], n = q->tvn[t];
+    for (uint32_t k = 0; k < n; k++) c[k] = quad_read(q, q->tvc[t], Q2(OpCompositeExtract, q->tvc[t], v, k), lane, ok);
+    uint32_t r = (*q->nb)++, x[3] = {(3 + n) << 16 | OpCompositeConstruct, t, r};
+    if (!put_n(q->o, x, 3) || !put_n(q->o, c, n)) { q->bad = 1; return 0; }
+    return r;
+}
+static uint32_t quad_bits(quad_t *q, uint32_t pred) {   // bit k: the predicate of quad lane k
+    uint32_t g[4]; quad_gather(q, Q1(QL_ConvertUToF, q->f32, Q3(OpSelect, q->u32, pred, q->c1, q->c0)), g);
+    uint32_t r = 0;
+    for (uint32_t k = 0; k < 4; k++) {
+        uint32_t lane = k ? Q2(OpBitwiseXor, q->u32, q->ql, k == 1 ? q->c1 : k == 2 ? q->c2 : q->c3) : q->ql;
+        uint32_t b = Q2(OpShiftLeftLogical, q->u32, Q1(OpConvertFToU, q->u32, g[k]), lane);
+        r = r ? Q2(OpBitwiseOr, q->u32, r, b) : b;
+    }
+    return r;
+}
+static uint32_t quad_active(quad_t *q) {   // the lanes that are not helper invocations
+    if (!q->act) q->act = quad_bits(q, Q1(QL_LogicalNot, q->bl, Q1(OpLoad, q->bl, q->hv)));
+    return q->act;
+}
+static uint32_t quad_first(quad_t *q, uint32_t m) {   // the lowest set bit's index of a 4-bit mask (3 when only bit 3 or none)
+    uint32_t b2 = Q2(OpINotEqual, q->bl, Q2(OpBitwiseAnd, q->u32, m, q->c4), q->c0), b1 = Q2(OpINotEqual, q->bl, Q2(OpBitwiseAnd, q->u32, m, q->c2), q->c0);
+    uint32_t b0 = Q2(OpINotEqual, q->bl, Q2(OpBitwiseAnd, q->u32, m, q->c1), q->c0);
+    return Q3(OpSelect, q->u32, b0, q->c0, Q3(OpSelect, q->u32, b1, q->c1, Q3(OpSelect, q->u32, b2, q->c2, q->c3)));
+}
+static uint32_t quad_mask(quad_t *q, int code) {   // a subgroup mask's first word in a subgroup of four
+    uint32_t eq = Q2(OpShiftLeftLogical, q->u32, q->c1, q->ql);
+    if (code == SB_EQ) return eq;
+    uint32_t lt = Q2(QL_ISub, q->u32, eq, q->c1), le = Q2(QL_ISub, q->u32, Q2(OpShiftLeftLogical, q->u32, eq, q->c1), q->c1);
+    if (code == SB_LT) return lt;
+    if (code == SB_LE) return le;
+    return Q2(OpBitwiseAnd, q->u32, q->c15, Q1(QL_Not, q->u32, code == SB_GE ? lt : le));
+}
+
+static uint32_t quad_to_u(quad_t *q, uint32_t t, uint32_t v) {   // a 32-bit scalar's bits as a uint (a bool as 0 / 1)
+    return q->tk[t] == 3 ? v : q->tk[t] == 4 ? Q3(OpSelect, q->u32, v, q->c1, q->c0) : Q1(OpBitcast, q->u32, v);
+}
+static uint32_t quad_all_equal(quad_t *q, uint32_t t, uint32_t v, uint32_t act) {   // every active lane's value has the same bits as this one's
+    if (!q->tk[t]) {
+        if (q->tvn[t] < 2 || q->tvn[t] > 4 || !q->tk[q->tvc[t]]) { q->bad = 2; return 0; }
+        uint32_t r = 0;
+        for (uint32_t k = 0; k < q->tvn[t]; k++) {
+            uint32_t e = quad_all_equal(q, q->tvc[t], Q2(OpCompositeExtract, q->tvc[t], v, k), act);
+            r = r ? Q2(QL_LogicalAnd, q->bl, r, e) : e;
+        }
+        return r;
+    }
+    uint32_t vu = quad_to_u(q, t, v), r = 0;
+    for (uint32_t k = 1; k < 4; k++) {
+        uint32_t lane = Q2(OpBitwiseXor, q->u32, q->ql, k == 1 ? q->c1 : k == 2 ? q->c2 : q->c3);
+        uint32_t same = Q2(OpIEqual, q->bl, quad_read_u(q, vu, lane, 0), vu);
+        uint32_t idle = Q2(OpIEqual, q->bl, Q2(OpBitwiseAnd, q->u32, Q2(OpShiftRightLogical, q->u32, act, lane), q->c1), q->c0);
+        uint32_t e = Q2(QL_LogicalOr, q->bl, same, idle);
+        r = r ? Q2(QL_LogicalAnd, q->bl, r, e) : e;
+    }
+    return r;
+}
+
 uint32_t *vka_spv_subgroup_single(const uint32_t *w, size_t nw, size_t *out_nw, int *changed, char *err, size_t errn) {
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
-    uint8_t *bi = NULL, *chain = NULL; int32_t *cval = NULL; vec_t o = {0}; *changed = 0;
+    uint8_t *bi = NULL, *chain = NULL, *tk = NULL; uint32_t *tvc = NULL, *tvn = NULL, *rty = NULL; vec_t o = {0}; *changed = 0;
     if (nw < 5 || w[0] != 0x07230203) { snprintf(err, errn, "not SPIR-V"); return NULL; }
     uint32_t bound = w[3], nb = bound;
-    bi = calloc(bound, 1); chain = calloc(bound, 1); cval = malloc((size_t)bound * 4);
-    if (!bi || !chain || !cval) FAIL("out of memory");
+    // bi[id]: the subgroup built-in variable's code (bit 3: a vec4 mask); chain[id]: an access chain into a mask, its code (bits 0-2) and component (bits 4-5)
+    bi = calloc(bound, 1); chain = calloc(bound, 1); tk = calloc(bound, 1); tvc = calloc(bound, 4); tvn = calloc(bound, 4); rty = calloc(bound, 4);
+    int32_t *cval = malloc((size_t)bound * 4);
+    if (!bi || !chain || !tk || !tvc || !tvn || !rty || !cval) { free(cval); FAIL("out of memory"); }
     for (uint32_t i = 0; i < bound; i++) cval[i] = -1;
-    uint32_t t_u32 = 0, t_v4u = 0, t_bool = 0, t_f32 = 0, t_v4f = 0, p_in_v4f = 0, fc_bi = 0, fc_var = 0;
-    size_t first_fn = nw, first_annot = nw, ep_at = nw; int any = 0, is_frag = 0, has_lane = 0, has_fshfl = 0, has_dc = 0;
+    uint32_t t_u32 = 0, t_v4u = 0, t_bool = 0, t_f32 = 0, t_v4f = 0, p_in_v4f = 0, p_in_bool = 0, fc_bi = 0, fc_var = 0, hv_bi = 0, hv_var = 0;
+    size_t first_fn = nw, first_annot = nw, ep_at = nw; int any = 0, is_frag = 0, has_dc = 0, need_hv = 0;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
-        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (!len || i + len > nw) { free(cval); FAIL("bad instruction at word %zu", i); }
         if (op == OpCapabilitySP && len >= 2 && w[i + 1] == CapDerivativeControl) has_dc = 1;
         if (op == OpEntryPoint && len >= 3 && w[i + 1] == 4) { is_frag = 1; ep_at = i; }
         else if (op == OpDecorate && len >= 4 && w[i + 2] == DecBuiltIn && w[i + 1] < bound) {
-            if (bi_kind(w[i + 3])) { bi[w[i + 1]] = (uint8_t)bi_kind(w[i + 3]) | (w[i + 3] >= BIEq ? 4 : 0); if (w[i + 3] == BISubgroupLocalInvocationId) has_lane = 1; }
+            if (sb_code(w[i + 3])) bi[w[i + 1]] = (uint8_t)(sb_code(w[i + 3]) | (w[i + 3] >= BIEq ? 8 : 0));
             else if (w[i + 3] == BIFc) fc_bi = w[i + 1];
+            else if (w[i + 3] == QL_BIHelper) hv_bi = w[i + 1];
         }
-        else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32 && !w[i + 3]) t_u32 = w[i + 1];
-        else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32) t_f32 = w[i + 1];
-        else if (op == OpTypeBool && len >= 2) t_bool = w[i + 1];
-        else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4 && w[i + 2] == t_u32 && t_u32) t_v4u = w[i + 1];
-        else if (op == OpTypeVector && len >= 4 && w[i + 3] == 4 && w[i + 2] == t_f32 && t_f32) t_v4f = w[i + 1];
-        else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCInput && w[i + 3] == t_v4f && t_v4f) p_in_v4f = w[i + 1];
+        else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32 && w[i + 1] < bound) { tk[w[i + 1]] = w[i + 3] ? 2 : 3; if (!w[i + 3]) t_u32 = w[i + 1]; }
+        else if (op == OpTypeFloat && len >= 3 && w[i + 2] == 32 && w[i + 1] < bound) { tk[w[i + 1]] = 1; t_f32 = w[i + 1]; }
+        else if (op == OpTypeBool && len >= 2 && w[i + 1] < bound) { tk[w[i + 1]] = 4; t_bool = w[i + 1]; }
+        else if (op == OpTypeVector && len >= 4 && w[i + 1] < bound) {
+            tvc[w[i + 1]] = w[i + 2]; tvn[w[i + 1]] = w[i + 3];
+            if (w[i + 3] == 4 && w[i + 2] == t_u32 && t_u32) t_v4u = w[i + 1];
+            if (w[i + 3] == 4 && w[i + 2] == t_f32 && t_f32) t_v4f = w[i + 1];
+        }
+        else if (op == OpTypePointer && len >= 4 && w[i + 2] == SCInput) { if (w[i + 3] == t_v4f && t_v4f) p_in_v4f = w[i + 1]; if (w[i + 3] == t_bool && t_bool) p_in_bool = w[i + 1]; }
         else if (op == OpVariable && len >= 4 && w[i + 3] == SCInput && fc_bi && w[i + 2] == fc_bi) fc_var = w[i + 2];
+        else if (op == OpVariable && len >= 4 && w[i + 3] == SCInput && hv_bi && w[i + 2] == hv_bi) hv_var = w[i + 2];
         else if (op == OpConstant && len >= 4 && w[i + 2] < bound) cval[w[i + 2]] = (int32_t)w[i + 3];
         else if (op >= OpGNUElect && op <= OpGNUShuffleDown) {
             any = 1;
-            if ((op == OpGNUShuffle || op == OpGNUShuffleXor) && t_f32 && w[i + 1] == t_f32) has_fshfl = 1;
+            if (op == OpGNUElect || op == OpGNUAll || op == OpGNUAny || op == OpGNUAllEqual || op == OpGNUBroadcastFirst || op == OpGNUBallot) need_hv = 1;
         }
+        // a value's type: the first operand of an instruction in a function (or a constant) that is a 32-bit scalar or vector type, its result the second
+        if ((first_fn < nw || op == OpConstant) && len >= 3 && w[i + 1] < bound && w[i + 2] < bound && (tk[w[i + 1]] || tvn[w[i + 1]])) rty[w[i + 2]] = w[i + 1];
         if (is_annot_op(op) && first_annot == nw) first_annot = i;
         if (op == OpFunction && first_fn == nw) first_fn = i;
         i += len;
     }
     for (uint32_t i = 0; i < bound && !any; i++) any = bi[i] != 0;
-    if (!any) { free(bi); free(chain); free(cval); return NULL; }   // nothing to do
-    if (!t_u32) FAIL("no 32-bit unsigned type");
+    if (!any) { free(bi); free(chain); free(cval); free(tk); free(tvc); free(tvn); free(rty); return NULL; }   // nothing to do
+    if (!t_u32) { free(cval); FAIL("no 32-bit unsigned type"); }
     if (first_annot > first_fn) first_annot = first_fn;
-    int need_fc = is_frag && (has_lane || has_fshfl);
+    need_hv = need_hv && is_frag;
     uint32_t mk_v4 = t_v4u ? 0 : nb++, mk_bool = t_bool ? 0 : nb++; if (!t_v4u) t_v4u = mk_v4; if (!t_bool) t_bool = mk_bool;
     uint32_t c0 = nb++, c1 = nb++, cv0 = nb++, cv1 = nb++, ctrue = nb++;   // uint 0, uint 1, uvec4(0), uvec4(1, 0, 0, 0), true
-    uint32_t mk_f32 = (need_fc && !t_f32) ? nb++ : 0; if (mk_f32) t_f32 = mk_f32;
-    uint32_t mk_v4f = (need_fc && !t_v4f) ? nb++ : 0; if (mk_v4f) t_v4f = mk_v4f;
-    uint32_t mk_pfc = (need_fc && !p_in_v4f) ? nb++ : 0; if (mk_pfc) p_in_v4f = mk_pfc;
-    uint32_t mk_fc = (need_fc && !fc_var) ? nb++ : 0; if (mk_fc) fc_var = mk_fc;
-    uint32_t cmask = need_fc ? nb++ : 0;
-    if (!put_n(&o, w, 5)) FAIL("out of memory");
-    // the quad shuffles below read the neighbour through fine derivatives (a coarse one is the same for the whole quad); DerivativeControl is core in Vulkan
-    if (is_frag && has_fshfl && !has_dc) { uint32_t x[2] = {2u << 16 | OpCapabilitySP, CapDerivativeControl}; if (!put_n(&o, x, 2)) FAIL("out of memory"); }
+    uint32_t mk_f32 = (is_frag && !t_f32) ? nb++ : 0; if (mk_f32) t_f32 = mk_f32;
+    uint32_t mk_v4f = (is_frag && !t_v4f) ? nb++ : 0; if (mk_v4f) t_v4f = mk_v4f;
+    uint32_t mk_pfc = (is_frag && !p_in_v4f) ? nb++ : 0; if (mk_pfc) p_in_v4f = mk_pfc;
+    uint32_t mk_fc = (is_frag && !fc_var) ? nb++ : 0; if (mk_fc) fc_var = mk_fc;
+    uint32_t mk_pbl = (need_hv && !p_in_bool) ? nb++ : 0; if (mk_pbl) p_in_bool = mk_pbl;
+    uint32_t mk_hv = (need_hv && !hv_var) ? nb++ : 0; if (mk_hv) hv_var = mk_hv;
+    uint32_t c2 = 0, c3 = 0, c4 = 0, c15 = 0, c16 = 0, clo = 0, cq = 0;
+    if (is_frag) { c2 = nb++; c3 = nb++; c4 = nb++; c15 = nb++; c16 = nb++; clo = nb++; cq = nb++; }
+    if (mk_bool && mk_bool < bound) tk[mk_bool] = 4;
+    if (!put_n(&o, w, 5)) { free(cval); FAIL("out of memory"); }
+    // quad reads go through fine derivatives (a coarse one is the same for the whole quad); DerivativeControl is core in Vulkan
+    if (is_frag && !has_dc) { uint32_t x[2] = {2u << 16 | OpCapabilitySP, CapDerivativeControl}; if (!put_n(&o, x, 2)) { free(cval); FAIL("out of memory"); } }
+    quad_t qs = {&o, &nb, 0, t_u32, t_f32, t_bool, t_v4u, t_v4f, fc_var, hv_var, c0, c1, c2, c3, c4, c15, c16, clo, cq, tk, tvc, tvn, 0, 0, 0, 0}, *q = &qs;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
-        if (i == ep_at && mk_fc) {
+        if (i == ep_at && (mk_fc || mk_hv)) {
             size_t at = o.n;
-            if (!put_n(&o, in, len) || !put(&o, fc_var)) FAIL("out of memory");
+            if (!put_n(&o, in, len) || (mk_fc && !put(&o, fc_var)) || (mk_hv && !put(&o, hv_var))) { free(cval); FAIL("out of memory"); }
             o.w[at] = (uint32_t)(o.n - at) << 16 | OpEntryPoint; i += len; continue;
         }
-        if (i == first_annot && mk_fc) {
-            uint32_t y[] = {4u << 16 | OpDecorate, fc_var, DecBuiltIn, BIFc};
-            if (!put_n(&o, y, 4)) FAIL("out of memory");
+        if (i == first_annot) {
+            if (mk_fc) { uint32_t y[] = {4u << 16 | OpDecorate, fc_var, DecBuiltIn, BIFc}; if (!put_n(&o, y, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_hv) {   // HelperInvocation changes during the shader (a demote), so SPIR-V 1.6 asks for Volatile on it
+                uint32_t y[] = {4u << 16 | OpDecorate, hv_var, DecBuiltIn, QL_BIHelper, 3u << 16 | OpDecorate, hv_var, QL_DecVolatile};
+                if (!put_n(&o, y, w[1] >= 0x10600 ? 7 : 4)) { free(cval); FAIL("out of memory"); }
+            }
         }
         if (i == first_fn) {
-            if (mk_bool) { uint32_t x[2] = {2u << 16 | OpTypeBool, mk_bool}; if (!put_n(&o, x, 2)) FAIL("out of memory"); }
-            if (mk_f32) { uint32_t x[3] = {3u << 16 | OpTypeFloat, mk_f32, 32}; if (!put_n(&o, x, 3)) FAIL("out of memory"); }
-            if (mk_v4) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4, t_u32, 4}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
-            if (mk_v4f) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4f, t_f32, 4}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
-            if (mk_pfc) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_pfc, SCInput, t_v4f}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
-            if (mk_fc) { uint32_t x[4] = {4u << 16 | OpVariable, p_in_v4f, mk_fc, SCInput}; if (!put_n(&o, x, 4)) FAIL("out of memory"); }
+            if (mk_bool) { uint32_t x[2] = {2u << 16 | OpTypeBool, mk_bool}; if (!put_n(&o, x, 2)) { free(cval); FAIL("out of memory"); } }
+            if (mk_f32) { uint32_t x[3] = {3u << 16 | OpTypeFloat, mk_f32, 32}; if (!put_n(&o, x, 3)) { free(cval); FAIL("out of memory"); } }
+            if (mk_v4) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4, t_u32, 4}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_v4f) { uint32_t x[4] = {4u << 16 | OpTypeVector, mk_v4f, t_f32, 4}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_pfc) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_pfc, SCInput, t_v4f}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_fc) { uint32_t x[4] = {4u << 16 | OpVariable, p_in_v4f, mk_fc, SCInput}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_pbl) { uint32_t x[4] = {4u << 16 | OpTypePointer, mk_pbl, SCInput, t_bool}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
+            if (mk_hv) { uint32_t x[4] = {4u << 16 | OpVariable, p_in_bool, mk_hv, SCInput}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); } }
             uint32_t x[] = {4u << 16 | OpConstant, t_u32, c0, 0, 4u << 16 | OpConstant, t_u32, c1, 1, 7u << 16 | OpConstantComposite, t_v4u, cv0, c0, c0, c0, c0,
                             7u << 16 | OpConstantComposite, t_v4u, cv1, c1, c0, c0, c0, 3u << 16 | OpConstantTrue, t_bool, ctrue};
-            if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
-            if (need_fc) { uint32_t y[4] = {4u << 16 | OpConstant, t_u32, cmask, ~3u}; if (!put_n(&o, y, 4)) FAIL("out of memory"); }
+            if (!put_n(&o, x, sizeof x / 4)) { free(cval); FAIL("out of memory"); }
+            if (is_frag) {
+                uint32_t y[] = {4u << 16 | OpConstant, t_u32, c2, 2, 4u << 16 | OpConstant, t_u32, c3, 3, 4u << 16 | OpConstant, t_u32, c4, 4,
+                                4u << 16 | OpConstant, t_u32, c15, 15, 4u << 16 | OpConstant, t_u32, c16, 16, 4u << 16 | OpConstant, t_u32, clo, 0xffff,
+                                4u << 16 | OpConstant, t_u32, cq, ~3u};
+                if (!put_n(&o, y, sizeof y / 4)) { free(cval); FAIL("out of memory"); }
+            }
         }
         if (i >= first_fn) {
+            if (op == QL_Label) { q->ql = 0; q->act = 0; }   // the quad's values are made again in each block (an id must dominate its uses)
             if ((op == OpAccessChain || op == OpInBoundsAccessChain) && len >= 4 && w[i + 3] < bound && bi[w[i + 3]]) {   // a component of a mask
-                if (len != 5 || w[i + 4] >= bound || cval[w[i + 4]] < 0) FAIL("an access chain into a subgroup mask with a non-constant index");
-                int k = bi[w[i + 3]] & 3; chain[w[i + 2]] = (uint8_t)(k == 2 && cval[w[i + 4]] == 0 ? 2 : 1);   // bit 0 only for eq / le / ge
-                i += len; continue;   // dropped: its loads become constants
+                if (len != 5 || w[i + 4] >= bound || cval[w[i + 4]] < 0 || cval[w[i + 4]] > 3) { free(cval); FAIL("an access chain into a subgroup mask with a non-constant index"); }
+                chain[w[i + 2]] = (uint8_t)((bi[w[i + 3]] & 7) | cval[w[i + 4]] << 4);
+                i += len; continue;   // dropped: its loads become values
             }
             if (op == OpLoad && len >= 4 && w[i + 3] < bound && (bi[w[i + 3]] || chain[w[i + 3]])) {
-                if (is_frag && !chain[w[i + 3]] && bi[w[i + 3]] == 1) {
-                    uint32_t ql = 0;
-                    if (!emit_frag_qlane(&o, &nb, t_u32, t_f32, t_v4f, fc_var, c1, &ql, NULL, NULL)) FAIL("out of memory");
-                    uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], ql}; if (!put_n(&o, x, 4)) FAIL("out of memory");
-                } else {
-                    uint32_t v = chain[w[i + 3]] ? (chain[w[i + 3]] == 2 ? c1 : c0) : (bi[w[i + 3]] & 4) ? ((bi[w[i + 3]] & 3) == 2 ? cv1 : cv0) : ((bi[w[i + 3]] & 3) == 2 ? c1 : c0);
-                    uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], v}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                int code = chain[w[i + 3]] ? chain[w[i + 3]] & 7 : bi[w[i + 3]] & 7, comp = chain[w[i + 3]] >> 4, whole = !chain[w[i + 3]] && (bi[w[i + 3]] & 8);
+                uint32_t v;
+                if (!is_frag) v = whole ? (sb_single(code) ? cv1 : cv0) : (comp == 0 && sb_single(code)) ? c1 : c0;
+                else if (code == SB_SIZE) v = c4;
+                else {
+                    if (!q->ql) quad_lane(q);
+                    uint32_t m = code == SB_ID ? q->ql : quad_mask(q, code);
+                    if (whole) { uint32_t r = nb++, x[] = {7u << 16 | OpCompositeConstruct, t_v4u, r, m, c0, c0, c0}; if (!put_n(&o, x, 7)) q->bad = 1; v = r; }
+                    else v = comp == 0 ? m : c0;
+                    if (q->bad) { free(cval); FAIL("out of memory"); }
                 }
+                uint32_t x[4] = {4u << 16 | OpCopyObject, w[i + 1], w[i + 2], v}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); }
                 i += len; *changed = 1; continue;
             }
             if (op >= OpGNUElect && op <= OpGNUShuffleDown) {
-                uint32_t rt = w[i + 1], r = w[i + 2], v;
-                if (is_frag && (op == OpGNUShuffle || op == OpGNUShuffleXor) && rt == t_f32 && len >= 6) {
-                    uint32_t val = w[i + 4], arg = w[i + 5], ql = 0, px = 0, py = 0;
-                    if (!emit_frag_qlane(&o, &nb, t_u32, t_f32, t_v4f, fc_var, c1, &ql, &px, &py)) FAIL("out of memory");
-                    uint32_t idx = arg;
-                    if (op == OpGNUShuffleXor) { idx = nb++; uint32_t x[5] = {5u << 16 | OpBitwiseXor, t_u32, idx, ql, arg}; if (!put_n(&o, x, 5)) FAIL("out of memory"); }
-                    uint32_t x = nb++, hi = nb++, inq = nb++, qx = nb++, qy1 = nb++, qy = nb++;
-                    uint32_t dx = nb++, ndx = nb++, px0 = nb++, sdx = nb++, vx = nb++, wx = nb++, s1 = nb++;
-                    uint32_t dy = nb++, ndy = nb++, py0 = nb++, sdy = nb++, vy = nb++, wy = nb++, s2 = nb++;
-                    uint32_t seq[] = {
-                        5u << 16 | OpBitwiseXor, t_u32, x, idx, ql, 5u << 16 | OpBitwiseAnd, t_u32, hi, x, cmask, 5u << 16 | OpIEqual, t_bool, inq, hi, c0,
-                        5u << 16 | OpBitwiseAnd, t_u32, qx, idx, c1, 5u << 16 | OpShiftRightLogical, t_u32, qy1, idx, c1, 5u << 16 | OpBitwiseAnd, t_u32, qy, qy1, c1,
-                        4u << 16 | OpDPdxFine, t_f32, dx, val, 4u << 16 | OpFNegate, t_f32, ndx, dx, 5u << 16 | OpIEqual, t_bool, px0, px, c0,
-                        6u << 16 | OpSelect, t_f32, sdx, px0, dx, ndx, 5u << 16 | OpFAdd, t_f32, vx, val, sdx, 5u << 16 | OpINotEqual, t_bool, wx, qx, px,
-                        6u << 16 | OpSelect, t_f32, s1, wx, vx, val,
-                        4u << 16 | OpDPdyFine, t_f32, dy, s1, 4u << 16 | OpFNegate, t_f32, ndy, dy, 5u << 16 | OpIEqual, t_bool, py0, py, c0,
-                        6u << 16 | OpSelect, t_f32, sdy, py0, dy, ndy, 5u << 16 | OpFAdd, t_f32, vy, s1, sdy, 5u << 16 | OpINotEqual, t_bool, wy, qy, py,
-                        6u << 16 | OpSelect, t_f32, s2, wy, vy, s1,
-                        6u << 16 | OpSelect, t_f32, r, inq, s2, val
-                    };
-                    if (!put_n(&o, seq, sizeof seq / 4)) FAIL("out of memory");
+                uint32_t rt = w[i + 1], r = w[i + 2], v = 0;
+                if (is_frag) {
+                    if (op == OpGNUElect ? len < 4 : (op == OpGNUShuffle || op == OpGNUShuffleXor || op == OpGNUShuffleUp || op == OpGNUShuffleDown || op == OpGNUBroadcast) ? len < 6 : len < 5) { free(cval); FAIL("short subgroup instruction %u", op); }
+                    if (!q->ql) quad_lane(q);
+                    uint32_t a = len > 4 ? w[i + 4] : 0, b = len > 5 ? w[i + 5] : 0;
+                    switch (op) {
+                    case OpGNUElect: v = Q2(OpIEqual, t_bool, q->ql, quad_first(q, quad_active(q))); break;
+                    case OpGNUAll: { uint32_t act = quad_active(q); v = Q2(OpIEqual, t_bool, Q2(OpBitwiseAnd, t_u32, quad_bits(q, a), act), act); break; }
+                    case OpGNUAny: v = Q2(OpINotEqual, t_bool, Q2(OpBitwiseAnd, t_u32, quad_bits(q, a), quad_active(q)), c0); break;
+                    case OpGNUAllEqual: {
+                        uint32_t vt = a < bound ? rty[a] : 0;
+                        if (!vt) { free(cval); FAIL("subgroup all-equal of a value of unknown type"); }
+                        v = quad_all_equal(q, vt, a, quad_active(q)); break; }
+                    case OpGNUBroadcast: v = quad_read(q, rt, a, b, 0); break;
+                    case OpGNUBroadcastFirst: v = quad_read(q, rt, a, quad_first(q, quad_active(q)), 0); break;
+                    case OpGNUBallot: {
+                        if (rt != t_v4u) { free(cval); FAIL("a ballot of an unexpected type"); }
+                        uint32_t m = Q2(OpBitwiseAnd, t_u32, quad_bits(q, a), quad_active(q)), rr = nb++, x[] = {7u << 16 | OpCompositeConstruct, t_v4u, rr, m, c0, c0, c0};
+                        if (!put_n(&o, x, 7)) q->bad = 1;
+                        v = rr; break; }
+                    case OpGNUShuffle: v = quad_read(q, rt, a, b, Q2(OpIEqual, t_bool, Q2(OpBitwiseAnd, t_u32, b, cq), c0)); break;
+                    case OpGNUShuffleXor: { uint32_t t = Q2(OpBitwiseXor, t_u32, q->ql, b); v = quad_read(q, rt, a, t, Q2(OpIEqual, t_bool, Q2(OpBitwiseAnd, t_u32, t, cq), c0)); break; }
+                    case OpGNUShuffleUp: v = quad_read(q, rt, a, Q2(QL_ISub, t_u32, q->ql, b), Q2(QL_ULessThanEqual, t_bool, b, q->ql)); break;
+                    case OpGNUShuffleDown: { uint32_t t = Q2(QL_IAdd, t_u32, q->ql, b); v = quad_read(q, rt, a, t, Q2(QL_ULessThan, t_bool, t, c4)); break; }
+                    default: free(cval); FAIL("subgroup instruction %u not rewritten", op);
+                    }
+                    if (q->bad == 2) { free(cval); FAIL("subgroup instruction %u on a value of type %u (not 32-bit) not rewritten", op, rt); }
+                    if (q->bad) { free(cval); FAIL("out of memory"); }
+                    uint32_t x[4] = {4u << 16 | OpCopyObject, rt, r, v}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); }
                     i += len; *changed = 1; continue;
                 }
                 switch (op) {
                 case OpGNUElect: case OpGNUAllEqual: v = ctrue; break;
                 case OpGNUAll: case OpGNUAny: case OpGNUBroadcast: case OpGNUBroadcastFirst: case OpGNUShuffle: case OpGNUShuffleXor: case OpGNUShuffleUp: case OpGNUShuffleDown:
-                    if (len < 5) FAIL("short subgroup instruction %u", op);
+                    if (len < 5) { free(cval); FAIL("short subgroup instruction %u", op); }
                     v = w[i + 4]; break;
                 case OpGNUBallot: {
-                    if (len < 5 || rt != t_v4u) FAIL("a ballot of an unexpected type");
+                    if (len < 5 || rt != t_v4u) { free(cval); FAIL("a ballot of an unexpected type"); }
                     uint32_t tmp = nb++;
                     uint32_t x[] = {6u << 16 | OpSelect, t_u32, tmp, w[i + 4], c1, c0, 7u << 16 | OpCompositeConstruct, t_v4u, r, tmp, c0, c0, c0};
-                    if (!put_n(&o, x, sizeof x / 4)) FAIL("out of memory");
+                    if (!put_n(&o, x, sizeof x / 4)) { free(cval); FAIL("out of memory"); }
                     i += len; *changed = 1; continue; }
-                default: FAIL("subgroup instruction %u not rewritten", op);
+                default: free(cval); FAIL("subgroup instruction %u not rewritten", op);
                 }
-                uint32_t x[4] = {4u << 16 | OpCopyObject, rt, r, v}; if (!put_n(&o, x, 4)) FAIL("out of memory");
+                uint32_t x[4] = {4u << 16 | OpCopyObject, rt, r, v}; if (!put_n(&o, x, 4)) { free(cval); FAIL("out of memory"); }
                 i += len; *changed = 1; continue;
             }
         }
-        if (!put_n(&o, in, len)) FAIL("out of memory");
+        if (!put_n(&o, in, len)) { free(cval); FAIL("out of memory"); }
         i += len;
     }
     o.w[3] = nb;
-    free(bi); free(chain); free(cval);
+    free(bi); free(chain); free(cval); free(tk); free(tvc); free(tvn); free(rty);
     *out_nw = o.n; return o.w;
 fail:
-    free(bi); free(chain); free(cval); free(o.w);
+    free(bi); free(chain); free(tk); free(tvc); free(tvn); free(rty); free(o.w);
     return NULL;
 #undef FAIL
 }
+#undef Q1
+#undef Q2
+#undef Q3
 
 // vka_spv_gs_claim: a geometry shader that writes memory, made to write it once per primitive. The Adreno 840 runs a geometry shader several times for each primitive (three
 // times for a triangle in and three vertices out, counted with an atomic add per gl_PrimitiveIDIn), each run executing the whole body: whatever the shader writes to memory
