@@ -270,6 +270,9 @@
     <string name="game_classic_render_passes">Classic render passes</string>
     <string name="game_clear">Clear</string>
     <string name="game_controller_panel">Controller panel</string>
+    <string name="game_merge_joycon">Merge Joy-Con L/R</string>
+    <string name="game_merge_joycon_on">A left and a right Joy-Con play as one player</string>
+    <string name="game_merge_joycon_off">Each Joy-Con gets a player of its own</string>
     <string name="game_could_not_save_link_play">Could not save Link Play settings.</string>
     <string name="game_details">Details</string>
     <string name="game_don_t_show_this_again">Don\'t show this again</string>

@@ -252,6 +252,9 @@
     <string name="game_classic_render_passes">经典渲染通道</string>
     <string name="game_clear">清除</string>
     <string name="game_controller_panel">手柄面板</string>
+    <string name="game_merge_joycon">合并左右 Joy-Con</string>
+    <string name="game_merge_joycon_on">左右两只 Joy-Con 作为同一个玩家</string>
+    <string name="game_merge_joycon_off">每只 Joy-Con 各占一个玩家</string>
     <string name="game_could_not_save_link_play">无法保存 Link Play 设置。</string>
     <string name="game_details">详情</string>
     <string name="game_don_t_show_this_again">不再显示</string>

@@ -71,6 +71,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private View handle;   // the panel's strip along the right edge (clean mode hides it too; Back still opens the menu, and the panel from it)
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
     private PadOrder order;   // which gamepad gets a player, and which is player 1 (hostSetup)
+    private boolean joyConPair;   // Settings › Controls: a left and a right Joy-Con as one player (updateJoyConPair)
+    private int joyConBase = -1, joyConSecond = -1;   // the device the pair plays as, and its other half, whose events go to it
     // The in-game panel with a controller (PadPanel): the open / close combination; the pad keys the host holds down (released when the panel opens: releaseGameInput),
     // and the keys the panel took a press of (their release is the panel's too, also after it closed)
     private PadPanel.Combo combo = new PadPanel.Combo(PadPanel.OPEN_BOTH);
@@ -1643,6 +1645,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(this, ui);
         padMotion = new PadMotion();
+        joyConPair = Prefs.padJoyConPair(this, titleId());
         order = new PadOrder(new PadOrder.Host() {
             @Override public int add(PadOrder.Pad p) { int pl = Native.deviceAdded(p.id, p.name, odinLabelled(p.id)); if (pl >= 0) padConnected(p.id); return pl; }
             @Override public int first(PadOrder.Pad p) {
@@ -1656,6 +1659,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         java.util.List<PadOrder.Pad> now = new java.util.ArrayList<>();
         for (int id : inputManager.getInputDeviceIds()) { InputDevice d = InputDevice.getDevice(id); if (gamepadLike(d)) now.add(pad(d)); }
         order.start(now);   // best first: an external controller is player 1 before a phone's own gamepad-like device (PadOrder)
+        updateJoyConPair();   // Settings › Controls: two Joy-Con connected at the start play as one
         if (resumedNow) {
             // onResume ran before the host started. Continue uses this state to restore InFocus.
             Native.lifecycle(3);
@@ -1943,6 +1947,61 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         InputDevice d = InputDevice.getDevice(id);
         return d != null && OdinPad.labelled(d.getVendorId(), d.getProductId(), d.getName(), OdinPad.style());
     }
+    /** A Nintendo Joy-Con: Android lists each half as a gamepad of its own (Settings › Controls: merge two Joy-Con into one player) */
+    private static boolean joyConPad(InputDevice d) {
+        return d != null && !d.isVirtual() && JoyConPair.isJoyCon(d.getVendorId(), d.getName());
+    }
+    /** -1 for a left Joy-Con, 1 for a right one, 0 when its name does not say */
+    private static int joyConSide(InputDevice d) { return JoyConPair.side(d.getName()); }
+    /** The device a paired Joy-Con's events go to, or the device itself */
+    private int pairDevice(int id) { return joyConSecond >= 0 && id == joyConSecond ? joyConBase : id; }
+    /** A paired Joy-Con's stick as the pair's right stick: its own device reports it as X/Y (or RX/RY) on Android */
+    private static int pairAxis(int axis, InputDevice d, int source) {
+        if (d.getMotionRange(MotionEvent.AXIS_Z, source) != null || d.getMotionRange(MotionEvent.AXIS_RZ, source) != null) return axis;   // already the right stick
+        if (axis == MotionEvent.AXIS_X || axis == MotionEvent.AXIS_RX) return MotionEvent.AXIS_Z;
+        if (axis == MotionEvent.AXIS_Y || axis == MotionEvent.AXIS_RY) return MotionEvent.AXIS_RZ;
+        return axis;
+    }
+    /**
+     * Settings › Controls: a left and a right Joy-Con play as one player. Android reports the halves as two gamepads; the left one is the player
+     * (PadOrder, the host), and the right one's buttons and axes are sent as the left device's, its stick as the right stick. A Joy-Con alone plays as before.
+     */
+    private void updateJoyConPair() {
+        if (!joyConPair || inputManager == null || order == null) return;
+        InputDevice left = null, right = null;
+        for (int id : inputManager.getInputDeviceIds()) {
+            InputDevice d = InputDevice.getDevice(id);
+            if (!gamepadLike(d) || !joyConPad(d)) continue;
+            int side = joyConSide(d);
+            if (side < 0 && left == null) left = d;
+            else if (side > 0 && right == null) right = d;
+        }
+        InputDevice base = left != null ? left : right, second = left != null ? right : null;   // a right Joy-Con alone is the player
+        int baseId = base != null ? base.getId() : -1, secondId = second != null ? second.getId() : -1;
+        boolean changed = baseId != joyConBase || secondId != joyConSecond;
+        if (secondId != joyConSecond) {
+            joyConSecond = secondId;
+            if (secondId >= 0) dropJoyCon(secondId);   // it is not a player of its own now
+        }
+        if (baseId != joyConBase) {
+            joyConBase = baseId;
+            if (base != null && !order.plays(baseId)) order.connected(pad(base));
+        }
+        PadOrder.Pad first = order.first();
+        if (base != null && (first == null || first.id == secondId) && (first == null || first.id != baseId)) order.choose(base.getDescriptor());   // the pair takes player 1 from the right half, or when it is free
+        if (changed && base != null)
+            Native.note("input: Joy-Con pair: " + base.getName() + " (device " + baseId + ")"
+                    + (second != null ? " and " + second.getName() + " (device " + secondId + ") play as one player" : " plays alone"));
+    }
+    /** A Joy-Con that played on its own gives its player back: it is the pair's other half now */
+    private void dropJoyCon(int id) {
+        if (pads.remove(id)) { Native.deviceRemoved(id); controls.setGamepad(!pads.isEmpty()); }
+        if (padMotion != null) padMotion.detach(id);
+        if (order != null) order.removed(id);
+        deviceAxes.remove(id);
+        gameKeys.remove(id);
+        padPlayer.remove(id);
+    }
     /** A pad key that gives a device without a player one (the keys the host takes: gamepad buttons and the D-pad) */
     private static boolean padKey(int code) {
         return KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_LEFT
@@ -1966,7 +2025,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public void onInputDeviceAdded(int id) {
         InputDevice d = InputDevice.getDevice(id);
-        if (order != null && gamepadLike(d)) order.connected(pad(d));
+        if (order != null && gamepadLike(d)) {
+            order.connected(pad(d));
+            updateJoyConPair();   // a second Joy-Con joins the first as one player (Settings › Controls)
+        }
         deviceAxes.remove(id);
     }
     @Override public void onInputDeviceRemoved(int id) {
@@ -1974,6 +2036,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (padMotion != null) padMotion.detach(id);
         if (order != null) order.removed(id);
         if (pads.remove(id)) controls.setGamepad(!pads.isEmpty());
+        if (joyConPair) {   // the other half plays alone, or becomes the player
+            if (id == joyConBase) joyConBase = -1;
+            if (id == joyConSecond) joyConSecond = -1;
+            updateJoyConPair();
+        }
     }
     private void padConnected(int id) {
         if (!pads.add(id)) return;
@@ -1989,6 +2056,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // through it and the game gets no pad keys. A key the panel took a press of stays the panel's until it comes up
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN, up = e.getAction() == KeyEvent.ACTION_UP;
+        int device = pairDevice(e.getDeviceId());   // a paired Joy-Con's keys are the base device's
+        boolean paired = device != e.getDeviceId();
         if (gamepad(e.getSource()) || k == KeyEvent.KEYCODE_BUTTON_MODE) {
             int c = combo.key(k, down, e.getRepeatCount(), e.getEventTime());
             if (c == PadPanel.TOGGLE) { panel.padToggle(); return true; }
@@ -2012,11 +2081,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // A device without a player gets one from its first pad key (PadOrder.active: a phone's own gamepad-like device that never sends one takes none)
         if (input && gamepad(e.getSource()) && e.getDevice() != null && !e.getDevice().isVirtual()
                 && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)
-                && (order.plays(e.getDeviceId()) || e.getAction() == KeyEvent.ACTION_DOWN && padKey(e.getKeyCode()) && order.active(pad(e.getDevice())))
-                && Native.key(e.getDeviceId(), e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN)) {
-            HashSet<Integer> held = gameKeys.computeIfAbsent(e.getDeviceId(), x -> new HashSet<>());
+                && (order.plays(device) || !paired && e.getAction() == KeyEvent.ACTION_DOWN && padKey(e.getKeyCode()) && order.active(pad(e.getDevice())))
+                && Native.key(device, e.getKeyCode(), e.getAction() == KeyEvent.ACTION_DOWN)) {
+            HashSet<Integer> held = gameKeys.computeIfAbsent(device, x -> new HashSet<>());
             if (down) held.add(k); else held.remove(k);
-            padConnected(e.getDeviceId());
+            padConnected(device);
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -2043,12 +2112,20 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (panel != null && panel.isOpen() && (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return panel.padMotion(e);   // the panel's, never the game's
         if (!input || panel.isOpen() || paused || (e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK || e.getAction() != MotionEvent.ACTION_MOVE || e.getDevice() == null)
             return super.onGenericMotionEvent(e);
-        int[] have = axesOf(e.getDevice(), e.getSource());
+        InputDevice d = e.getDevice();
+        int device = pairDevice(e.getDeviceId());   // a paired Joy-Con's axes are the base device's
+        boolean paired = device != e.getDeviceId();
+        int[] have = axesOf(d, e.getSource());
         for (int i = 0; i < have.length; i++) axisValues[i] = e.getAxisValue(have[i]);
         // A device without a player gets one when a stick or trigger is pushed past half (PadOrder.wakes), not from a resting stick's noise
-        if (!order.plays(e.getDeviceId()) && !(gamepadLike(e.getDevice()) && PadOrder.wakes(axisValues, have.length) && order.active(pad(e.getDevice()))))
+        if (!order.plays(device) && !(!paired && gamepadLike(d) && PadOrder.wakes(axisValues, have.length) && order.active(pad(d))))
             return super.onGenericMotionEvent(e);
-        return Native.axes(e.getDeviceId(), have, axisValues) || super.onGenericMotionEvent(e);   // the host reads have.length values
+        int[] send = have;
+        if (paired) {   // the right Joy-Con's own stick is the pair's right stick
+            send = new int[have.length];
+            for (int i = 0; i < have.length; i++) send[i] = pairAxis(have[i], d, e.getSource());
+        }
+        return Native.axes(device, send, axisValues) || super.onGenericMotionEvent(e);   // the host reads have.length values
     }
 
 

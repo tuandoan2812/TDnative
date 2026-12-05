@@ -507,6 +507,8 @@ final class GameSettings {
             options.add(new Ui.Setting(a, "🕒", Tx.s(R.string.common_time_of_day), v -> TimeOfDay.dialog(a, again)).value(TimeOfDay.label(a)).chevron(a));
 
         // ---- Controls ----
+        controls.add(new Ui.Setting(a, "🎮", Tx.s(R.string.game_merge_joycon), null).toggle(a, Prefs.padJoyConPair(a, id), (b, on) -> Prefs.padJoyConPair(a, id, on))
+                .says(Tx.s(R.string.game_merge_joycon_on), Tx.s(R.string.game_merge_joycon_off)));
         controls.add(new Ui.Setting(a, "📳", Tx.s(R.string.common_rumble), v -> ownChoice(a, g, Tx.s(R.string.common_rumble), new String[] {Tx.s(R.string.game_on), Tx.s(R.string.game_off)}, Prefs.ownRumble(a, id) ? (Prefs.rumble(a, id) ? 0 : 1) : -1,
                 Prefs.rumble(a) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off), w -> Prefs.rumbleOwn(a, id, w < 0 ? null : w == 0), again))
                 .value(ownLabel(Prefs.ownRumble(a, id), Prefs.rumble(a, id) ? Tx.s(R.string.game_on) : Tx.s(R.string.game_off))).chevron(a));

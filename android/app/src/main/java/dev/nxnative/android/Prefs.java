@@ -191,6 +191,9 @@ final class Prefs {
     /** The in-game panel's Player 1 (PadOrder): the chosen gamepad's InputDevice descriptor, for every game; "" = automatic */
     static String padFirst(Context c) { return of(c).getString("pad_first", ""); }
     static void padFirst(Context c, String key) { of(c).edit().putString("pad_first", key == null ? "" : key).commit(); }
+    /** Settings › Game › Controls: a left and a right Joy-Con as one player (GameActivity.updateJoyConPair); per game, off by default */
+    static boolean padJoyConPair(Context c, String titleId) { return of(c).getBoolean(gameKey("pad_joycon_pair", titleId), false); }
+    static void padJoyConPair(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("pad_joycon_pair", titleId), on).commit(); }
 
     /** Button mapping (PadMap, DM_PAD_MAP): Settings' default ("" = none: the host's default), then each game's own (unset = Settings'; "" = none for this game) */
     static String padMap(Context c) { return of(c).getString("pad_map", ""); }
