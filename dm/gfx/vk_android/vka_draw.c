@@ -172,6 +172,7 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
 
 // ---------- Static buffers: zeros, a write sink, the support buffer, absent vertex inputs' defaults ----------
 static vka_span g_zero, g_sink, g_support, g_vdef;   // g_vdef: vka_vdef.h (vin_build); g_zero stays all zero for the unbound descriptors and streams
+static int g_ph_made;   // the placeholders' images are made (vka_draw_sub_begin, at the first submission)
 static int statics(void) {
     static int ok = -1; if (ok >= 0) return ok;
     ok = vka_static(65536, V.ub_align > V.sb_align ? V.ub_align : V.sb_align, &g_zero) && vka_static(65536, V.sb_align, &g_sink) && vka_static(VKA_SUPPORT_SIZE, V.ub_align, &g_support) && vka_static(VKA_VDEF_SIZE, 16, &g_vdef);
@@ -201,9 +202,9 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cur_dp[g_slot] = 0;
     vka_pso_trim();
     vka_pso_save(0);
-    static int ph; VkImageView placeholder(uint8_t dim, int storage);
-    if (!ph && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, and for sets (set_no_nulls)
-        ph = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
+    VkImageView placeholder(uint8_t dim, int storage);
+    if (!g_ph_made && statics()) {   // the placeholders are made here, outside any pass (their first use records a clear): for a device without null descriptors, for sets (set_no_nulls) and for the pool's slots (vka_placeholder_made)
+        g_ph_made = 1; static const uint8_t dims[] = {1, 2, 3, 1 | DMSH_VK_DIM_ARRAY, 3 | DMSH_VK_DIM_ARRAY};
         for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0);
     }
 }
@@ -1505,6 +1506,10 @@ static int gmem_log(VkDescriptorBufferInfo *bi) {
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, n}; return 1;
 }
 
+// The placeholder of a shape once its images are made (vka_draw_sub_begin), else VK_NULL_HANDLE: for callers outside recording, which must not make an image (the texture
+// pool's slots, vka_tex.c write_tex; vka_tex_prepare runs before the first submission's vka_draw_sub_begin). After that only a view may be made, and vka_view takes its own lock
+VkImageView placeholder(uint8_t dim, int storage);
+VkImageView vka_placeholder_made(uint8_t dim, int storage) { return g_ph_made ? placeholder(dim, storage) : VK_NULL_HANDLE; }
 // Placeholders for unbound images when the device has no null descriptors: 1x1 images of the shapes a shader may declare, zero (float, sint and uint views)
 VkImageView placeholder(uint8_t dim, int storage) {
     static vka_img *images[3][3]; static VkImageView cache[3][7][3];   // shape and numeric class each own their image
@@ -1525,6 +1530,10 @@ VkImageView placeholder(uint8_t dim, int storage) {
         nvn_tex_layout(&tt->d, &tt->L); tt->serial = nvn_new_serial();
         *pim = vka_tex_get(tt, g_cb);
         if (!*pim) return VK_NULL_HANDLE;
+        // The host's own image, never used through a draw's bind, so its last_frame is never restamped: without a hold the cache's prune (vka_tex.c vka_tex_prune_locked)
+        // would destroy it while cache[] keeps its views, and every slot or set given a placeholder (evicted pool slots, sets without null descriptors) would name a
+        // destroyed view. A hold that is never dropped keeps it for the device's life (1x1 images, 9 at most)
+        vka_tex_ref(*pim);
     }
     static const VkFormat f[3] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SINT, VK_FORMAT_R8G8B8A8_UINT};
     uint32_t na = vt == VK_IMAGE_VIEW_TYPE_CUBE || vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ? 6 : vt == VK_IMAGE_VIEW_TYPE_2D_ARRAY || vt == VK_IMAGE_VIEW_TYPE_1D_ARRAY ? (*pim)->layers : 1;

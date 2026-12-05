@@ -1811,9 +1811,12 @@ static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int m
     if (cb) vka_barrier(cb);
 }
 
+// An image a texture ID names can be read through the texture pool by work already submitted or recorded (a bindless handle from memory: no bind stamps it, and the pool
+// readback stamps it only once the reading fence is done), so its last_fence can be done while a pending part still samples it. Its IDs are written again at this
+// submission, and it goes when every fence reserved so far is done, as img_rebase's old image does: freed earlier, the GPU reads freed memory (a kgsl page fault)
 static void img_evict_locked(vka_img *im) {
     if (!im) return;
-    redirty_ids(im);
+    if (redirty_ids(im)) { uint64_t f = vka_fence_last() + 1; if (f > im->last_fence) im->last_fence = f; }
     map_del_im(im);
     if (!park_del(im)) im->refs = 1;
     unref_locked(im);
@@ -2815,7 +2818,6 @@ static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDe
 static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
 typedef struct { samp_par p; VkSampler s; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
 static VkSampler *g_sres; static int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
-static VkImageView g_null_view;
 
 // ---------- Texture pool reads (DM_VK_POOL_FB) ----------
 // A shader whose texture handle the translator could not trace to a slot reads the pool (set 1 binding 0) at an ID the host never sees: agl / gsys lit materials read their
@@ -3242,6 +3244,31 @@ static void release_view_locked(vka_img *im) {
     if (im->refs > 1) im->refs--;
     else unref_locked(im);
 }
+// The null view of a pool slot whose ID has no image (evicted, not made yet, its pool finalized, or no view of it can be made): a 1x1 zero image of the registration's
+// shape and numeric class (vka_draw.c placeholder), so that the slot reads zeros. It was a view handle never made (VK_NULL_HANDLE), which the flush at the end of
+// vka_tex_prepare does not write (a null view in vkUpdateDescriptorSets crashes Qualcomm's driver, vka_draw.c set_no_nulls): an evicted image's slot kept naming its
+// destroyed view, and the next pool read of that ID read freed memory (KGSL "premature free" page faults in Ocarina of Time with DM_VK_IMG_LIMIT_MB=512, 200 a run).
+// VK_NULL_HANDLE (the slot is not written, as before) for the image table (binding 2: a shader may write a storage image, and the placeholders are shared zeros), and for
+// shapes without a placeholder (multisampled; the first submission, before the placeholders are made)
+static VkImageView null_view(const treg_ent *e) {
+    VkImageView vka_placeholder_made(uint8_t dim, int storage);
+    if (e->img) return VK_NULL_HANDLE;
+    const view_t *v = e->has_v ? &e->v : NULL;
+    int tgt = v && v->set_target ? v->target : e->t.d.target;
+    uint32_t na = v && v->set_layers && v->nlayers ? v->nlayers : e->t.d.depth ? e->t.d.depth : 1;
+    if (tgt == NVN_TEXTURE_TARGET_2D_MULTISAMPLE || tgt == NVN_TEXTURE_TARGET_2D_MULTISAMPLE_ARRAY) return VK_NULL_HANDLE;
+    uint8_t dim;
+    switch (view_type(tgt, na)) {
+    case VK_IMAGE_VIEW_TYPE_3D: dim = 2; break;
+    case VK_IMAGE_VIEW_TYPE_CUBE: dim = 3; break;
+    case VK_IMAGE_VIEW_TYPE_CUBE_ARRAY: dim = 3 | DMSH_VK_DIM_ARRAY; break;
+    case VK_IMAGE_VIEW_TYPE_2D_ARRAY: dim = 1 | DMSH_VK_DIM_ARRAY; break;
+    default: dim = 1; break;
+    }
+    vka_fmt f;
+    if (vka_fmt_of(v && v->set_format ? v->format : e->t.d.format, &f)) dim |= f.kind == 1 ? DMSH_VK_DIM_UINT : f.kind == 2 ? DMSH_VK_DIM_SINT : 0;
+    return vka_placeholder_made(dim, 0);
+}
 static void write_tex(int id, VkCommandBuffer cb, uint64_t fence, VkWriteDescriptorSet *w, VkDescriptorImageInfo *ii, uint64_t *serial) {   // caller holds g_tmu; it is let go while the image is made. serial: the image's (0: the null view)
     treg_ent ent = *treg_lookup(id), *e = &ent;
     if (e->img && VKA_ENV("DM_VK_IMG_UPGRADE", 1)) e->t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE;   // an image registration is image intent (nvn_mtl.m image_prepare), with or without the texture's IMAGE flag
@@ -3270,11 +3297,12 @@ static void write_tex(int id, VkCommandBuffer cb, uint64_t fence, VkWriteDescrip
     if (im && e->img && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, VK_FORMAT_UNDEFINED); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img) { VkFormat need = img_view_learn(e, im); if (need) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); } }
     VkImageView view = (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED) : VK_NULL_HANDLE;
-    if (!view) view = g_null_view;
-    *serial = view != g_null_view && im ? im->serial : 0;
+    int null = !view;
+    if (null) view = null_view(e);
+    *serial = !null && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
     if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
-        if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+        if (null) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
         if (want && im) { g_pfb_made++; g_pfb_made_b += im->bytes; if (g_pfb_st[id] & PFB_MADE) g_pfb_again++; g_pfb_st[id] |= PFB_MADE; }   // (again: an ID whose image a read made before, evicted since)
     }
     if (im && e->img) { pthread_mutex_unlock(&g_tmu); vka_img_written(im); pthread_mutex_lock(&g_tmu); }   // an image registration: shaders write it (vka_tex_id_view)
@@ -3524,7 +3552,7 @@ static VkImageView id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage,
     if (g_set && vw && !force && id > 0 && id < (int)(e0.img ? g_nimg_slots : g_ntex_slots)) sv = bind_view ? vw : treg_dead(id, &e0) ? VK_NULL_HANDLE : view_of(&e0, im, -1, 0, VK_FORMAT_UNDEFINED);
     pthread_mutex_lock(&g_tmu);
     int put = sv && slot_put_locked(e0.img ? 2 : 0, id, sv, im->serial, 1);
-    if (put && !e0.img && g_pfb_st && sv != g_null_view) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
+    if (put && !e0.img && g_pfb_st) g_pfb_st[id] &= (uint8_t)~PFB_NULL;
     if (bind_view && sv) g_slot_bindw++;
     release_view_locked(im);
     pthread_mutex_unlock(&g_tmu);
