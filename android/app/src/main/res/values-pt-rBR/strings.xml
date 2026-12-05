@@ -620,6 +620,7 @@
     <string name="game_menu_gpu_driver">Driver de GPU: %1$s</string>
     <string name="game_menu_system_driver">Sistema</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Padrão, %1$d fps</string>
     <string name="game_size_percent">Tamanho %1$d %%</string>
     <string name="game_button_mapping_applies">Mapeamento de botões: %1$s, aplica na próxima inicialização</string>
     <string name="game_whole_frames">Este jogo avança em quadros inteiros: %1$d fps roda a %2$d fps, na velocidade total do jogo.</string>

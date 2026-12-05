@@ -720,8 +720,10 @@ final class SidePanel extends FrameLayout {
                 int v = Prefs.FPS_CAPS[i];
                 RadioButton b = new RadioButton(act);
                 b.setId(2000 + i);
-                b.setText(v == 0 ? Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
-                if (v == cur || v == 0 && cur < 0) b.setChecked(true);   // a cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it
+                boolean one = Prefs.ownRateCap(game(), v);   // fps_own: the game's own and its rate are one choice, Default, <fps> fps
+                b.setText(v == 0 ? one ? Tx.s(R.string.game_default_n_fps, Prefs.fpsOwn(game())) : Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
+                if (one && v > 0) b.setVisibility(GONE);   // kept as a child: refresh enables the choices by index
+                if (v == cur || v == 0 && (cur < 0 || Prefs.ownRateCap(game(), cur))) b.setChecked(true);   // a cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it
                 caps.addView(b);
             }
             caps.setOnCheckedChangeListener((g, id) -> {

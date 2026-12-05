@@ -630,6 +630,7 @@
     <string name="game_menu_gpu_driver">برنامج تشغيل GPU: %1$s</string>
     <string name="game_menu_system_driver">النظام</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">افتراضي، %1$d fps</string>
     <string name="game_size_percent">الحجم %1$d %%</string>
     <string name="game_button_mapping_applies">تعيين الأزرار: %1$s، يسري عند التشغيل التالي</string>
     <string name="game_whole_frames">تتحرك هذه اللعبة بإطارات كاملة: %1$d fps تعمل بمعدل %2$d fps، بسرعة اللعبة الكاملة.</string>

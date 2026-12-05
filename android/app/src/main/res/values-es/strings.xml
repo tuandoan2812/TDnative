@@ -621,6 +621,7 @@
     <string name="game_menu_gpu_driver">Controlador de GPU: %1$s</string>
     <string name="game_menu_system_driver">Sistema</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Predeterminado, %1$d fps</string>
     <string name="game_size_percent">Tamaño %1$d %%</string>
     <string name="game_button_mapping_applies">Asignación de botones: %1$s, se aplica en el próximo inicio</string>
     <string name="game_whole_frames">Este juego avanza en fotogramas enteros: %1$d fps se ejecuta a %2$d fps, a velocidad completa del juego.</string>

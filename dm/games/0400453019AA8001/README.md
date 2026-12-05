@@ -61,7 +61,7 @@ mode (1920x1080) from a dump folder:
   #642, against 60.0 before. An acquired window image now comes back once the next present's GPU work is done, as on the console; the game has two images and waits only
   on its acquire syncs, so it keeps one frame less in flight. With the old fence it ran at 60.0 with no corruption seen in 68 screenshots, but that is the race that drew
   Xenoblade Chronicles DE flat ([frame-rate.md](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs)).
-  The Frame rate cap's note tells players so.
+  The Frame rate cap's note tells players so, under the row and in its picker, where Default, the game's own and 60 are one choice, Default, 60 fps (`fps_own`).
 - **Resolution (Android):** `window_row` writes the handheld frame size (the fourth of six {width, height} rows at main+0x189fd68: 3840x2160, 3072x1728, 2560x1440,
   1920x1080, 1536x864, 1280x720) from Game resolution, at the next start, up to the docked 3840x2160 (`window_row`'s fourth column). The 3D scene renders at half the
   frame on each axis (960x540 in the game's own handheld frame; the upscaler takes it to the frame), so `window_scene 2` names the launcher's choices by the scene: 1080p

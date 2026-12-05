@@ -615,6 +615,7 @@
     <string name="game_menu_gpu_driver">GPU 드라이버: %1$s</string>
     <string name="game_menu_system_driver">시스템</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">기본값, %1$d fps</string>
     <string name="game_size_percent">크기 %1$d %%</string>
     <string name="game_button_mapping_applies">버튼 매핑: %1$s, 다음 실행부터 적용</string>
     <string name="game_whole_frames">이 게임은 정수 프레임 단위로 움직여요: %1$d fps는 정상 게임 속도로 %2$d fps로 실행돼요.</string>
