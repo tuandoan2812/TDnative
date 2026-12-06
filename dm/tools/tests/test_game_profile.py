@@ -5,6 +5,7 @@
 # low_ram_app_pool_mb from 1024 MiB to below the profile's app_pool; rt_pool (a render target pool's movz, loader.c) takes a checked word and needs render_cfg and a low-RAM key
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -461,6 +462,12 @@ class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dl
             self.assertNotEqual(rc, 0, rows)
             self.assertIn('dlss_input_range takes', out, rows)
 
+    def test_xc3(self):   # the one profile with the key (Xenoblade Chronicles 3 - Nintendo Switch 2 Edition): output/4 to output
+        on = sorted(p.parent.name for p in (REPO / 'dm/games').glob('*/game.tsv') if re.search(r'^dlss_input_range	', p.read_text(encoding='utf-8'), re.M))
+        self.assertEqual(on, ['040074F013262001'])
+        sys.path.insert(0, str(REPO / 'dm/games')); import game
+        self.assertEqual(game.load('040074F013262001').words('dlss_input_range', ''), ['4', '1'])
+
 
 class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop / ndsr_rgba8 (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect): on / off; no line when unset (the host's default, off)
     def test_rows(self):
@@ -481,6 +488,11 @@ class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop / ndsr_rgba8 (vka_draw.c
                 rc, out = header(rows)
                 self.assertNotEqual(rc, 0, rows)
                 self.assertIn(key + ' must be', out, rows)
+
+    def test_xc3(self):   # the one profile with the keys (Xenoblade Chronicles 3 - Nintendo Switch 2 Edition)
+        for key in ('ndsr_dst_crop', 'ndsr_rgba8'):
+            on = sorted(p.parent.name for p in (REPO / 'dm/games').glob('*/game.tsv') if re.search(r'^' + key + r'	on$', p.read_text(encoding='utf-8'), re.M))
+            self.assertEqual(on, ['040074F013262001'], key)
 
 
 

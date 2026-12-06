@@ -421,7 +421,55 @@ static void half_check(int which) {
     dm_fps_target_set(45, "test"); dm_fps_lock_tick(); assert(dm_fps_target() == 0 && *flag == 0x49 && writes == 5);   // a cap set while running that it cannot hold
 }
 
+// A frame limit of 30 held by the game's own frame interval (limit_engine, Xenoblade Chronicles 3 - Nintendo Switch 2 Edition's row): the limit's 30 becomes the cap 30 and the
+// interval 2, any other limit gives the game's own back and leaves the limiter to wait; the kill switch, code words that differ, another build and DM_FPS_TARGET leave it alone
+static void limit_engine_check(int which) {
+    size_t len = 0x1c00000; uint8_t *base = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); assert(base != MAP_FAILED);
+    g_nmod = 1; strcpy(g_mod[0].name, "main"); g_mod[0].base = base;
+    strcpy(g_mod[0].build_id, which == 4 ? "d93b70bcb9347c11c815f29b6f18bda1" : "d93b70bcb9347c11c815f29b6f18bda0");
+    for (int j = 0; j < 3; j++) memcpy(base + k_limit_engine[0].words[j].off, k_limit_engine[0].words[j].w, 16);
+    if (which == 2) *(uint32_t *)(base + 0x1443394) = 0xb94002a9;   // the wait reads another register: not the code the row was found in
+    int32_t *itv = (int32_t *)(base + 0x1b08998), *mode = (int32_t *)(base + 0x1b089a0);
+    itv[0] = which == 6 ? -1 : 1; itv[1] = itv[0]; *mode = 60;   // the boot's interval 1, mode 60 (6: not set yet, the image's -1)
+    unsetenv("DM_FPS_TARGET"); unsetenv("DM_FPS_LIMIT"); unsetenv("DM_FPS_ENGINE_LIMIT");
+    if (which == 1) setenv("DM_FPS_ENGINE_LIMIT", "0", 1);
+    if (which == 5) setenv("DM_FPS_TARGET", "0", 1);
+    setenv("DM_FPS_LIMIT", "30", 1); writes = 0;
+    if (which != 5) { atomic_store(&g_target, 0); g_target_src = "game profile fps_target"; }   // the XC3 profile's fps_target 0, whichever profile header the tests are built with
+    dm_fps_lock_tick(); dm_fps_lock_tick();
+    if (which == 1 || which == 2 || which == 4 || which == 5) {   // the host limiter alone, as without the row (5: the row kept, the cap left to DM_FPS_TARGET)
+        assert(*itv == 1 && *mode == 60 && writes == 0 && dm_fps_target() == 0 && !limit_engine_held() && dm_fps_cap_get() == 30 && nxhost_fps_limit_get() == 30);
+        assert(dm_fps_lock_engine() == (which == 5));
+        munmap(base, len); return;
+    }
+    if (which == 6) {   // routed, but nothing to hold until the game sets its interval
+        assert(*itv == -1 && dm_fps_target() == 30 && !limit_engine_held() && writes == 0);
+        *itv = 1; dm_fps_lock_tick();
+    }
+    assert(dm_fps_lock_engine() && *itv == 2 && itv[1] == (which == 6 ? -1 : 1) && dm_fps_target() == 30 && limit_engine_held());   // the previous one is the game's own (its frame copies it)
+    assert(dm_fps_cap_get() == 30 && nxhost_fps_limit_get() == 30 && dm_fps_limit_step() == 0);   // frame generation still sees 30
+    assert(*mode == 60);   // the frame rate mode is never written
+    int w = writes; dm_fps_lock_tick(); assert(writes == w);   // held: nothing more written
+    *itv = 1; dm_fps_lock_tick(); assert(*itv == 2);   // the game's own again: written again
+    if (which == 7) {   // a cap set by another hand (DM_CTL "fps 60") while held: its own, the limit no longer routed
+        dm_fps_target_set(60, "test"); dm_fps_lock_tick(); assert(!g_le.routed && dm_fps_target() == 60 && *itv == 1);
+        nxhost_fps_limit_set(0); dm_fps_lock_tick(); assert(dm_fps_target() == 60);   // not given back by limit_engine
+        munmap(base, len); return;
+    }
+    nxhost_fps_limit_set(0); dm_fps_lock_tick();   // the panel back to 60 (none): the game's own interval and mode back
+    assert(*itv == 1 && *mode == 60 && dm_fps_target() == 0 && !limit_engine_held() && dm_fps_cap_get() == 0);
+    nxhost_fps_limit_set(40); dm_fps_lock_tick(); dm_fps_lock_tick();   // 40: the host limiter's
+    assert(*itv == 1 && dm_fps_target() == 0 && !limit_engine_held() && dm_fps_cap_get() == 40);
+    nxhost_fps_limit_set(30); dm_fps_lock_tick();
+    assert(*itv == 2 && dm_fps_target() == 30 && limit_engine_held() && *mode == 60);   // live 40 -> 30
+    nxhost_fps_limit_set(45); dm_fps_lock_tick();
+    assert(*itv == 1 && *mode == 60 && dm_fps_target() == 0 && !limit_engine_held() && dm_fps_cap_get() == 45);   // live 30 -> 45
+    nxhost_fps_limit_set(60); dm_fps_lock_tick(); assert(*itv == 1 && dm_fps_cap_get() == 60);
+    munmap(base, len);
+}
+
 int main(void) {
+    for (int i = 0; i < 8; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { limit_engine_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { half_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     for (int i = 0; i < 3; i++) { pid_t p = fork(); assert(p >= 0); if (!p) { steps_check(i); _exit(0); } int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0); }
     sead_rate_check();
@@ -432,5 +480,5 @@ int main(void) {
         if (!p) { check(i); _exit(0); }
         int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
-    puts("Frame limits: integer/float FPS, milliseconds, vsync copies, floors behind pointers and under the controller's maximum, caps set while running, build gates and overrides, sead's controller at the measured rate (on and off live), the engine's draw-every-other-step flag in an NRO, framework step counts, Unreal's fixed frame rate, Unity's frame rate and Monolith's interval found in any build passed");
+    puts("Frame limits: integer/float FPS, milliseconds, vsync copies, floors behind pointers and under the controller's maximum, caps set while running, build gates and overrides, sead's controller at the measured rate (on and off live), the engine's draw-every-other-step flag in an NRO, framework step counts, Unreal's fixed frame rate, Unity's frame rate, Monolith's interval found in any build, and a frame limit of 30 held by an engine's own interval passed");
 }

@@ -114,8 +114,29 @@ static const lock_t k_locks[] = {
     { "799d1061182c1302e08e706b84ce76e5", "Criterion frame ticks / 10", 0xed96a8, 0x28, TICKS_U32, 1, 1920000 },
     { "799d1061182c1302e08e706b84ce76e5", "Criterion 2D game step", 0xeffc60, 0x30, SECS_F32, 1, 0 },
     { "799d1061182c1302e08e706b84ce76e5", "Criterion 3D game step", 0xeffc60, 0x50, SECS_F32, 1, 0 },
+    // Xenoblade Chronicles 3 - Nintendo Switch 2 Edition v786432 (main d93b70bc): Monolith's integer frame interval at main+0x1b08998 (the previous one at +0x1b0899c), which
+    // monolith_fps.py's reviewed signatures do not find in this build. Setter main+0x143d4c0 (called only at boot, main+0x135dc: interval 2 and mode 30 when [cfg+0x13c] is 1,
+    // else 1 and 60), getter main+0x143c950; the frame wait main+0x1443300 (ctx vtable +0xe0) spins until interval x 1/60 x 0.997 s have passed since the frame-start stamp,
+    // inside the span the game measures as its dt, so a frame the interval holds is counted in game time. The host limiter's sleep is not paced that way: at a 30 fps limit the
+    // game's dt alternated around 32.8 ms and its 30 Hz tick countdown (main+0x143d540: a tick when the remainder reaches 0.5 ms, refilled without catch-up, reset when dt >= 32.83
+    // ms) skipped ticks, so the game ran at 0.63-0.69 of real time (a simulation of the countdown over the measured dt gives 0.63). The frame rate mode at +0x1b089a0 stays 60
+    // (limit_engine below). Not in the profile's fps_target: the launcher gives this game a frame limit (fps_limit), and limit_engine routes a limit of 30 here
+    { "d93b70bcb9347c11c815f29b6f18bda0", "Monolith frame interval", 0, 0x1b08998, VSYNCS_DEFAULT2_I32, 1, 0 },
 };
 #define NLOCKS ((int)(sizeof k_locks / sizeof k_locks[0]))
+// A frame limit held by an engine row (limit_engine): a game the launcher gives a frame limit (fps_limit, the host's wait before each present) whose own frame interval can hold
+// the limit's 30 instead. While the limit is 30 the cap becomes 30 (dm_fps_target_set), so the build's rows above hold it and presentation follows (hle_nvn.c fps_present_cap),
+// and the limiter does not wait as well; any other limit gives the cap back (0) and the limiter waits as before (40 and 45: whole vsyncs only). The rows of such a build are
+// used only after the code words below match (a [RED] line and the host limiter otherwise), and DM_FPS_ENGINE_LIMIT=0 leaves them out (the host limiter, as before)
+// mode: the engine's frame rate mode, only read back for the log (the game keeps its own)
+static const struct { const char *build; uint32_t mode; struct { uint32_t off, w[4]; } words[3]; } k_limit_engine[] = {
+    // Xenoblade Chronicles 3 - Nintendo Switch 2 Edition v786432: the interval getter (adrp / add main+0x1b08998, ldr, ret), the mode getter (main+0x1b089a0) and the frame wait's
+    // use of the interval (ldr w8, [x21] with x21 its GOT slot main+0x1aee8b8 = main+0x1b08998; scvtf; fmul by 1/60; fmul by 0.997)
+    { "d93b70bcb9347c11c815f29b6f18bda0", 0x1b089a0, { { 0x143c950, { 0x90003668, 0x91266108, 0xb9400100, 0xd65f03c0 } },
+                                                       { 0x143d4e0, { 0xf0003648, 0x91268108, 0xb9400100, 0xd65f03c0 } },
+                                                       { 0x1443394, { 0xb94002a8, 0x1e220101, 0x1e210800, 0x1e290800 } } } },
+};
+#define NLIMIT_ENGINE ((int)(sizeof k_limit_engine / sizeof k_limit_engine[0]))
 // Fixed steps per frame, the profile's fps_steps rows (dm/games/game.py; one per main build): a framework at [main + global] then [that + each member], whose frame function picks
 // a step count into a field from a mode field before its update, runs the update that many fixed steps, and sets the window's present interval to the count. Mario Kart World 1.8.0
 // (dm/games/0400C3F00006E000/README.md, Frame rate cap): procFrame main+0x69cbb0, mode +0x210 (0 = 1 step, or 2 after its own work overran; 1 = 1; 2 = 2, the game's 30 fps form for
@@ -490,12 +511,35 @@ static void unity_vsync_restore(const char *src) {
 #define NROWS (NLOCKS + 8 + NSTEPS)   // target, Monolith, four Unreal rows, Unity targetFrameRate, Frostbite frame regulator, the steps rows
 static lock_t ue[4], target_lock, monolith_lock, unity_tfr, fb_reg_lock, steps[NSTEPS > 0 ? NSTEPS : 1]; static const lock_t *rows[NROWS]; static int nrow, nier, ue_missing; static uint8_t *base; static uint32_t display;
 static pthread_once_t g_found = PTHREAD_ONCE_INIT;
+// limit_engine's state: on = this main's rows hold a limit of 30; routed = the cap 30 is the one limit_engine set (gen: its generation)
+static struct { int on, routed, gen; uint8_t *base; uint32_t interval, mode; uint64_t last_log; } g_le;
+// Whether a main's k_locks rows may be used (k_limit_engine): -1 a build without a k_limit_engine entry (its rows as they are), 0 left out (DM_FPS_ENGINE_LIMIT=0, or the code
+// words differ: a [RED] line), 1 the rows hold a limit of 30
+static int limit_engine_gate(const module_t *m) {
+    int k = 0; while (k < NLIMIT_ENGINE && strcmp(m->build_id, k_limit_engine[k].build)) k++;
+    if (k == NLIMIT_ENGINE) return -1;
+    const char *e = getenv("DM_FPS_ENGINE_LIMIT");
+    if (e && atoi(e) == 0) { LOG("main: frame limit held by the host's limiter alone (DM_FPS_ENGINE_LIMIT=0): the game's own frame interval is left as the game sets it"); return 0; }
+    for (int j = 0; j < 3; j++) {
+        uint32_t w[4] = {0}; const uint32_t *want = k_limit_engine[k].words[j].w; uint32_t off = k_limit_engine[k].words[j].off;
+        if (!rd((uint64_t)(uintptr_t)(m->base + off), w, sizeof w) || memcmp(w, want, sizeof w)) {
+            LOG("[RED] main: the frame interval's code at main+%#x is %08x %08x %08x %08x, not %08x %08x %08x %08x: the host's frame limiter holds every limit", off, w[0], w[1], w[2], w[3], want[0], want[1], want[2], want[3]);
+            return 0;
+        }
+    }
+    g_le.on = 1; g_le.base = m->base; g_le.mode = k_limit_engine[k].mode;
+    LOG("main: a frame limit of 30 is held by the game's own frame interval (2 vsyncs; frame rate mode kept at the game's 60); other limits by the host's limiter (DM_FPS_ENGINE_LIMIT=0: the host's limiter for all)");
+    return 1;
+}
 static void lock_find(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
         // the rewriter left a timing correction this main's engine rule needs uninstalled (patch_nso.py NATIVE_FPS_BLOCKED): writing a frame rate would run the game at the wrong speed
         if (g_mod[i].native_fps_blocked) { LOG("[RED] main: native frame target disabled: a required timing correction did not match"); continue; }
         for (int k = 0; k < (int)(sizeof k_nier_dr / sizeof *k_nier_dr); k++) if (!strcmp(g_mod[i].build_id, k_nier_dr[k].build)) { base = g_mod[i].base; nier = 1; display = k_nier_dr[k].display; }
-        for (int k = 0; k < NLOCKS; k++) if (!strcmp(g_mod[i].build_id, k_locks[k].build)) { rows[nrow++] = &k_locks[k]; base = g_mod[i].base; }
+        int le = limit_engine_gate(&g_mod[i]);   // 0: this build's rows are left out (the host limiter, as without them)
+        for (int k = 0; k < NLOCKS && le; k++) if (!strcmp(g_mod[i].build_id, k_locks[k].build)) { rows[nrow++] = &k_locks[k]; base = g_mod[i].base; }
+        if (le > 0) for (int k = 0; k < NLOCKS; k++) if (!strcmp(g_mod[i].build_id, k_locks[k].build) && k_locks[k].kind == VSYNCS_DEFAULT2_I32 && !k_locks[k].ptr_off) g_le.interval = k_locks[k].field;
+        if (le > 0 && !g_le.interval) g_le.on = 0;   // no interval row to hold it
         if (target_row(&g_mod[i], &target_lock)) { rows[nrow++] = &target_lock; base = g_mod[i].base; }
         int nue = ue_rows(&g_mod[i], ue, &ue_missing);
         for (int k = 0; k < nue; k++) { rows[nrow++] = &ue[k]; base = g_mod[i].base; }
@@ -826,11 +870,46 @@ int nxhost_fps_decoupled(void) {
     pthread_once(&g_found, lock_find);
     return PLAT_ANDROID && gate_obs_present(OBS_SEAD_RATE) && sead_rate_on();   // live: the in-game panel may turn it off
 }
+// limit_engine (k_limit_engine above), once a present before the limiter, on the presenting thread: a limit of 30 becomes the cap 30, which the build's interval row holds
+// (dm_fps_lock_tick writes 2 there, and back the game's own when the cap goes to 0); any other limit gives the cap back. Only a cap of the game's own (0) is taken over, and
+// not with DM_FPS_TARGET set; a cap set meanwhile by another hand (DM_CTL "fps <n>") is left to it. The engine's frame rate mode is not written
+static int g_le_read(uint32_t off, int32_t *v) { return rd((uint64_t)(uintptr_t)(g_le.base + off), v, sizeof *v); }
+static void limit_engine_route(void) {
+    pthread_once(&g_found, lock_find);
+    if (!g_le.on) return;
+    int l = limit_raw();
+    if (!g_le.routed) {
+        if (l != 30 || dm_fps_target() != 0 || getenv("DM_FPS_TARGET")) return;
+        dm_fps_target_set(30, "the frame limit 30, held by the game's own frame interval");
+        g_le.routed = 1; g_le.gen = dm_fps_target_gen(); g_le.last_log = plat_abs_time();
+        LOG("main: frame limit 30 fps: the game's own frame interval holds it (2 vsyncs, presentation at the cap); the host's limiter does not wait");
+    } else if (dm_fps_target_gen() != g_le.gen) {   // the cap was set meanwhile by another hand: its own from now on
+        g_le.routed = 0;
+        LOG("main: frame rate cap %d set meanwhile: the frame limit is no longer held by the game's frame interval", dm_fps_target());
+        return;
+    } else if (l != 30) {
+        dm_fps_target_set(0, "the frame limit no longer 30");
+        g_le.routed = 0;
+        LOG("main: frame limit %d%s: the game's own frame interval released (its own value back), the host's limiter %s", l, l ? " fps" : " (none)", l ? "waits" : "is off");
+        return;
+    }
+    uint64_t now = plat_abs_time();
+    if (now - g_le.last_log >= 10000000000ull) {   // every 10 s while held: the values read back
+        int32_t itv = -1, mode = -1; g_le_read(g_le.interval, &itv); if (g_le.mode) g_le_read(g_le.mode, &mode);
+        LOG("main: frame limit 30 held by the game: interval read back %d, frame rate mode %d", itv, mode);
+        g_le.last_log = now;
+    }
+}
+// Whether the game's own interval holds the limit now (limit_engine routed it and the interval reads back 2): the limiter then does not wait as well
+static int limit_engine_held(void) {
+    if (!g_le.routed || dm_fps_target() != 30) return 0;
+    int32_t itv; return g_le_read(g_le.interval, &itv) && itv == 2;
+}
 static void fps_limit_wait(void) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
     int lim = limit_raw();
     static uint64_t next;
-    if (!lim || dm_fps_limit_step()) { next = 0; return; }   // none, or the frame step holds it (dm_fps_limit_step)
+    if (!lim || dm_fps_limit_step() || limit_engine_held()) { next = 0; return; }   // none, or the frame step holds it (dm_fps_limit_step), or the game's own interval (limit_engine)
     uint64_t now = plat_abs_time(), period = 1000000000ull / (uint64_t)lim;   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only
     if (next > now && next - now <= period) { plat_wait_until(next); now = next; }
     next = (next > now || (next && now - next < period / 2) ? next : now) + period;   // keep the phase through small lateness, restart after a long frame
@@ -898,6 +977,7 @@ static void half_tick(void) {
 }
 
 void dm_fps_lock_tick(void) {
+    limit_engine_route();   // before the wait: a limit of 30 the game's own interval holds is not waited for as well
     fps_limit_wait();
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
     dynamic_resolution_tick();   // separate from the FPS cap

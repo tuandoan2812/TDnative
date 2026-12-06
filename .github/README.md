@@ -35,6 +35,7 @@ The default APK also includes experimental profiles for the 87 Switch titles fro
 | Nintendo Switch 2 Welcome Tour (`040057C02159A000`) | update 262144 | Experimental | reached the tour on Turnip with RAM saver. See the [game note](../dm/games/040057C02159A000/README.md) for memory and mouse-control limits |
 | Kirby Air Riders (`040077201BE50000`) | update 458752 | Experimental | the opening race rendered slowly on the tested phone. See the [game note](../dm/games/040077201BE50000/README.md) |
 | Yoshi and the Mysterious Book (`0400245021D2C000`) | update 131072 | Experimental | Turnip reached the first habitat on the tested AYN Thor. The Qualcomm system driver crashed at the title or after the opening. See the [game note](../dm/games/0400245021D2C000/README.md) |
+| Xenoblade Chronicles 3 - Nintendo Switch 2 Edition (`040074F013262001`) | update 786432 (3.0.0), program 1 | Experimental | intro, New Game, fast travel and battles on Turnip on the tested 16 GB tablet; pick Turnip over the Qualcomm system driver. See the [game note](../dm/games/040074F013262001/README.md) |
 
 The app tells you if your dump is another version. Splatoon Raiders is not playable yet: it boots and runs at a very low
 frame rate, and ships so that people can test it and help. Ocarina of Time: only version 2.0 is

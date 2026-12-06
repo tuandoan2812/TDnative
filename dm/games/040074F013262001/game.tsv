@@ -1,0 +1,85 @@
+# Xenoblade Chronicles 3 - Nintendo Switch 2 Edition: program 1 of 010074F013262000, update v786432 (3.0.0). Experimental: see README.md
+# Monolith's engine (the Switch 1 profile 010074F013262000 and Xenoblade Chronicles X: Definitive Edition), SDK 21.4.4 built for the Switch 2 (Ounce), NVN2 with DLSS
+# (subsdk1 NintendoSDK_DLSS, subsdk2 CUDA). The game's data is in its add-ons (010074F013263001..3004, 3009); program 1's own RomFS holds only dummy.bin.
+# Rows marked [I] in README.md are inferred, [V] read from the game files or measured on a phone.
+
+# ---- Identity ----
+title_id	040074F013262001
+program_id	040074F013262001
+
+# ---- App ----
+name	Xenoblade Chronicles 3 - Nintendo Switch 2 Edition
+ipa	040074f013262001.ipa
+app_category	public.app-category.role-playing-games
+pad_layout	full
+
+# ---- Versions ----
+# update v786432 (= program 1's ExeFS, the same files)
+build	v786432	3.0.0	main=d93b70bcb9347c11c815f29b6f18bda0	subsdk0=593524e167fecd3c7a42a184c9da3963	subsdk3=07e685d1c23a77a389fd205288ae904c	sdk=41d4de4a3b78214ad20c896960df0e5e
+package	v786432
+shader_versions	v786432
+
+# ---- Files ----
+# main, sdk, subsdk0 and subsdk3 import nothing that only subsdk1 (NintendoSDK_DLSS) or subsdk2 (CUDA) defines, and no module imports from either; the host supplies
+# nvnDlss* (dm/games/profile_guess.py modules)
+modules	main subsdk0 subsdk3 sdk
+# program 1's RomFS (iOS host only)
+romfs_marker	dummy.bin
+zip_store	.ard:.arh:.pck:.webm:.metallib
+
+# ---- Memory ----
+# The Switch 2's 9 GB. The NPDM declares 96 MB of system resource (virtual address memory) and main never sets a heap.
+# nninitStartup keeps Monolith's 60 GB address region (main+0x148b0c0, nn::os::AllocateAddressRegion through main+0x1435d40) with its 4 GB + 128 KB first
+# arena (main+0x14344a0), as the Switch 1 build does unpatched, plus a 64 MB region (main+0x14365f4). A 64 GB alias region holds them after the SDK's node area
+# without a cut: address space only, the pool bounds what is mapped
+mem_reserve	0x1028000000
+mem_alias	0x1000000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x6000000
+core_mask	0x3f
+mem_map_limit	on
+
+# ---- Graphics ----
+# Android: the game's NVN2 DLSS runs on vka's stand-in (vka_dlss.c); the launcher's Upscaler row offers its modes
+dlss_standin	1
+# The game evaluates DLSS only while its colour input lies inside the range GetOptimalSettings gave (main+0xfbec70: positions 3/4 <= input <= 5/6, else it returns before
+# any nvnDlss parameter or nvnCommandBufferEvaluateDlss). With the optimal size alone (768x432 for its 1536x864 network) a probe saw inputs of 1024x576 (and 3072x1728 on
+# two boot frames), never the evaluation itself: the DLSS output stayed unwritten and the 3D world black. The bounds are read nowhere else in main (only that gate reads
+# the network object's +0x8..+0x14; nothing reads the optimal size at +0x0). The range output/4 to output holds the game's own chain (render crop / 3 .. / 4 into
+# crop / 2) at every dynamic-resolution level (dm/games/README.md dlss_input_range)
+dlss_input_range	4	1
+# Android: the game's NDSR upscaler (network f809de4b7aab2c96 in console mode, 9badd23a1111e0ce in handheld mode) writes 1536x864 to the top-left 3072x1728 (handheld: 1280x720 to
+# 1920x1080) of its 3840x2160 window image, the size of its window crop, and presents that crop. Its replacement filled the whole image: on a phone the 3D picture was a
+# top-left zoom of the game's own, 1.25x in console mode and 2.00x in handheld mode (fitted on the same frozen frame against DM_VK_NDSR=0), with the UI in place. The
+# replacement now writes the window crop's size from 0,0 (dm/games/README.md ndsr_dst_crop)
+ndsr_dst_crop	on
+# The network's output (the window image) is R8G8B8A8_UNORM; SGSR 1 and FSR 1 stored only B10G11R11, so the stretch's blit ran in their place. With the key they store
+# that format too (dm/games/README.md ndsr_rgba8)
+ndsr_rgba8	on
+# Frame rate cap (README.md "Frame rate"): the launcher offers 60 / 45 / 40 / 30 fps (60 the default), and the cap can be changed while playing. 60, 45 and 40
+# are the host's frame limiter (hle_fpslock.c fps_limit_wait, a wait before each present); 30 is the game's own frame interval (2 vsyncs, its k_locks row;
+# DM_FPS_ENGINE_LIMIT=0 gives it back to the host's limiter), which keeps the game's speed: on the host's limiter at 30 its 30 Hz tick lost a third of its ticks
+# (game clock 0.63-0.69 of real time), with the engine's interval 0.99 (README.md "Frame rate")
+fps_limit	60
+
+# ---- Recommended settings (the launcher, Recommend.java; dm/games/README.md recommend) ----
+# The phone's own Qualcomm driver (driverID 8) -> an installed Turnip (driverID 18). README.md "Recommended settings", one phone (Adreno 830, Turnip Gen8 V39): the first
+# battle at 22.6 fps on the Qualcomm driver with a black square at the top-left, holes in the ground and flicker, at 54.3 fps on Turnip with none of them
+recommend	driver.id=8	driver=18
+# Every phone: FSR 3.1 as the Upscaler (the DLSS stand-in's DM_VK_DLSS=4) in place of the stand-in's default GSR 2. README.md "Recommended settings": the game's play tests
+# ran with FSR 3.1; at the first battle on Turnip it cost about 2 fps against GSR 2 (52.2 against 54.3), and it runs on the Qualcomm driver too. A driver row sets only the
+# driver, so this row and the one above apply independently; a player's own Upscaler choice is kept
+recommend	any	upscaler=fsr3
+
+# ---- Language ----
+# The languages the game ships: the NACP's SupportedLanguageFlag 0x70de (British English, no American English; icon_BritishEnglish.dat, no American icon), and the add-ons' data has a
+# bdat/<lang>/ folder and a menu/font/bf3_<lang>.wisty for each (jp gb fr ge it sp kr tw cn; jp's font style is bf3.wisty) and nothing for us. The host gives the game one of these, as a
+# console does (hle_oe.c dm_lang_limit): given en-US, the game asked for bf3_us.wisty, which no archive has, and crashed at the menu font loader's null font style (main+0x114da34;
+# Ocarina of Time's issue #290 is the same case). en-US now reaches it as en-GB
+languages	ja en-GB fr de it es ko zh-Hans zh-Hant
+
+# ---- Shader split ----
+# program 1's shaders are in its add-ons and main (pack_dump.split_addons reads every add-on beside program 1's RomFS)
+shader_groups	/movie/=movie /sound/=sound
+shader_note	Xenoblade Chronicles 3 - Nintendo Switch 2 Edition shaders
