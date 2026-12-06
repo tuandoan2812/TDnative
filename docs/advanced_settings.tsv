@@ -540,6 +540,7 @@ DM_VK_BAR_NARROW	developer	Graphics			text			both
 DM_VK_BAR_SCOPED	developer	Graphics			text			both							
 DM_VK_BC_RT	developer	Graphics			text			both							
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both							
+DM_VK_BIND_KEEP_STATE	developer	Diagnostics			text		1 with Turnip, 0 with other drivers	both							
 DM_VK_BIND_LOG	developer	Diagnostics			text			both							
 DM_VK_BISECT	developer	Diagnostics			text			both							
 DM_VK_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
@@ -567,6 +568,7 @@ DM_VK_DLSS_SHARP	developer	Graphics			text			both
 DM_VK_DLSS_UNJITTER	developer	Diagnostics			text			both							
 DM_VK_DONE_LAST	developer	Diagnostics			text			both							
 DM_VK_DRAW	developer	Diagnostics			text			both							
+DM_VK_DRAW_BATCH_DIAG	developer	Diagnostics			text			both							
 DM_VK_DRAW_SKIP_KEY	developer	Diagnostics			text			both							
 DM_VK_DRIVER	advanced	Graphics	GPU driver		toggle			game		Settings > GPU driver					
 DM_VK_DRV_MEMO	developer	Memory			text			both							
@@ -704,6 +706,7 @@ DM_VK_MESH_PREPASS_SIDE	developer	Graphics			text			both
 DM_VK_MESH_PREPASS_SKIP	friendly	Graphics	Mesh prepass workaround	the picture shows spikes or flicker on models (it is a workaround for Qualcomm's driver)	toggle	Off=0;On=1	On with Qualcomm's driver when its mesh shaders are on, else off	both							
 DM_VK_MESH_SKIP	developer	Diagnostics			text			both							
 DM_VK_MOD_SHLIB	internal	Graphics			text			both						set by the launcher	
+DM_VK_MULTIDRAW	developer	Graphics			text			both							
 DM_VK_NANSCAN	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_BIG	developer	Diagnostics			text			both							
 DM_VK_NANSCAN_DRAWS	developer	Diagnostics			text			both							
@@ -744,6 +747,7 @@ DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both
 DM_VK_PLACE_LAZY	developer	Graphics			text			both							
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both							
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both							
+DM_VK_POOL_BIND_FILTER	developer	Diagnostics			text			both							
 DM_VK_POOL_EAGER	developer	Graphics			text			both							
 DM_VK_POOL_FB	developer	Memory			text			both							
 DM_VK_POOL_FB_EARLY	developer	Diagnostics			text			both							
@@ -808,6 +812,7 @@ DM_VK_RP_AREA	developer	Graphics			text			both
 DM_VK_RP_SHARED	developer	Graphics			text			both							
 DM_VK_RT_LOG	developer	Diagnostics			text			both							
 DM_VK_RT_LOG_LINES	developer	Diagnostics			text			both							
+DM_VK_SAME_FAST	developer	Graphics			text			both							
 DM_VK_SAMP_SLOTS	developer	Diagnostics			text			both							
 DM_VK_SB_PEEK	developer	Diagnostics			text			both							
 DM_VK_SB_PEEK_AT	developer	Diagnostics			text			both							

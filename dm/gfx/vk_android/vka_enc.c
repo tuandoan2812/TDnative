@@ -32,9 +32,9 @@
     X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCmdSetStencilReference) X(vkCmdSetDepthBias) X(vkCmdSetDepthBiasEnable) \
     X(vkCmdSetRasterizerDiscardEnable) X(vkCmdSetPrimitiveRestartEnable) X(vkCmdSetBlendConstants) X(vkCmdSetLineWidth) \
     X(vkCmdPushDescriptorSetKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
-    X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery)
+    X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdDrawMultiEXT) X(vkCmdDrawMultiIndexedEXT) X(vkCmdBeginQuery) X(vkCmdEndQuery)
 #define ENC_ID(f) E_##f,
-enum { E_WRAP = 0, E_CALL, ENC_FNS(ENC_ID) E_N };
+enum { E_WRAP = 0, E_CALL, E_DRAW_BUNDLE, ENC_FNS(ENC_ID) E_N };
 #define ENC_REAL(f) PFN_##f f;
 static struct { ENC_FNS(ENC_REAL) } R;   // the driver's entry points
 
@@ -46,6 +46,7 @@ static _Atomic int g_csleep, g_pwait;      // the consumer sleeps on g_cseq; the
 static _Atomic uint32_t g_cseq, g_pseq;
 static _Atomic uint64_t g_pwant;          // the tail the producer waits for
 static _Atomic(VkCommandBuffer) g_ecb;
+static VkCommandBuffer g_dir_cb;   // replay-thread tracking of the active direct command buffer (e.g. DM_VK_GPUPROF)
 static _Atomic int g_running = -1;        // the record the encoder thread is in (-1: none), for the stall line    // the command buffer whose calls are deferred (NULL: none)
 static int g_up;                           // 1 thread running, -1 failed
 static uint64_t g_n_calls, g_n_direct, g_n_waits, g_wait_ns; static _Atomic uint64_t g_busy_ns;   // statistics (vka_enc_stats)
@@ -140,6 +141,7 @@ typedef struct { CB_FIELD VkPipelineBindPoint bp; VkPipelineLayout l; uint32_t f
 typedef struct { CB_FIELD uint32_t first, n; const VkBuffer *b; const VkDeviceSize *o, *sz, *st; } r_vb;
 typedef struct { CB_FIELD VkBuffer b; VkDeviceSize o; VkIndexType t; } r_ib;
 typedef struct { CB_FIELD uint32_t a, b, c, d; int32_t e; uint32_t f; } r_draw;   // draw (a count, b instances, c first, d first instance), indexed (e vertex offset, f first instance), dispatch (vkCmdDispatchBase: base a b c, groups d f e)
+typedef struct { CB_FIELD uint32_t cnt, inst, fi, stride; int32_t vo; int has_vo; const void *info; } r_mdraw;
 typedef struct { CB_FIELD VkBuffer b; VkDeviceSize o; uint32_t n, st; } r_ind;
 typedef struct { CB_FIELD VkBuffer b, cb2; VkDeviceSize o, o2; uint32_t n, st; } r_indc;   // an indirect-count draw: the records, the count, at most n records st bytes apart
 typedef struct { CB_FIELD uint32_t first, n; const void *p; } r_vps;   // viewports or scissors
@@ -149,12 +151,13 @@ typedef struct { CB_FIELD uint32_t nb, na; const VkVertexInputBindingDescription
 typedef struct { CB_FIELD VkPipelineLayout l; VkShaderStageFlags st; uint32_t o, n; const void *p; } r_pc;
 typedef struct { CB_FIELD VkQueryPool pool; uint32_t q; VkQueryControlFlags flags; } r_qry;
 typedef struct { CB_FIELD void (*fn)(const void *); } r_call;   // a function of the replay's own, made in order with the calls (its argument bytes follow)
+typedef struct { CB_FIELD vka_dbundle d; } r_dbundle;
 
 static inline int mine(VkCommandBuffer cb) { return cb && cb == atomic_load_explicit(&g_ecb, memory_order_relaxed); }
 static inline uint8_t *cpy(uint8_t **at, const void *src, size_t n) { uint8_t *d = *at; if (n) memcpy(d, src, n); *at += A8(n); return d; }
 #define BEGIN(T, id, extra) T *r = rec_alloc(id, A8(sizeof(T)) + (extra)); uint8_t *at = (uint8_t *)r + A8(sizeof(T)); (void)at; r->cb = cb;
 #define END() rec_done(r->h.size)
-#define DIRECT(f, ...) do { if (!mine(cb)) { R.f(__VA_ARGS__); return; } } while (0)
+#define DIRECT(f, ...) do { if (!mine(cb)) { if (cb && cb == g_dir_cb) g_n_total++; R.f(__VA_ARGS__); return; } } while (0)
 #define FALLBACK(f, ...) do { g_n_direct++; g_n_total++; vka_enc_sync(); R.f(__VA_ARGS__); return; } while (0)
 
 static void VKAPI_CALL e_vkCmdPipelineBarrier(VkCommandBuffer cb, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm, const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
@@ -264,6 +267,24 @@ static void VKAPI_CALL e_vkCmdDraw(VkCommandBuffer cb, uint32_t n, uint32_t i, u
 static void VKAPI_CALL e_vkCmdDrawIndexed(VkCommandBuffer cb, uint32_t n, uint32_t i, uint32_t f, int32_t vo, uint32_t fi) {
     DIRECT(vkCmdDrawIndexed, cb, n, i, f, vo, fi); BEGIN(r_draw, E_vkCmdDrawIndexed, 0); r->a = n; r->b = i; r->c = f; r->e = vo; r->f = fi; END();
 }
+static void VKAPI_CALL e_vkCmdDrawMultiEXT(VkCommandBuffer cb, uint32_t cnt, const VkMultiDrawInfoEXT *info, uint32_t inst, uint32_t fi, uint32_t stride) {
+    DIRECT(vkCmdDrawMultiEXT, cb, cnt, info, inst, fi, stride);
+    size_t sz = (size_t)cnt * sizeof(VkMultiDrawInfoEXT);
+    BEGIN(r_mdraw, E_vkCmdDrawMultiEXT, A8(sz)); r->cnt = cnt; r->inst = inst; r->fi = fi; r->stride = (uint32_t)sizeof(VkMultiDrawInfoEXT); r->vo = 0; r->has_vo = 0;
+    if (!cnt) r->info = NULL;
+    else if (stride == sizeof(VkMultiDrawInfoEXT)) r->info = cpy(&at, info, sz);
+    else { VkMultiDrawInfoEXT *dst = (VkMultiDrawInfoEXT *)at; for (uint32_t k = 0; k < cnt; k++) memcpy(&dst[k], (const uint8_t *)info + (size_t)k * stride, sizeof *dst); at += A8(sz); r->info = dst; }
+    END();
+}
+static void VKAPI_CALL e_vkCmdDrawMultiIndexedEXT(VkCommandBuffer cb, uint32_t cnt, const VkMultiDrawIndexedInfoEXT *info, uint32_t inst, uint32_t fi, uint32_t stride, const int32_t *vo) {
+    DIRECT(vkCmdDrawMultiIndexedEXT, cb, cnt, info, inst, fi, stride, vo);
+    size_t sz = (size_t)cnt * sizeof(VkMultiDrawIndexedInfoEXT);
+    BEGIN(r_mdraw, E_vkCmdDrawMultiIndexedEXT, A8(sz)); r->cnt = cnt; r->inst = inst; r->fi = fi; r->stride = (uint32_t)sizeof(VkMultiDrawIndexedInfoEXT); r->has_vo = vo != NULL; r->vo = vo ? *vo : 0;
+    if (!cnt) r->info = NULL;
+    else if (stride == sizeof(VkMultiDrawIndexedInfoEXT)) r->info = cpy(&at, info, sz);
+    else { VkMultiDrawIndexedInfoEXT *dst = (VkMultiDrawIndexedInfoEXT *)at; for (uint32_t k = 0; k < cnt; k++) memcpy(&dst[k], (const uint8_t *)info + (size_t)k * stride, sizeof *dst); at += A8(sz); r->info = dst; }
+    END();
+}
 static void VKAPI_CALL e_vkCmdDrawIndirect(VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, uint32_t n, uint32_t st) {
     DIRECT(vkCmdDrawIndirect, cb, b, o, n, st); BEGIN(r_ind, E_vkCmdDrawIndirect, 0); r->b = b; r->o = o; r->n = n; r->st = st; END();
 }
@@ -362,6 +383,28 @@ static void VKAPI_CALL e_vkCmdEndQuery(VkCommandBuffer cb, VkQueryPool pool, uin
     DIRECT(vkCmdEndQuery, cb, pool, q);
     BEGIN(r_qry, E_vkCmdEndQuery, 0); r->pool = pool; r->q = q; END();
 }
+static void dbundle_exec(VkCommandBuffer cb, const vka_dbundle *d) {
+    if ((d->flags & VKA_DB_PUSH) && d->npush) {
+        VkWriteDescriptorSet w[4];
+        uint32_t np = d->npush > 4 ? 4 : d->npush;
+        for (uint32_t i = 0; i < np; i++) {
+            w[i] = (VkWriteDescriptorSet){
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, VK_NULL_HANDLE,
+                d->push_bind[i], 0, 1, (VkDescriptorType)d->push_type[i],
+                NULL, &d->push_bi[i], NULL
+            };
+        }
+        R.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d->lay, 0, np, w);
+    }
+    if (d->flags & VKA_DB_VB1) R.vkCmdBindVertexBuffers2(cb, d->vb_slot, 1, &d->vb_buf, &d->vb_off, &d->vb_sz, NULL);
+    if (d->flags & VKA_DB_IB) R.vkCmdBindIndexBuffer(cb, d->ib_buf, d->ib_off, d->ib_type);
+    if (d->flags & VKA_DB_IDX) R.vkCmdDrawIndexed(cb, d->count, d->inst, d->first_idx, d->vtx_off, d->first_inst);
+    else if (d->flags & VKA_DB_IND) R.vkCmdDrawIndexedIndirect(cb, d->ind_buf, d->ind_off, d->ind_n, d->ind_stride);
+}
+void vka_enc_draw_bundle(VkCommandBuffer cb, const vka_dbundle *b) {
+    if (!mine(cb)) { if (cb && cb == g_dir_cb) g_n_total++; dbundle_exec(cb, b); return; }
+    BEGIN(r_dbundle, E_DRAW_BUNDLE, 0); r->d = *b; END();
+}
 
 // ---------- The encoder thread ----------
 static void run(const hdr *h) {
@@ -389,6 +432,8 @@ static void run(const hdr *h) {
     case E_vkCmdBindIndexBuffer: { C(r_ib); R.vkCmdBindIndexBuffer(r->cb, r->b, r->o, r->t); break; }
     case E_vkCmdDraw: { C(r_draw); R.vkCmdDraw(r->cb, r->a, r->b, r->c, r->d); break; }
     case E_vkCmdDrawIndexed: { C(r_draw); R.vkCmdDrawIndexed(r->cb, r->a, r->b, r->c, r->e, r->f); break; }
+    case E_vkCmdDrawMultiEXT: { C(r_mdraw); R.vkCmdDrawMultiEXT(r->cb, r->cnt, (const VkMultiDrawInfoEXT *)r->info, r->inst, r->fi, r->stride); break; }
+    case E_vkCmdDrawMultiIndexedEXT: { C(r_mdraw); R.vkCmdDrawMultiIndexedEXT(r->cb, r->cnt, (const VkMultiDrawIndexedInfoEXT *)r->info, r->inst, r->fi, r->stride, r->has_vo ? &r->vo : NULL); break; }
     case E_vkCmdDrawIndirect: { C(r_ind); R.vkCmdDrawIndirect(r->cb, r->b, r->o, r->n, r->st); break; }
     case E_vkCmdDrawIndexedIndirect: { C(r_ind); R.vkCmdDrawIndexedIndirect(r->cb, r->b, r->o, r->n, r->st); break; }
     case E_vkCmdDrawIndirectCount: { C(r_indc); R.vkCmdDrawIndirectCount(r->cb, r->b, r->o, r->cb2, r->o2, r->n, r->st); break; }
@@ -425,6 +470,7 @@ static void run(const hdr *h) {
     case E_vkCmdBeginQuery: { C(r_qry); R.vkCmdBeginQuery(r->cb, r->pool, r->q, r->flags); break; }
     case E_vkCmdEndQuery: { C(r_qry); R.vkCmdEndQuery(r->cb, r->pool, r->q); break; }
     case E_CALL: { C(r_call); r->fn((const uint8_t *)r + A8(sizeof *r)); break; }
+    case E_DRAW_BUNDLE: { C(r_dbundle); dbundle_exec(r->cb, &r->d); break; }
     default: break;
     }
     #undef C
@@ -445,7 +491,7 @@ int vka_enc_tid(void) { return atomic_load_explicit(&g_enc_tid, memory_order_rel
 // pipelines"); the report said only an address in the driver
 static const hdr *_Atomic g_cur;   // the record the encoder thread is making (with g_running)
 #define ENC_NAME(f) #f,
-static const char *const g_enc_name[E_N] = {"wrap", "call", ENC_FNS(ENC_NAME)};
+static const char *const g_enc_name[E_N] = {"wrap", "call", "draw_bundle", ENC_FNS(ENC_NAME)};
 static void crash_note(void *addr) {
     (void)addr;
     int tid = atomic_load_explicit(&g_enc_tid, memory_order_relaxed);
@@ -534,6 +580,7 @@ void vka_enc_sync(void) {
 // The replay thread starts recording cb (after vkBeginCommandBuffer): its calls go through the ring when DM_VK_ENC is on
 void vka_enc_start(VkCommandBuffer cb) {
     vka_enc_sync();
+    g_dir_cb = cb;
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
@@ -543,6 +590,7 @@ void vka_enc_start(VkCommandBuffer cb) {
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made
 void vka_enc_stop(void) {
+    g_dir_cb = VK_NULL_HANDLE;
     if (!atomic_load_explicit(&g_ecb, memory_order_relaxed)) return;
     vka_enc_sync();
     atomic_store(&g_ecb, VK_NULL_HANDLE);
@@ -556,18 +604,21 @@ int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
     return 1;
 }
 // The replay thread goes on in another command buffer (a part of the submission, vka_exec.c chunk) whose reset and begin it queued with vka_enc_call
-void vka_enc_switch(VkCommandBuffer cb) { atomic_store(&g_ecb, cb); flush_pub(); }   // (the part's submit handed over at once)
+void vka_enc_switch(VkCommandBuffer cb) {
+    g_dir_cb = cb;
+    if (atomic_load_explicit(&g_ecb, memory_order_relaxed)) { atomic_store(&g_ecb, cb); flush_pub(); }   // (the part's submit handed over at once)
+}
 // The pace line's view of the encoder: per frame, the time of each kind of call (from the timed sample) and their counts, since the last reading
 void vka_enc_pace(char *b, size_t n, double frames) {
     static uint64_t ln[E_N], lt[E_N], ltn[E_N];
-    enum { G_PUSH, G_DRAW, G_PIPE, G_VTX, G_SETS, G_STATE, G_PASS, G_BAR, G_COPY, G_DISP, G_QRY, G_OWN, G_N };
-    static const char *gn[G_N] = {"push descriptors", "draws", "pipelines", "vertex/index buffers", "sets+constants", "dynamic state", "passes", "barriers", "copies/clears", "dispatches", "queries", "part submits"};
+    enum { G_PUSH, G_DRAW, G_BUNDLE, G_PIPE, G_VTX, G_SETS, G_STATE, G_PASS, G_BAR, G_COPY, G_DISP, G_QRY, G_OWN, G_N };
+    static const char *gn[G_N] = {"push descriptors", "draws", "draw bundles", "pipelines", "vertex/index buffers", "sets+constants", "dynamic state", "passes", "barriers", "copies/clears", "dispatches", "queries", "part submits"};
     double ms[G_N] = {0}, cnt[G_N] = {0};
     uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
     for (int i = 0; i < E_N; i++) {
         uint64_t kn = __atomic_load_n(&g_kn[i], __ATOMIC_RELAXED), kt = __atomic_load_n(&g_kt[i], __ATOMIC_RELAXED), ktn = __atomic_load_n(&g_ktn[i], __ATOMIC_RELAXED);
         uint64_t dn = kn - ln[i], dt = kt - lt[i], dtn = ktn - ltn[i]; ln[i] = kn; lt[i] = kt; ltn[i] = ktn;
-        int g = i == E_vkCmdPushDescriptorSetKHR ? G_PUSH : i == E_vkCmdDraw || i == E_vkCmdDrawIndexed || i == E_vkCmdDrawIndirect || i == E_vkCmdDrawIndexedIndirect || i == E_vkCmdDrawIndirectCount || i == E_vkCmdDrawIndexedIndirectCount || i == E_vkCmdDrawMeshTasksEXT ? G_DRAW
+        int g = i == E_vkCmdPushDescriptorSetKHR ? G_PUSH : i == E_DRAW_BUNDLE ? G_BUNDLE : i == E_vkCmdDraw || i == E_vkCmdDrawIndexed || i == E_vkCmdDrawIndirect || i == E_vkCmdDrawIndexedIndirect || i == E_vkCmdDrawIndirectCount || i == E_vkCmdDrawIndexedIndirectCount || i == E_vkCmdDrawMultiEXT || i == E_vkCmdDrawMultiIndexedEXT || i == E_vkCmdDrawMeshTasksEXT ? G_DRAW
               : i == E_vkCmdBindPipeline ? G_PIPE : i == E_vkCmdBindVertexBuffers2 || i == E_vkCmdBindIndexBuffer || i == E_vkCmdSetVertexInputEXT ? G_VTX
               : i == E_vkCmdBindDescriptorSets || i == E_vkCmdPushConstants ? G_SETS
               : i == E_vkCmdBeginRendering || i == E_vkCmdEndRendering || i == E_vkCmdBeginRenderPass || i == E_vkCmdEndRenderPass || i == E_vkCmdClearAttachments ? G_PASS

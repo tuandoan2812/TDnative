@@ -49,7 +49,7 @@
     X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCmdSetStencilReference) X(vkCmdSetDepthBias) X(vkCmdSetDepthBiasEnable) \
     X(vkCmdSetRasterizerDiscardEnable) X(vkCmdSetPrimitiveRestartEnable) X(vkCmdSetBlendConstants) X(vkCmdSetLineWidth) \
     X(vkCmdPushDescriptorSetKHR) X(vkCmdSetVertexInputEXT) X(vkCmdPushConstants) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT) \
-    X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
+    X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdDrawMultiEXT) X(vkCmdDrawMultiIndexedEXT) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT)   // transform feedback (vka_tf.c); NULL without the extension
 #define VKA_DECL(f) PFN_##f f;
 typedef struct { PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr; VKA_GLOBAL_FNS(VKA_DECL) VKA_INSTANCE_FNS(VKA_DECL) VKA_DEVICE_FNS(VKA_DECL) } vka_fns;
@@ -114,6 +114,7 @@ typedef struct {
     int imageless;   // imagelessFramebuffer (Vulkan 1.2): classic render passes need it (DM_VK_CLASSIC_RP)
     int minmax;      // samplerFilterMinmax (Vulkan 1.2): NVN's min / max sampler reduction (vka_tex.c sampler_of)
     int draw_count;                                 // drawIndirectCount (Vulkan 1.2): an indirect-count multi-draw's count read by the GPU (vka_draw.c vka_mdi_gpu)
+    int multi_draw, draw_params; uint32_t max_multi_draw;   // VK_EXT_multi_draw & shaderDrawParameters (Vulkan 1.1)
     int push_desc, vin_dyn, null_desc, idx8, divisor, logic_op, dual_src, geom, tess, depth_clamp, pexec, fill_lines, depth_bias_clamp, multi_vp, a2c;
     int depth_bounds;   // depthBounds: NVN's depth bounds test (nvnCommandBufferSetDepthBounds, vka_draw.c); without it the bounds are ignored, as before
     int vstores, fstores;   // vertexPipelineStoresAndAtomics, fragmentStoresAndAtomics: texture-use feedback of the pool (vka_tex.c "Texture pool reads") writes from those stages
@@ -524,7 +525,9 @@ typedef struct vka_shader {
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
 #define VKA_INST_KEY_XOR 0x494e5354494e5354ull
+#define VKA_INST_KEY_VS_XOR 0x494e535456534f4eull
 static inline int vka_shader_is_variant(const vka_shader *s) { return s && s->e && s->key != s->e->key; }
+vka_shader *vka_inst_variant_ex(vka_shader *s, uint32_t binding, int pass_out);
 vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding);   // the instanced variant of s for that binding (vka_draw.c), for the prewarm threads; NULL with DM_VK_INSTANCE off
 int vka_shader_variant_key(uint64_t key);   // 1 when a key is no library key but an instanced variant's (an older prewarm list's record), without a red line
 typedef struct { vka_shader *sh[VKA_NSTAGE]; unsigned bad; int uses_layer; } vka_progsh;   // by NVN stage; bad: refused stages or VKA_BAD_MISSING
@@ -555,6 +558,7 @@ uint32_t vka_shader_sg_pin(int stage);              // DMSH_VK_STAGE_*: the subg
 VkShaderModule vka_shader_cs_module(vka_shader *s);  // a compute shader's module: its DMSH_VK_MOD_SHUFFLE_LDS one where the device takes it (vka_shader.c shuffle_plan) and the shader does not run as one-invocation subgroups, else the base
 VkShaderModule vka_shader_spec_module(vka_shader *s, int gl);   // a task / mesh module with its specialization constants folded (GL depth = gl), VK_NULL_HANDLE = not needed
 VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t smask);   // a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot
+VkShaderModule vka_shader_inst_module_ex(vka_shader *s, uint32_t binding, uint32_t loc, int pass_out);
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc);   // an instanced variant of the base module (vka_spv_instance), made each call
 VkShaderModule vka_shader_gs_module(vka_shader *s);   // a geometry shader's module with its memory writes made once per primitive (vka_spv_gs_claim)
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim);   // with the pixel inputs it does not write added (VK_NULL_HANDLE: none to add)
@@ -600,11 +604,28 @@ typedef struct {
     p_tf_bind tf[4];                   // the transform feedback buffers bound (OP_TF_BIND), for vka_tf.c's captures
     int inited;
     uint32_t bind_gen;                 // raised by every state record but a uniform buffer bind (vka_draw.c's instanced runs: a draw that joins without its walk)
+    uint32_t non_vb_gen;               // raised by every state record except OP_BIND_VBUF / OP_BIND_VBUF1 (same_fast Class 1)
+    uint32_t non_vb_ssbo_gen;          // raised by every state record except OP_BIND_VBUF / OP_BIND_VBUF1 / OP_BIND_SSBO (same_fast Class 2)
     uint32_t ubo_dirty[VKA_NSTAGE];    // uniform buffer slots bound since the open run's last draw, a bit per slot
+    uint32_t ssbo_dirty[VKA_NSTAGE];   // storage buffer slots bound since the last draw (same_fast Class 2)
     // Stamps (vka_stamp: unique across every queue's state) of what a state record last changed, so a draw can tell an input it derived from is unchanged without comparing
     // it: the vertex attribute formats and streams, the vertex buffers, each stage's storage buffers, its texture / sampler / image handles, the pushed constants
     uint64_t s_vfmt, s_vbuf, s_ssbo[VKA_NSTAGE], s_tex[VKA_NSTAGE], s_push;
+    uint32_t dyn_dirty;                // VKA_DYN_* bits modified since the last draw emitted dynamic state from this vka_dstate
 } vka_dstate;
+enum {
+    VKA_DYN_VP      = 1u << 0,
+    VKA_DYN_SC      = 1u << 1,
+    VKA_DYN_POLY    = 1u << 2,
+    VKA_DYN_DS      = 1u << 3,
+    VKA_DYN_STENCIL = 1u << 4,
+    VKA_DYN_PO      = 1u << 5,
+    VKA_DYN_DBND    = 1u << 6,
+    VKA_DYN_BC      = 1u << 7,
+    VKA_DYN_RD      = 1u << 8,
+    VKA_DYN_PR      = 1u << 9,
+    VKA_DYN_ALL     = 0x3ffu,
+};
 uint64_t vka_stamp(void);   // a new stamp, never 0 and never given twice
 void vka_dstate_reset(vka_dstate *d);
 int vka_classic_rp(void);   // DM_VK_CLASSIC_RP: the game's passes as VkRenderPasses with imageless framebuffers (vka_draw.c)
@@ -670,6 +691,19 @@ int vka_enc_on(void);
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n);   // fn on the encoder thread in order (1), or 0: encoder off
 void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued reset / begin)
 void vka_enc_stats(char *b, size_t n, double frames);   // the replay statistics' line (empty when unused)
+// Fused SPSC draw record: encodes up to 4 buffer push descriptors + optional VB1 + optional IB + indexed / indirect draw in one ring packet
+enum { VKA_DB_PUSH = 1u << 0, VKA_DB_VB1 = 1u << 1, VKA_DB_IB = 1u << 2, VKA_DB_IDX = 1u << 3, VKA_DB_IND = 1u << 4 };
+typedef struct {
+    uint32_t flags, npush;
+    VkPipelineLayout lay;
+    uint16_t push_bind[4], push_type[4];
+    VkDescriptorBufferInfo push_bi[4];
+    uint32_t vb_slot; VkBuffer vb_buf; VkDeviceSize vb_off, vb_sz;
+    VkBuffer ib_buf; VkDeviceSize ib_off; VkIndexType ib_type;
+    uint32_t count, inst, first_idx, first_inst; int32_t vtx_off;
+    VkBuffer ind_buf; VkDeviceSize ind_off; uint32_t ind_n, ind_stride;
+} vka_dbundle;
+void vka_enc_draw_bundle(VkCommandBuffer cb, const vka_dbundle *b);
 int vka_nan_split(vka_img *const *ims, int n);
 int vka_nan_probe(uint64_t fs);
 void vka_nan_inputs(VkCommandBuffer cb, vka_img *const *ims, const int *binds, const int *tids, int n, uint64_t stats);   // stats: DM_VK_TEX_STATS's fragment shader (level 0 scanned, every input logged), 0 = NaN scan

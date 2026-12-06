@@ -526,12 +526,12 @@ static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, co
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(L, e, m, key, why, err, errn, NULL); }
 // An instanced variant (vka_draw.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
 // library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
-VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
+VkShaderModule vka_shader_inst_module_ex(vka_shader *s, uint32_t binding, uint32_t loc, int pass_out) {
     char err[256]; const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
     if (!w) return VK_NULL_HANDLE;
     prep_words(s->e, s->key, &w, &nb);
-    size_t on = 0; uint32_t *o = vka_spv_instance(w, nb / 4, binding, loc, &on, err, sizeof err);
+    size_t on = 0; uint32_t *o = vka_spv_instance_ex(w, nb / 4, binding, loc, pass_out, &on, err, sizeof err);
     free(w);
     if (!o) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VLOG("instanced runs: shader %016llx (binding %u) takes no variant: %s", (unsigned long long)s->key, binding, err); return VK_NULL_HANDLE; }
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -540,6 +540,7 @@ VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t 
     if (r) { VRED("instanced runs: variant of %016llx (binding %u): vkCreateShaderModule %d", (unsigned long long)s->key, binding, r); return VK_NULL_HANDLE; }
     return mod;
 }
+VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) { return vka_shader_inst_module_ex(s, binding, loc, 1); }
 // A pixel shader drawn behind another mesh module than its own (vka_draw.c mesh_cut's depth draw): its base module with the inputs moved or made constant by map
 // (vka_spv_input_remap), as a shader of its own (another key, so neither the pipeline table nor the prewarm list takes it for the library's shader). Made once per
 // (shader, map); NULL when the rewrite refuses it (logged)
@@ -918,7 +919,7 @@ static vka_shader *layer_make(const vka_shlib *LY, uint64_t key) {
 // A shader of the game's library by key, the library loaded if it is not yet (the prewarm threads, vka_pso.c); NULL = no library, not in it, or refused
 int vka_shader_variant_key(uint64_t key) {
     int ok = lib_ready();
-    return ok && !vka_shlib_find(&g_lib, key) && vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_XOR);
+    return ok && !vka_shlib_find(&g_lib, key) && (vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_XOR) || vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_VS_XOR));
 }
 vka_shader *vka_shader_by_key(uint64_t key) {
     int ok = lib_ready();

@@ -74,23 +74,24 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
         unsigned cnt = b->count ? b->count : 1;
         for (unsigned k = 0; k < cnt; k++) {
             if (n >= max) return refuse(why, whyn, "more than %d descriptors", max);
-            vka_res r = {.desc = b->desc, .flags = b->flags, .dim = b->dim, .binding = b->binding, .elem = (uint16_t)k, .kind = b->kind};
+            vka_res *r = &out[n++];
+            *r = (vka_res){.what = VKA_R_NULL, .desc = b->desc, .flags = b->flags, .dim = b->dim, .binding = b->binding, .elem = (uint16_t)k, .kind = b->kind};
             int reg = b->reg;
             int noslot = (b->flags & DMSH_VK_BF_NOSLOT) || reg < 0;
             switch (b->kind) {
             case DMSH_VK_KIND_CBUF:
-                if (!noslot && reg < 16 && s->ubo[st][reg].addr) { r.what = VKA_R_BUF; r.addr = s->ubo[st][reg].addr; r.size = s->ubo[st][reg].size; }
+                if (!noslot && reg < 16 && s->ubo[st][reg].addr) { r->what = VKA_R_BUF; r->addr = s->ubo[st][reg].addr; r->size = s->ubo[st][reg].size; }
                 break;
-            case DMSH_VK_KIND_C1: r.what = VKA_R_C1; break;
-            case DMSH_VK_KIND_SUPPORT: r.what = VKA_R_SUPPORT; break;
-            case DMSH_VK_KIND_DRVCB: r.what = VKA_R_DRV; r.bank = (int16_t)reg; break;
+            case DMSH_VK_KIND_C1: r->what = VKA_R_C1; break;
+            case DMSH_VK_KIND_SUPPORT: r->what = VKA_R_SUPPORT; break;
+            case DMSH_VK_KIND_DRVCB: r->what = VKA_R_DRV; r->bank = (int16_t)reg; break;
             case DMSH_VK_KIND_SBUF: case DMSH_VK_KIND_UBO_PTR: {
                 const vka_range *u = noslot || reg >= 16 ? NULL : b->kind == DMSH_VK_KIND_SBUF ? &s->ssbo[st][reg] : &s->ubo[st][reg];
-                if (u && u->addr) { r.what = VKA_R_BUF; r.addr = u->addr; r.size = u->size; }
+                if (u && u->addr) { r->what = VKA_R_BUF; r->addr = u->addr; r->size = u->size; }
                 break; }
             case DMSH_VK_KIND_SBUF_UBO: {
                 uint64_t a = noslot ? 0 : ubo_word(s, st, reg, b->off, 8, rd, ctx);
-                if (a) { r.what = VKA_R_BUF; r.addr = a; r.size = 0; }   // the size is not known: to the end of the chunk
+                if (a) { r->what = VKA_R_BUF; r->addr = a; r->size = 0; }   // the size is not known: to the end of the chunk
                 break; }
             case DMSH_VK_KIND_TEX: case DMSH_VK_KIND_TEX_UBO: case DMSH_VK_KIND_TEX_C2A: {
                 int tid = b->kind == DMSH_VK_KIND_TEX_UBO ? (noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx)))
@@ -104,42 +105,41 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
                     uint32_t h = (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx) | (uint32_t)ubo_word(s, st, b->sreg, b->soff + ubo_elem(b, k), 4, rd, ctx);
                     tid = ubo_tex_id(s, h); sid = ubo_samp_id(s, h);
                 }
-                if (tid) { r.what = VKA_R_TEX; r.tid = tid; r.sid = sid; }
+                if (tid) { r->what = VKA_R_TEX; r->tid = tid; r->sid = sid; }
                 break; }
             case DMSH_VK_KIND_TBUF: {
                 int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)vka_tex_slot(s, st, (unsigned)reg));
-                if (tid) { r.what = VKA_R_TBUF; r.tid = tid; }
+                if (tid) { r->what = VKA_R_TBUF; r->tid = tid; }
                 break; }
             case DMSH_VK_KIND_IMG: {
                 int tid = noslot || reg >= 32 ? 0 : ubo_tex_id(s, (uint32_t)s->img[st][reg]);
-                if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
+                if (tid) { r->what = VKA_R_IMG; r->tid = tid; }
                 break; }
             case DMSH_VK_KIND_TBUF_UBO: {   // a buffer texture's handle in the game's uniform buffer, read as a texel buffer (vk_android_spv.py row_fetch_buffers; vka_tbuf.c)
                 int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx));
-                if (tid) { r.what = VKA_R_TBUF; r.tid = tid; }
+                if (tid) { r->what = VKA_R_TBUF; r->tid = tid; }
                 break; }
             case DMSH_VK_KIND_IMG_UBO: {   // the image handle the game keeps in its uniform buffer (Unreal Engine 5 on the Switch 2: c[3]), read at bind time as tex_ubo's
                 int tid = noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx));
-                if (tid) { r.what = VKA_R_IMG; r.tid = tid; }
+                if (tid) { r->what = VKA_R_IMG; r->tid = tid; }
                 break; }
             case DMSH_VK_KIND_SAMP: case DMSH_VK_KIND_SAMP_TEX: case DMSH_VK_KIND_SAMP_ID: case DMSH_VK_KIND_SAMP_UBO: case DMSH_VK_KIND_SAMP_C2A: {
                 dmsh_vk_bind sb = *b; sb.skind = b->kind; sb.sreg = b->reg; sb.soff = b->kind == DMSH_VK_KIND_SAMP_C2A ? b->soff : b->off;   // a sampler on its own: its own fields name it
                 int sid = noslot && b->kind != DMSH_VK_KIND_SAMP_C2A ? 0 : samp_of(s, st, &sb, k, rd, ctx);
-                if (sid) { r.what = VKA_R_TEX; r.sid = sid; }
+                if (sid) { r->what = VKA_R_TEX; r->sid = sid; }
                 break; }
-            case DMSH_VK_KIND_GMEM_MAP: r.what = VKA_R_GMEM_MAP; break;
-            case DMSH_VK_KIND_GMEM_LOG: r.what = VKA_R_GMEM_LOG; break;
+            case DMSH_VK_KIND_GMEM_MAP: r->what = VKA_R_GMEM_MAP; break;
+            case DMSH_VK_KIND_GMEM_LOG: r->what = VKA_R_GMEM_LOG; break;
             case DMSH_VK_KIND_SHARED_SPILL:
                 if (!b->bytes || b->bytes % 4) return refuse(why, whyn, "binding %u: shared memory spill of %u bytes a slice", b->binding, b->bytes);
-                r.what = VKA_R_SHARED_SPILL; r.size = b->bytes; break;
+                r->what = VKA_R_SHARED_SPILL; r->size = b->bytes; break;
             default: return refuse(why, whyn, "binding %u: kind %u", b->binding, b->kind);
             }
-            if (r.what == VKA_R_BUF && r.desc == 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */) {
-                if (ssbo_align) { uint64_t d = r.addr & (ssbo_align - 1); r.addr -= d; if (r.size) r.size += d; }   // the shader adds the difference back
-                else if (dev_align && (r.addr & (dev_align - 1)))
-                    return refuse(why, whyn, "storage buffer (binding %u, slot %d) at %#llx is not %llu-byte aligned (a library built before ssbo_align)", b->binding, reg, (unsigned long long)r.addr, (unsigned long long)dev_align);
+            if (r->what == VKA_R_BUF && r->desc == 7 /* VK_DESCRIPTOR_TYPE_STORAGE_BUFFER */) {
+                if (ssbo_align) { uint64_t d = r->addr & (ssbo_align - 1); r->addr -= d; if (r->size) r->size += d; }   // the shader adds the difference back
+                else if (dev_align && (r->addr & (dev_align - 1)))
+                    return refuse(why, whyn, "storage buffer (binding %u, slot %d) at %#llx is not %llu-byte aligned (a library built before ssbo_align)", b->binding, reg, (unsigned long long)r->addr, (unsigned long long)dev_align);
             }
-            out[n++] = r;
         }
     }
     return n;

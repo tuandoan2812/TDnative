@@ -1397,7 +1397,10 @@ static void pw_run_record(size_t off, int order, int me) {
     vka_layout lay;
     if (!bad && !vka_layout_of(sh, r.kind == VKA_PW_CS, &lay)) bad = 1;
     int skip = 0;   // an instanced run's pipeline with instancing off: not made, kept in the list
-    for (int s = 0; s < 2 && !bad && !skip && r.kind == VKA_PW_GFX; s++) if (r.inst[s] && !(sh[s] = vka_inst_variant(sh[s], sh[s]->e->stage * DMSH_VK_STAGE_BINDINGS + r.inst[s] - 1u))) skip = 1;
+    for (int s = 0; s < 2 && !bad && !skip && r.kind == VKA_PW_GFX; s++) if (r.inst[s]) {
+        int po = (s == 0) ? (r.inst[1] != 0) : 0;
+        if (!(sh[s] = vka_inst_variant_ex(sh[s], sh[s]->e->stage * DMSH_VK_STAGE_BINDINGS + r.inst[s] - 1u, po))) skip = 1;
+    }
     if (skip) return;
     int tok = -1; uint64_t key = 0;
     if (!bad) {   // through the gate after the frame's compiles (gate_enter), then held while another build of this shader runs (gate_hold)
@@ -1970,20 +1973,31 @@ static inline VkPipeline gval_use(gval *g) {
     return p;
 }
 VkPipeline vka_gfx_pipeline_wait(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int wait_why) {
-    static gkey_full fk, last; static gval *last_g;
+    static gkey_full fk;
+    static gkey_full last[8]; static gval *last_g[8]; static uint64_t last_h[8]; static size_t last_len[8]; static int last_pos, last_hit;
     prep_wait();   // (the boot hold: one atomic load when it is not running)
-    // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with the
-    // previous draw's key (draws in a row often share their pipeline). The entry's pipeline is read at each draw: the optimized one replaces a linked one in place
+    // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with recent draws' keys
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
+    size_t klen = len - offsetof(gkey_full, k);
+    for (int step = 0; step < 8; step++) {
+        int i = (last_hit + step) & 7;
+        gval *cg = last_g[i];
+        if (cg && !__atomic_load_n(&cg->evicted, __ATOMIC_ACQUIRE) && last_len[i] == len && last[i].layout == lay->layout
+            && !memcmp(last[i].sh, sh, sizeof fk.sh) && !memcmp(&last[i].k, k, klen)) {
+            last_hit = i;
+            if (!(__atomic_load_n(&cg->busy, __ATOMIC_ACQUIRE) &&
+                  (gfx_must_wait(wait_why) || (wait_why && !__atomic_load_n(&cg->waited, __ATOMIC_ACQUIRE)))))
+                return gval_use(cg);
+            break;
+        }
+    }
     memset(&fk, 0, len);   // (the rest stays zero: vin_static is the device's, the same for every key)
-    memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
-    if (last_g && !__atomic_load_n(&last_g->evicted, __ATOMIC_ACQUIRE) && !memcmp(&fk, &last, len) &&
-        !(__atomic_load_n(&last_g->busy, __ATOMIC_ACQUIRE) &&
-          (gfx_must_wait(wait_why) || (wait_why && !__atomic_load_n(&last_g->waited, __ATOMIC_ACQUIRE)))))
-        return gval_use(last_g);
+    memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, klen);
+    uint64_t h = fnv(&fk, len, 1469598103934665603ull);
     int made;
-    gval *g = gfx_obtain(&fk, fnv(&fk, len, 1469598103934665603ull), len, sh, lay, k, 0, wait_why, &made);
-    memcpy(&last, &fk, len); last_g = g;
+    gval *g = gfx_obtain(&fk, h, len, sh, lay, k, 0, wait_why, &made);
+    int slot = last_pos; last_pos = (last_pos + 1) & 7;
+    memcpy(&last[slot], &fk, len); last_len[slot] = len; last_h[slot] = h; last_g[slot] = g; last_hit = slot;
     return gval_use(g);
 }
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) { return vka_gfx_pipeline_wait(sh, lay, k, 0); }

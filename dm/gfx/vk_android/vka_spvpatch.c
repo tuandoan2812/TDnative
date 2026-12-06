@@ -241,13 +241,13 @@ fail:
 // atomic is put under that condition (its block split around it); the other runs see an atomic's result as the memory's value (a compare-exchange its comparator, so a
 // compare-exchange loop ends). What the shader emits is left alone: every run emits as before. Returns the count of memory writes (0: nothing to do, *out NULL), -1 with err
 // on failure; with out and a count above 0, the rewritten module (malloc'd, *out_nw words)
-enum { OpUndef = 1, OpExecutionMode = 16, OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypeForwardPointer = 39,
-       OpFunctionEnd = 56, OpFunctionParameter = 55, OpImageTexelPointer = 60, OpStore = 62, OpCopyMemory = 63, OpCopyMemorySized = 64, OpPtrAccessChain = 67,
-       OpInBoundsPtrAccessChain = 70, OpImageWrite = 99, OpConvertUToPtr = 120, OpIEqual = 170, OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248,
-       OpBranch = 249, OpBranchConditional = 250, OpSwitch = 251, OpKill = 252, OpReturn = 253, OpReturnValue = 254, OpUnreachable = 255, OpTerminateInvocation = 4416,
+enum { OpUndef = 1, OpExecutionMode = 16, GS_OpTypeVoid = 19, OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypeForwardPointer = 39,
+       OpFunctionEnd = 56, OpFunctionParameter = 55, GS_OpFunctionCall = 57, OpImageTexelPointer = 60, OpStore = 62, OpCopyMemory = 63, OpCopyMemorySized = 64, OpPtrAccessChain = 67,
+       OpInBoundsPtrAccessChain = 70, OpImageWrite = 99, OpConvertUToPtr = 120, OpIEqual = 170, GS_OpEmitVertex = 218, GS_OpEndPrimitive = 219, GS_OpEmitStreamVertex = 220, GS_OpEndStreamPrimitive = 221,
+       OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250, OpSwitch = 251, OpKill = 252, OpReturn = 253, OpReturnValue = 254, OpUnreachable = 255, OpTerminateInvocation = 4416,
        OpAtomicStore = 228, OpAtomicExchange = 229, OpAtomicCompareExchange = 230, OpAtomicCompareExchangeWeak = 231, OpAtomicXor = 242,
        OpAtomicFMinEXT = 5614, OpAtomicFMaxEXT = 5615, OpAtomicFAddEXT = 6035, OpDecorationGroup = 73, OpGroupDecorate = 74, OpGroupMemberDecorate = 75 };
-enum { SCUniform = 2, SCPrivate = 6, SCImage = 11, SCStorageBuffer = 12, SCPhysicalStorageBuffer = 5349, DecBufferBlock = 3, DecArrayStride = 6, DecOffset = 35,
+enum { SCUniform = 2, GS_SCOutput = 3, SCPrivate = 6, SCFunction = 7, SCImage = 11, SCStorageBuffer = 12, SCPhysicalStorageBuffer = 5349, DecBufferBlock = 3, DecArrayStride = 6, DecOffset = 35,
        DecBinding = 33, DecDescriptorSet = 34, BIPrimitiveId = 7 };
 static int sc_mem(uint32_t sc) { return sc == SCUniform || sc == SCImage || sc == SCStorageBuffer || sc == SCPhysicalStorageBuffer; }
 static int is_term(uint32_t op) { return op == OpBranch || op == OpBranchConditional || op == OpSwitch || op == OpKill || op == OpReturn || op == OpReturnValue || op == OpUnreachable || op == OpTerminateInvocation; }
@@ -261,8 +261,9 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
     // guard variable (every global it uses); before, a BufferBlock in the Uniform class
     const int v14 = w[1] >= 0x10400; const uint32_t scb = v14 ? SCStorageBuffer : SCUniform, blk = v14 ? 2u /* Block */ : DecBufferBlock;
     uint32_t *psc = calloc(bound, 4), *ty = calloc(bound, 4);   // psc[pointer type]: storage class + 1; ty[id]: the type of a pointer-valued id
-    if (!psc || !ty) FAIL("out of memory");
-    uint32_t t_bool = 0, t_u32 = 0, t_i32 = 0, p_in_i32 = 0, p_priv_bool = 0, p_uni_u32 = 0, main_fn = 0, prim_var = 0;
+    uint8_t *safe_helper = calloc(bound, 1);                    // void helper functions with memory writes and no output/private writes (early return when claim lost)
+    if (!psc || !ty || !safe_helper) FAIL("out of memory");
+    uint32_t t_bool = 0, t_u32 = 0, t_i32 = 0, t_void = 0, p_in_i32 = 0, p_priv_u32 = 0, p_uni_u32 = 0, main_fn = 0, prim_var = 0;
     size_t first_fn = nw, first_annot = nw, ep_at = nw;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
@@ -270,12 +271,13 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
         if ((op == OpTypePointer || op == OpTypeForwardPointer) && len >= 3 && w[i + 1] < bound) psc[w[i + 1]] = w[i + 2] + 1;
         if (op == OpTypePointer && len >= 4) {
             if (w[i + 2] == SCInput && w[i + 3] && w[i + 3] == t_i32) p_in_i32 = w[i + 1];
-            if (w[i + 2] == SCPrivate && w[i + 3] && w[i + 3] == t_bool) p_priv_bool = w[i + 1];
+            if (w[i + 2] == SCPrivate && w[i + 3] && w[i + 3] == t_u32) p_priv_u32 = w[i + 1];
             if (w[i + 2] == scb && w[i + 3] && w[i + 3] == t_u32) p_uni_u32 = w[i + 1];
         }
         else if ((op == OpVariable || op == OpAccessChain || op == OpInBoundsAccessChain || op == OpPtrAccessChain || op == OpInBoundsPtrAccessChain || op == OpConvertUToPtr ||
                   op == OpBitcast || op == OpCopyObject || op == OpImageTexelPointer || op == OpFunctionParameter) && len >= 3 && w[i + 2] < bound) ty[w[i + 2]] = w[i + 1];
-        if (op == OpTypeBool) t_bool = w[i + 1];
+        if (op == GS_OpTypeVoid) t_void = w[i + 1];
+        else if (op == OpTypeBool) t_bool = w[i + 1];
         else if (op == OpTypeInt && len >= 4 && w[i + 2] == 32) { if (w[i + 3]) t_i32 = w[i + 1]; else t_u32 = w[i + 1]; }
         else if (op == OpEntryPoint && len >= 3) { if (main_fn) FAIL("more than one entry point"); main_fn = w[i + 2]; ep_at = i; }
         else if (op == OpDecorate && len >= 4 && w[i + 2] == DecBuiltIn && w[i + 3] == BIPrimitiveId) prim_var = w[i + 1];
@@ -287,14 +289,39 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
     if (!main_fn || first_fn == nw || !t_u32) FAIL("no entry point, function or 32-bit unsigned type");
     if (first_annot > first_fn) first_annot = first_fn;
     if (prim_var && (!p_in_i32 || ty[prim_var] != p_in_i32)) FAIL("a PrimitiveId input that is not a 32-bit int");
-    // New ids: types missing, the claim buffer's types and variable, the constants, the guard variable
+    #define SC(id) ((id) < bound && ty[id] < bound && psc[ty[id]] ? psc[ty[id]] - 1 : 0u)
+    {   // Detect void helper functions that perform memory writes without Output/Private/emit/calls so losing runs can OpReturn early.
+        uint32_t cur_fn = 0; int fn_ok = 0, fn_wr = 0, fn_blk = 0;
+        for (size_t i = first_fn; i < nw;) {
+            uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+            if (op == OpFunction && len >= 5) {
+                cur_fn = in[2]; fn_ok = (cur_fn != main_fn && t_void && in[1] == t_void); fn_wr = 0; fn_blk = 0;
+            } else if (op == OpFunctionEnd) {
+                if (fn_ok && fn_wr && cur_fn < bound) safe_helper[cur_fn] = 1;
+                cur_fn = 0; fn_ok = 0;
+            } else if (fn_ok) {
+                if (op == OpFunctionParameter && len >= 3 && in[1] < bound && psc[in[1]]) fn_ok = 0;
+                else if (op == OpLabel) fn_blk++;
+                else if (op == OpLoopMerge && fn_blk == 1) fn_ok = 0;
+                else if (op == GS_OpEmitVertex || op == GS_OpEndPrimitive || op == GS_OpEmitStreamVertex || op == GS_OpEndStreamPrimitive || op == GS_OpFunctionCall) fn_ok = 0;
+                else if ((op == OpStore || op == OpCopyMemory || op == OpCopyMemorySized || op == OpAtomicStore) && len >= 2) {
+                    uint32_t sc = SC(in[1]); if (sc_mem(sc)) fn_wr = 1; else if (sc != SCFunction) fn_ok = 0;
+                } else if (op == OpImageWrite) fn_wr = 1;
+                else if (((op >= OpAtomicExchange && op <= OpAtomicXor) || op == OpAtomicFMinEXT || op == OpAtomicFMaxEXT || op == OpAtomicFAddEXT) && len >= 4) {
+                    uint32_t sc = SC(in[3]); if (sc_mem(sc)) fn_wr = 1; else fn_ok = 0;
+                }
+            }
+            i += len;
+        }
+    }
+    // New ids: types missing, the claim buffer's types and variable, constants (0, 1, 2), and uint guard variable gvar (0 untested, 1 won, 2 lost)
     uint32_t mk_bool = t_bool ? 0 : nb++, mk_i32 = t_i32 ? 0 : nb++; if (!t_bool) t_bool = mk_bool; if (!t_i32) t_i32 = mk_i32;
-    uint32_t mk_pin = p_in_i32 && !mk_i32 ? 0 : nb++, mk_ppb = p_priv_bool && !mk_bool ? 0 : nb++, mk_pu = p_uni_u32 ? 0 : nb++;
-    if (mk_pin) p_in_i32 = mk_pin; if (mk_ppb) p_priv_bool = mk_ppb; if (mk_pu) p_uni_u32 = mk_pu;
+    uint32_t mk_pin = p_in_i32 && !mk_i32 ? 0 : nb++, mk_ppu = p_priv_u32 ? 0 : nb++, mk_pu = p_uni_u32 ? 0 : nb++;
+    if (mk_pin) p_in_i32 = mk_pin; if (mk_ppu) p_priv_u32 = mk_ppu; if (mk_pu) p_uni_u32 = mk_pu;
     uint32_t mk_prim = prim_var ? 0 : nb++; if (!prim_var) prim_var = mk_prim;
-    uint32_t rta = nb++, st = nb++, pst = nb++, cvar = nb++, c0 = nb++, c1 = nb++, gvar = nb++;
+    uint32_t rta = nb++, st = nb++, pst = nb++, cvar = nb++, c0 = nb++, c1 = nb++, c2 = nb++, gvar = nb++;
     if (!put_n(o, w, 5)) FAIL("out of memory");
-    uint32_t cur = 0, cur_orig = 0; int in_fn = 0, in_main_entry = 0;
+    uint32_t cur = 0, cur_orig = 0; int in_fn = 0, in_main_entry = 0, in_helper_entry = 0;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
         if (i == ep_at) {   // the PrimitiveId input joins the interface, and from 1.4 the claim buffer and the guard
@@ -312,30 +339,40 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
             if (mk_bool) { uint32_t x[] = {2u << 16 | OpTypeBool, mk_bool}; if (!put_n(o, x, 2)) FAIL("out of memory"); }
             if (mk_i32) { uint32_t x[] = {4u << 16 | OpTypeInt, mk_i32, 32, 1}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_pin) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_pin, SCInput, t_i32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
-            if (mk_ppb) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_ppb, SCPrivate, t_bool}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
+            if (mk_ppu) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_ppu, SCPrivate, t_u32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_pu) { uint32_t x[] = {4u << 16 | OpTypePointer, mk_pu, scb, t_u32}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             if (mk_prim) { uint32_t x[] = {4u << 16 | OpVariable, p_in_i32, mk_prim, SCInput}; if (!put_n(o, x, 4)) FAIL("out of memory"); }
             uint32_t x[] = {3u << 16 | OpTypeRuntimeArray, rta, t_u32, 3u << 16 | OpTypeStruct, st, rta, 4u << 16 | OpTypePointer, pst, scb, st,
                             4u << 16 | OpVariable, pst, cvar, scb, 4u << 16 | OpConstant, t_u32, c0, 0, 4u << 16 | OpConstant, t_u32, c1, 1,
-                            4u << 16 | OpVariable, p_priv_bool, gvar, SCPrivate};
+                            4u << 16 | OpConstant, t_u32, c2, 2, 4u << 16 | OpVariable, p_priv_u32, gvar, SCPrivate};
             if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
         }
-        if (op == OpFunction) { in_fn = 1; in_main_entry = w[i + 2] == main_fn ? 1 : 0; }
-        else if (op == OpFunctionEnd) in_fn = 0;
+        if (op == OpFunction) {
+            in_fn = 1; cur = cur_orig = 0;
+            in_main_entry = (len >= 3 && w[i + 2] == main_fn) ? 1 : 0;
+            in_helper_entry = (!in_main_entry && len >= 3 && w[i + 2] < bound && safe_helper[w[i + 2]]) ? 1 : 0;
+        }
+        else if (op == OpFunctionEnd) { in_fn = 0; cur = cur_orig = 0; in_main_entry = 0; in_helper_entry = 0; }
         if (op == OpLabel) { cur = cur_orig = w[i + 1]; if (!put_n(o, in, len)) FAIL("out of memory"); i += len; continue; }
-        if (in_main_entry == 1 && op != OpVariable && cur) {   // the claim, after the entry block's variables
-            uint32_t pid = nb++, ptr = nb++, old = nb++, first = nb++;
-            uint32_t x[] = {4u << 16 | OpLoad, t_i32, pid, prim_var, 6u << 16 | OpAccessChain, p_uni_u32, ptr, cvar, c0, pid,
-                            7u << 16 | OpAtomicExchange, t_u32, old, ptr, c1, c0, c1, 5u << 16 | OpIEqual, t_bool, first, old, c0, 3u << 16 | OpStore, gvar, first};
+        if (in_main_entry == 1 && op != OpVariable && op != OpFunctionParameter && cur) {   // lazy init at main entry: culled triangles do 0 global atomics
+            uint32_t x[] = {3u << 16 | OpStore, gvar, c0};
             if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
             in_main_entry = 2;
+        }
+        if (in_helper_entry == 1 && op != OpVariable && op != OpFunctionParameter && cur) {   // safe void helper: skip address math + OpLoad CAS loops when claim already lost
+            uint32_t gv_h = nb++, is2 = nb++, lb_ret = nb++, lb_cont = nb++;
+            uint32_t x[] = {4u << 16 | OpLoad, t_u32, gv_h, gvar, 5u << 16 | OpIEqual, t_bool, is2, gv_h, c2,
+                            3u << 16 | OpSelectionMerge, lb_cont, 0, 4u << 16 | OpBranchConditional, is2, lb_ret, lb_cont,
+                            2u << 16 | OpLabel, lb_ret, 1u << 16 | OpReturn, 2u << 16 | OpLabel, lb_cont};
+            if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
+            cur = lb_cont; if (rec && cur_orig < bound) rec[cur_orig] = lb_cont;
+            in_helper_entry = 2;
         }
         if (op == OpPhi && last) {   // a parent block that was split ends in its last piece
             if (!put_n(o, in, 3)) FAIL("out of memory");
             for (uint32_t k = 3; k + 1 < len; k += 2) { uint32_t par = in[k + 1]; if (!put(o, in[k]) || !put(o, par < bound && last[par] ? last[par] : par)) FAIL("out of memory"); }
             i += len; continue;
         }
-        #define SC(id) ((id) < bound && ty[id] < bound && psc[ty[id]] ? psc[ty[id]] - 1 : 0u)
         int drop = 0, atomic = 0;
         if (in_fn && (op == OpStore || op == OpCopyMemory || op == OpCopyMemorySized || op == OpAtomicStore) && len >= 2 && sc_mem(SC(in[1]))) drop = 1;
         else if (in_fn && op == OpImageWrite) drop = 1;
@@ -343,33 +380,63 @@ static int claim_pass(const uint32_t *w, size_t nw, uint32_t binding, const uint
         if (drop || atomic) {
             (*found)++;
             for (size_t j = i; j < nw;) { uint32_t oj = w[j] & 0xffff; if (oj == OpLoopMerge) FAIL("a memory write in a loop header block"); if (is_term(oj)) break; j += w[j] >> 16; }
-            uint32_t g = nb++, a = nb++, l = nb++, fb = 0;
-            if (atomic) {
-                uint32_t sc = SC(in[3]);
-                if ((op == OpAtomicCompareExchange || op == OpAtomicCompareExchangeWeak) && len >= 9) fb = in[8];
-                else { fb = nb++;
-                    if (sc == SCImage) { uint32_t x[] = {3u << 16 | OpUndef, in[1], fb}; if (!put_n(o, x, 3)) FAIL("out of memory"); }
-                    else if (sc == SCPhysicalStorageBuffer) { uint32_t x[] = {6u << 16 | OpLoad, in[1], fb, in[3], 2, 4}; if (!put_n(o, x, 6)) FAIL("out of memory"); }   // Aligned 4
-                    else { uint32_t x[] = {4u << 16 | OpLoad, in[1], fb, in[3]}; if (!put_n(o, x, 4)) FAIL("out of memory"); } }
+            uint32_t gv0 = nb++, is0 = nb++, lc = nb++, lm = nb++, pid = nb++, ptr = nb++, old = nb++, won0 = nb++, st_new = nb++, gv1 = nb++;
+            uint32_t lazy[] = {
+                4u << 16 | OpLoad, t_u32, gv0, gvar, 5u << 16 | OpIEqual, t_bool, is0, gv0, c0,
+                3u << 16 | OpSelectionMerge, lm, 0, 4u << 16 | OpBranchConditional, is0, lc, lm,
+                2u << 16 | OpLabel, lc,
+                4u << 16 | OpLoad, t_i32, pid, prim_var, 6u << 16 | OpAccessChain, p_uni_u32, ptr, cvar, c0, pid,
+                7u << 16 | OpAtomicExchange, t_u32, old, ptr, c1, c0, c1, 5u << 16 | OpIEqual, t_bool, won0, old, c0,
+                6u << 16 | OpSelect, t_u32, st_new, won0, c1, c2, 3u << 16 | OpStore, gvar, st_new, 2u << 16 | OpBranch, lm,
+                2u << 16 | OpLabel, lm, 7u << 16 | OpPhi, t_u32, gv1, st_new, lc, gv0, cur
+            };
+            if (!put_n(o, lazy, sizeof lazy / 4)) FAIL("out of memory");
+            uint32_t is1 = nb++, a = nb++, l = nb++;
+            uint32_t cmp[] = {5u << 16 | OpIEqual, t_bool, is1, gv1, c1};
+            if (!put_n(o, cmp, sizeof cmp / 4)) FAIL("out of memory");
+            if (drop) {
+                uint32_t x[] = {3u << 16 | OpSelectionMerge, l, 0, 4u << 16 | OpBranchConditional, is1, a, l, 2u << 16 | OpLabel, a};
+                if (!put_n(o, x, sizeof x / 4) || !put_n(o, in, len)) FAIL("out of memory");
+                uint32_t y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l};
+                if (!put_n(o, y, 4)) FAIL("out of memory");
+            } else {
+                uint32_t r = in[2], sc = SC(in[3]);
+                if ((op == OpAtomicCompareExchange || op == OpAtomicCompareExchangeWeak) && len >= 9) {
+                    uint32_t fb = in[8], ra = nb++;
+                    uint32_t x[] = {3u << 16 | OpSelectionMerge, l, 0, 4u << 16 | OpBranchConditional, is1, a, l, 2u << 16 | OpLabel, a};
+                    if (!put_n(o, x, sizeof x / 4) || !put(o, in[0]) || !put(o, in[1]) || !put(o, ra) || !put_n(o, in + 3, len - 3)) FAIL("out of memory");
+                    uint32_t y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l, 7u << 16 | OpPhi, in[1], r, ra, a, fb, lm};
+                    if (!put_n(o, y, sizeof y / 4)) FAIL("out of memory");
+                } else if (sc == SCImage) {
+                    uint32_t fb = nb++, ra = nb++;
+                    uint32_t x[] = {3u << 16 | OpUndef, in[1], fb, 3u << 16 | OpSelectionMerge, l, 0, 4u << 16 | OpBranchConditional, is1, a, l, 2u << 16 | OpLabel, a};
+                    if (!put_n(o, x, sizeof x / 4) || !put(o, in[0]) || !put(o, in[1]) || !put(o, ra) || !put_n(o, in + 3, len - 3)) FAIL("out of memory");
+                    uint32_t y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l, 7u << 16 | OpPhi, in[1], r, ra, a, fb, lm};
+                    if (!put_n(o, y, sizeof y / 4)) FAIL("out of memory");
+                } else {   // Losing runs only read fallback OpLoad inside the else-branch, eliminating wasted global loads on winning runs
+                    uint32_t b = nb++, ra = nb++, fb = nb++;
+                    uint32_t x[] = {3u << 16 | OpSelectionMerge, l, 0, 4u << 16 | OpBranchConditional, is1, a, b, 2u << 16 | OpLabel, a};
+                    if (!put_n(o, x, sizeof x / 4) || !put(o, in[0]) || !put(o, in[1]) || !put(o, ra) || !put_n(o, in + 3, len - 3)) FAIL("out of memory");
+                    uint32_t y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, b};
+                    if (!put_n(o, y, sizeof y / 4)) FAIL("out of memory");
+                    if (sc == SCPhysicalStorageBuffer) { uint32_t ld[] = {6u << 16 | OpLoad, in[1], fb, in[3], 2, 4}; if (!put_n(o, ld, 6)) FAIL("out of memory"); }
+                    else { uint32_t ld[] = {4u << 16 | OpLoad, in[1], fb, in[3]}; if (!put_n(o, ld, 4)) FAIL("out of memory"); }
+                    uint32_t z[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l, 7u << 16 | OpPhi, in[1], r, ra, a, fb, b};
+                    if (!put_n(o, z, sizeof z / 4)) FAIL("out of memory");
+                }
             }
-            uint32_t x[] = {4u << 16 | OpLoad, t_bool, g, gvar, 3u << 16 | OpSelectionMerge, l, 0, 4u << 16 | OpBranchConditional, g, a, l, 2u << 16 | OpLabel, a};
-            if (!put_n(o, x, sizeof x / 4)) FAIL("out of memory");
-            if (atomic) { uint32_t r = in[2]; if (!put(o, in[0]) || !put(o, in[1]) || !put(o, nb) || !put_n(o, in + 3, len - 3)) FAIL("out of memory");
-                uint32_t ra = nb++, y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l, 7u << 16 | OpPhi, in[1], r, ra, a, fb, cur};
-                if (!put_n(o, y, sizeof y / 4)) FAIL("out of memory"); }
-            else { if (!put_n(o, in, len)) FAIL("out of memory"); uint32_t y[] = {2u << 16 | OpBranch, l, 2u << 16 | OpLabel, l}; if (!put_n(o, y, 4)) FAIL("out of memory"); }
             cur = l; if (rec && cur_orig < bound) rec[cur_orig] = l;
             i += len; continue;
         }
-        #undef SC
         if (!put_n(o, in, len)) FAIL("out of memory");
         i += len;
     }
+    #undef SC
     o->w[3] = nb;
-    free(psc); free(ty);
+    free(psc); free(ty); free(safe_helper);
     return 0;
 fail:
-    free(psc); free(ty);
+    free(psc); free(ty); free(safe_helper);
     return -1;
 #undef FAIL
 }
@@ -765,7 +832,7 @@ static int no_result(uint32_t op) {   // function-body instructions without a re
         || op == OpSelectionMerge || op == OpLoopMerge || op == OpLabel || op == OpCopyMemory || op == OpCopyMemorySized || op == OpImageWrite || op == OpAtomicStore
         || op == OpTerminateInvocation || op == OpFunctionEnd || op == 224 || op == 225 || op == 8 || op == 317 || op == 5380 || op == 218 || op == 219;
 }
-uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint32_t loc, size_t *out_nw, char *err, size_t errn) {
+uint32_t *vka_spv_instance_ex(const uint32_t *w, size_t nw, uint32_t binding, uint32_t loc, int pass_out, size_t *out_nw, char *err, size_t errn) {
 #undef FAIL
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
     uint32_t *type_of = NULL; vec_t o = {0};
@@ -794,21 +861,23 @@ uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint3
     if (model != 0 && model != 4) FAIL("only vertex and pixel shaders (execution model %d)", model);
     if (!var) FAIL("no variable at binding %u", binding);
     if (!first_type || !first_dec || !first_fn || !last_gvar) FAIL("no types, decorations, functions or global variables");
-    // New ids in the tool's order: uint (when missing), the Input pointer, the input; for a vertex shader the Output pointer and the output
+    // New ids in the tool's order: uint (when missing), the Input pointer, the input; for a vertex shader with pass_out the Output pointer and the output
     uint32_t nid = bound, u_new = 0;
     if (!t_u) t_u = u_new = nid++;
     uint32_t p_in = nid++, v_in = nid++, p_out = 0, v_out = 0;
-    if (model == 0) { p_out = nid++; v_out = nid++; }
+    if (model == 0 && pass_out) { p_out = nid++; v_out = nid++; }
     // Pass 2: the module with the additions; per function the input loaded once (after the entry block's variables) and every chain into the block moved by it
     if (!put_n(&o, w, 5)) FAIL("out of memory");
     int in_fn = 0, need_load = 0; uint32_t fn = 0, ld = 0, ldi = 0, moved = 0;
     for (size_t i = 5; i < nw;) {
         uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
         if (i == first_dec) {
-            uint32_t d[] = {4u << 16 | OpDecorate, v_in, DecLocation, loc, 3u << 16 | OpDecorate, v_in, DecFlat};
-            if (model == 0) { uint32_t dv[] = {4u << 16 | OpDecorate, v_in, DecLocation, loc, 4u << 16 | OpDecorate, v_out, DecLocation, loc, 3u << 16 | OpDecorate, v_out, DecFlat};
-                              if (!put_n(&o, dv, 11)) FAIL("out of memory"); }
-            else if (!put_n(&o, d, 7)) FAIL("out of memory");
+            if (model == 0 && v_out) { uint32_t dv[] = {4u << 16 | OpDecorate, v_in, DecLocation, loc, 4u << 16 | OpDecorate, v_out, DecLocation, loc, 3u << 16 | OpDecorate, v_out, DecFlat};
+                                       if (!put_n(&o, dv, 11)) FAIL("out of memory"); }
+            else if (model == 0) { uint32_t d0[] = {4u << 16 | OpDecorate, v_in, DecLocation, loc};
+                                   if (!put_n(&o, d0, 4)) FAIL("out of memory"); }
+            else { uint32_t d[] = {4u << 16 | OpDecorate, v_in, DecLocation, loc, 3u << 16 | OpDecorate, v_in, DecFlat};
+                   if (!put_n(&o, d, 7)) FAIL("out of memory"); }
         }
         if (op == OpFunction) { in_fn = 1; fn = w[i + 2]; need_load = 0; if (!put_n(&o, w + i, len)) FAIL("out of memory"); i += len; continue; }
         if (op == OpLabel && in_fn && !need_load && !ld) { need_load = 1; if (!put_n(&o, w + i, len)) FAIL("out of memory"); i += len; continue; }
@@ -853,6 +922,9 @@ uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint3
 fail:
     free(type_of); free(o.w); return NULL;
 #undef FAIL
+}
+uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint32_t loc, size_t *out_nw, char *err, size_t errn) {
+    return vka_spv_instance_ex(w, nw, binding, loc, 1, out_nw, err, errn);
 }
 
 // vka_spv_gs_link: the pixel shader's inputs a geometry shader does not write. A passthrough geometry shader (SPH word 0 bit 24) hands the rasterizer its input primitive
