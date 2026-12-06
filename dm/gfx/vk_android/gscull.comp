@@ -1,0 +1,325 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer U32RO {
+    uint w[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) coherent buffer U32RW {
+    uint w[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer V4RO {
+    vec4 v[];
+};
+
+struct Chunk {
+    uint64_t vb_bda;
+    uint64_t ib_bda;
+    uint64_t c5_bda;
+    uint64_t c3_bda;
+    uint64_t gc3_bda;
+    uint64_t s0_bda;
+    uint64_t s1_bda;
+    uint tri_count;
+    uint vb_stride;
+    uint vb_off;
+    uint ib_info;      // bits 0..1: ib_sub, bits 2..3: itype (0=u8, 1=u16, 2=u32)
+    int  base_vertex;
+    uint hmap_idx;
+    uint vfmt;
+    uint s1_sub;
+};
+
+struct WgItem {
+    uint chunk_idx;
+    uint first_tri;
+};
+
+layout(set = 0, binding = 0, std430) readonly buffer Chunks {
+    Chunk chunks[];
+};
+layout(set = 0, binding = 1, std430) readonly buffer Wgs {
+    WgItem wgs[];
+};
+layout(set = 0, binding = 2, std430) writeonly buffer OutPos {
+    vec4 out_pos[];
+};
+layout(set = 0, binding = 3, std430) buffer DrawArgs {
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+} draw_args;
+layout(set = 0, binding = 4) uniform sampler2D hmap[8];
+
+layout(push_constant) uniform PC {
+    uint nwg;
+    uint max_out_verts;
+    uint depth_gl;
+} pc;
+
+shared uint sh_surv[64];
+shared uint sh_blk[8];
+shared uint sh_s0_base;
+shared uint sh_out_base;
+
+uint load_u8(U32RO buf, uint byte_off) {
+    uint w = buf.w[byte_off >> 2u];
+    return (w >> ((byte_off & 3u) * 8u)) & 0xffu;
+}
+
+uint load_u16(U32RO buf, uint byte_off) {
+    uint wi = byte_off >> 2u;
+    uint sh = (byte_off & 3u) * 8u;
+    uint w0 = buf.w[wi];
+    if (sh <= 16u) return (w0 >> sh) & 0xffffu;
+    uint w1 = buf.w[wi + 1u];
+    return ((w0 >> 24u) | (w1 << 8u)) & 0xffffu;
+}
+
+uint load_u32(U32RO buf, uint byte_off) {
+    uint wi = byte_off >> 2u;
+    uint sh = (byte_off & 3u) * 8u;
+    uint w0 = buf.w[wi];
+    if (sh == 0u) return w0;
+    uint w1 = buf.w[wi + 1u];
+    return (w0 >> sh) | (w1 << (32u - sh));
+}
+
+uint load_index(U32RO ib, uint ib_sub, uint itype, uint idx_pos) {
+    if (itype == 1u) return load_u16(ib, ib_sub + idx_pos * 2u);
+    if (itype == 2u) return load_u32(ib, ib_sub + idx_pos * 4u);
+    return load_u8(ib, ib_sub + idx_pos);
+}
+
+vec3 load_pos(U32RO vb, uint off, uint vfmt) {
+    if (vfmt == 0u) {
+        return vec3(uintBitsToFloat(load_u32(vb, off)),
+                    uintBitsToFloat(load_u32(vb, off + 4u)),
+                    uintBitsToFloat(load_u32(vb, off + 8u)));
+    }
+    if (vfmt <= 3u) {
+        uint p01 = ((off & 3u) == 0u) ? load_u32(vb, off) : (load_u16(vb, off) | (load_u16(vb, off + 2u) << 16u));
+        uint p2  = load_u16(vb, off + 4u);
+        if (vfmt == 1u) {
+            return vec3(unpackHalf2x16(p01), unpackHalf2x16(p2).x);
+        } else if (vfmt == 2u) {
+            return vec3(unpackSnorm2x16(p01), unpackSnorm2x16(p2).x);
+        } else {
+            return vec3(unpackUnorm2x16(p01), unpackUnorm2x16(p2).x);
+        }
+    }
+    if (vfmt <= 5u) {
+        uint p01 = ((off & 3u) == 0u) ? load_u32(vb, off) : (load_u16(vb, off) | (load_u16(vb, off + 2u) << 16u));
+        uint p2  = load_u16(vb, off + 4u);
+        if (vfmt == 4u) {
+            return vec3(float(bitfieldExtract(int(p01), 0, 16)),
+                        float(bitfieldExtract(int(p01), 16, 16)),
+                        float(bitfieldExtract(int(p2), 0, 16)));
+        } else {
+            return vec3(float(p01 & 0xffffu), float(p01 >> 16u), float(p2 & 0xffffu));
+        }
+    }
+    uint pk = load_u32(vb, off);
+    if (vfmt == 6u) {
+        return vec3(max(float(bitfieldExtract(int(pk), 0, 10)) / 511.0, -1.0),
+                    max(float(bitfieldExtract(int(pk), 10, 10)) / 511.0, -1.0),
+                    max(float(bitfieldExtract(int(pk), 20, 10)) / 511.0, -1.0));
+    }
+    return vec3(float(pk & 0x3ffu) / 1023.0,
+                float((pk >> 10u) & 0x3ffu) / 1023.0,
+                float((pk >> 20u) & 0x3ffu) / 1023.0);
+}
+
+void write_u16(U32RW s1, uint byte_off, uint val16) {
+    uint wi = byte_off >> 2u;
+    int sh = int((byte_off & 3u) * 8u);
+    uint old_w = s1.w[wi];
+    for (;;) {
+        uint new_w = bitfieldInsert(old_w, val16, sh, 16);
+        uint prev = atomicCompSwap(s1.w[wi], old_w, new_w);
+        if (prev == old_w) break;
+        old_w = prev;
+    }
+}
+
+void eval_vertex(Chunk ch, U32RO vb, V4RO c5, V4RO c3, int vidx, precise out vec4 clip, out vec2 ndc) {
+    vec3 pos = load_pos(vb, ch.vb_off + uint(vidx) * ch.vb_stride, ch.vfmt);
+    vec4 c5_0 = c5.v[0], c5_1 = c5.v[1], c5_2 = c5.v[2], c5_8 = c5.v[8];
+    precise float mx0 = pos.y * c5_0.y;
+    precise float mx1 = fma(pos.x, c5_0.x, mx0);
+    precise float mx2 = fma(pos.z, c5_0.z, mx1);
+    precise float mx = mx2 + c5_0.w;
+    precise float mz0 = pos.y * c5_2.y;
+    precise float mz1 = fma(pos.x, c5_2.x, mz0);
+    precise float mz2 = fma(pos.z, c5_2.z, mz1);
+    precise float mz = mz2 + c5_2.w;
+    precise float neg_c5_8x = -c5_8.x;
+    precise float dx = mx + neg_c5_8x;
+    precise float neg_c5_8z = -c5_8.z;
+    precise float dz = mz + neg_c5_8z;
+    precise float uvx = fma(dx, 0.015625, 0.5);
+    precise float uvy = fma(dz, 0.015625, 0.5);
+    vec2 uv = vec2(uvx, uvy);
+    if (isnan(uv.x)) uv.x = 0.0;
+    if (isnan(uv.y)) uv.y = 0.0;
+    float h = min(max(textureLod(hmap[ch.hmap_idx], uv, 0.0).x, -5.0), 5.0);
+    precise float my0 = pos.y * c5_1.y;
+    precise float my1 = fma(pos.x, c5_1.x, my0);
+    precise float my2 = fma(pos.z, c5_1.z, my1);
+    precise float my3 = my2 + c5_1.w;
+    precise float my = my3 + h;
+
+    vec4 c3_0 = c3.v[0], c3_1 = c3.v[1], c3_2 = c3.v[2];
+    precise float vx0 = my * c3_0.y;
+    precise float vx1 = fma(mx, c3_0.x, vx0);
+    precise float vx2 = fma(mz, c3_0.z, vx1);
+    precise float vx = vx2 + c3_0.w;
+    precise float vy0 = my * c3_1.y;
+    precise float vy1 = fma(mx, c3_1.x, vy0);
+    precise float vy2 = fma(mz, c3_1.z, vy1);
+    precise float vy = vy2 + c3_1.w;
+    precise float vz0 = my * c3_2.y;
+    precise float vz1 = fma(mx, c3_2.x, vz0);
+    precise float vz2 = fma(mz, c3_2.z, vz1);
+    precise float vz = vz2 + c3_2.w;
+
+    vec4 c3_7 = c3.v[7], c3_8 = c3.v[8], c3_9 = c3.v[9], c3_10 = c3.v[10];
+    precise float cx0 = vy * c3_7.y;
+    precise float cx1 = fma(vx, c3_7.x, cx0);
+    precise float cx2 = fma(vz, c3_7.z, cx1);
+    precise float cx = cx2 + c3_7.w;
+    precise float cy0 = vy * c3_8.y;
+    precise float cy1 = fma(vx, c3_8.x, cy0);
+    precise float cy2 = fma(vz, c3_8.z, cy1);
+    precise float cy = cy2 + c3_8.w;
+    precise float cz0 = vy * c3_9.y;
+    precise float cz1 = fma(vx, c3_9.x, cz0);
+    precise float cz2 = fma(vz, c3_9.z, cz1);
+    precise float cz = cz2 + c3_9.w;
+    precise float cw0 = vy * c3_10.y;
+    precise float cw1 = fma(vx, c3_10.x, cw0);
+    precise float cw2 = fma(vz, c3_10.z, cw1);
+    precise float cw = cw2 + c3_10.w;
+
+    clip = vec4(cx, cy, cz, cw);
+    float inv_w = 1.0 / max(cw, 1e-7);
+    ndc = vec2(cx, cy) * inv_w;
+}
+
+void main() {
+    uint wg_idx = gl_WorkGroupID.x;
+    if (wg_idx >= pc.nwg) return;
+
+    WgItem item = wgs[wg_idx];
+    Chunk ch = chunks[item.chunk_idx];
+    uint tri = item.first_tri + gl_LocalInvocationIndex;
+
+    bool surv = false;
+    int vidx0 = 0, vidx1 = 0, vidx2 = 0;
+    precise vec4 p0 = vec4(0.0), p1 = vec4(0.0), p2 = vec4(0.0);
+
+    if (tri < ch.tri_count) {
+        U32RO ib  = U32RO(ch.ib_bda);
+        U32RO vb  = U32RO(ch.vb_bda);
+        V4RO  c5  = V4RO(ch.c5_bda);
+        V4RO  c3  = V4RO(ch.c3_bda);
+        V4RO  gc3 = V4RO(ch.gc3_bda);
+
+        uint ib_sub = ch.ib_info & 3u;
+        uint itype  = (ch.ib_info >> 2u) & 3u;
+        uint base_i = tri * 3u;
+        vidx0 = ch.base_vertex + int(load_index(ib, ib_sub, itype, base_i));
+        vidx1 = ch.base_vertex + int(load_index(ib, ib_sub, itype, base_i + 1u));
+        vidx2 = ch.base_vertex + int(load_index(ib, ib_sub, itype, base_i + 2u));
+
+        vec2 n0, n1, n2;
+        eval_vertex(ch, vb, c5, c3, vidx0, p0, n0);
+        eval_vertex(ch, vb, c5, c3, vidx1, p1, n1);
+        eval_vertex(ch, vb, c5, c3, vidx2, p2, n2);
+
+        // Winding test matching GS 5d537f7630ec3671 exact FMA tree
+        float det = fma(p0.w, fma(p1.x, p2.y, -(p1.y * p2.x)),
+                    fma(p0.x, fma(p1.y, p2.w, -(p1.w * p2.y)),
+                        p0.y * fma(p1.w, p2.x, -(p1.x * p2.w))));
+        bool winding_ok = (det > 0.0);
+
+        float min_y = min(n2.y, min(n0.y, n1.y));
+        float max_y = max(n2.y, max(n0.y, n1.y));
+        float min_x = min(n2.x, min(n0.x, n1.x));
+        float max_x = max(n2.x, max(n0.x, n1.x));
+        bool frustum_ok = !((min_y > 1.0) || (min_x > 1.0) || (max_y < -1.0) || (max_x < -1.0));
+
+        vec2 vp = gc3.v[18].xy;
+        float hi_y = roundEven(fma(max_y, 0.5, uintBitsToFloat(0x3f000011u)) * vp.y);
+        float lo_y = roundEven(fma(min_y, 0.5, uintBitsToFloat(0x3effffdeu)) * vp.y);
+        float lo_x = roundEven(fma(min_x, 0.5, uintBitsToFloat(0x3effffdeu)) * vp.x);
+        float hi_x = roundEven(fma(max_x, 0.5, uintBitsToFloat(0x3f000011u)) * vp.x);
+        bool subpixel_ok = (!(lo_y == hi_y)) && (!(lo_x == hi_x));
+
+        surv = winding_ok && frustum_ok && subpixel_ok;
+    }
+
+    uint lid = gl_LocalInvocationIndex;
+    sh_surv[lid] = surv ? 1u : 0u;
+    barrier();
+    if (lid < 8u) {
+        uint base = lid * 8u;
+        uint s = 0u;
+        for (uint k = 0u; k < 8u; k++) {
+            uint v = sh_surv[base + k];
+            sh_surv[base + k] = s;
+            s += v;
+        }
+        sh_blk[lid] = s;
+    }
+    barrier();
+    if (lid == 0u) {
+        uint tot = 0u;
+        for (uint b = 0u; b < 8u; b++) {
+            uint v = sh_blk[b];
+            sh_blk[b] = tot;
+            tot += v;
+        }
+        if (tot != 0u) {
+            sh_s0_base  = atomicAdd(U32RW(ch.s0_bda).w[0], tot * 3u);
+            sh_out_base = atomicAdd(draw_args.vertexCount, tot * 3u);
+        } else {
+            sh_s0_base = 0u;
+            sh_out_base = 0u;
+        }
+    }
+    barrier();
+    uint rank     = sh_blk[lid >> 3u] + sh_surv[lid];
+    uint s0_base  = sh_s0_base;
+    uint out_base = sh_out_base;
+
+    if (surv) {
+        U32RW s1 = U32RW(ch.s1_bda);
+        uint dst_i = s0_base + rank * 3u;
+        write_u16(s1, ch.s1_sub + dst_i * 2u,        uint(clamp(vidx0, 0, 65535)));
+        write_u16(s1, ch.s1_sub + (dst_i + 1u) * 2u, uint(clamp(vidx1, 0, 65535)));
+        write_u16(s1, ch.s1_sub + (dst_i + 2u) * 2u, uint(clamp(vidx2, 0, 65535)));
+
+        if (pc.depth_gl != 0u) {
+            precise float wh0 = p0.w * 0.5;
+            precise float z0 = fma(p0.z, 0.5, wh0);
+            p0.z = z0;
+            precise float wh1 = p1.w * 0.5;
+            precise float z1 = fma(p1.z, 0.5, wh1);
+            p1.z = z1;
+            precise float wh2 = p2.w * 0.5;
+            precise float z2 = fma(p2.z, 0.5, wh2);
+            p2.z = z2;
+        }
+
+        uint ov = out_base + rank * 3u;
+        if (ov + 2u < pc.max_out_verts) {
+            out_pos[ov]      = p0;
+            out_pos[ov + 1u] = p1;
+            out_pos[ov + 2u] = p2;
+        }
+    }
+}
