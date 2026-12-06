@@ -313,7 +313,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     /** At the start and when a recreated screen attaches to the running game (attach: the old screen's loops were stopped); one loop, never two */
     private void pinStart() {
         ui.removeCallbacks(pinRun);
-        if (Prefs.pinThreads(this, titleId())) ui.postDelayed(pinRun, 2000);
+        if (Prefs.pinThreads(this, titleId()) || Native.hasSmTopo()) ui.postDelayed(pinRun, 1000);
     }
 
     /**

@@ -24,6 +24,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+static _Atomic int g_submit_tid;
 uint64_t vka_frame(void);
 void vka_exec_sub_frame(uint64_t f);
 void vka_rp_gate(uint64_t g, VkEvent ev);   // vka_exec.c
@@ -426,6 +428,7 @@ void mtl_exec(const uint8_t *handle) {
 // (with its handles: here, or with its qs_sub). Replayed inline, the submission is done when mtl_sub_commit returns and the caller frees it
 int mtl_sub_keep(void *block) { if (!g_in_sub) return 0; g_cur_blk = block; return 1; }
 uint64_t mtl_sub_commit(void) {
+    atomic_store_explicit(&g_submit_tid, (int)gettid(), memory_order_relaxed);
     if (!g_in_sub) { uint64_t f = vka_fp_host(NULL), r = vka_rp_sub_commit(0); vka_fp_back(f); return r; }
     g_in_sub = 0;
     job_t j = {J_SUB}; j.serial = g_pend_serial; j.origin_ll = g_pend_origin; j.nh = g_cur.nh; j.blk = g_cur_blk; g_cur_blk = NULL;
@@ -456,5 +459,9 @@ uint64_t mtl_present(const tex_t *t, double period_s, const int crop[4], int ori
     job_t j = {J_PRESENT}; j.ticket = vka_present_reserve(); j.t = *t; j.period = period_s; j.origin_ll = origin_ll; j.has_crop = crop != NULL; if (crop) memcpy(j.crop, crop, sizeof j.crop);
     push(&j);
     return j.ticket;
+}
+// Exported for Native.pinThreads (nxlaunch.c) to pair the active render-submission thread with vk-replay.
+__attribute__((visibility("default"))) int nxhost_submit_tid(void) {
+    return atomic_load_explicit(&g_submit_tid, memory_order_relaxed);
 }
 #endif

@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <ucontext.h>
 #include <time.h>
 #include <unistd.h>
@@ -32,6 +33,8 @@ int nxhost_main(int argc, char **argv);
 #include "vk_android.h"
 #pragma weak nxhost_env_changed
 void nxhost_env_changed(void);
+#pragma weak nxhost_submit_tid
+int nxhost_submit_tid(void);
 #pragma weak nxhost_set_window
 #pragma weak nxhost_vk_selftest
 #pragma weak nxhost_input_device_added
@@ -625,23 +628,95 @@ static long cpu_max_khz(int c) {
     FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
     return v;
 }
+static pthread_once_t g_topo_once = PTHREAD_ONCE_INIT;
+static int g_topo_ok, g_topo_26, g_fc[2], g_mc[6];
+static long g_top_khz;
+static cpu_set_t g_fast, g_mid, g_all_set, g_replay_set, g_submit_set, g_work_set, g_enc_set, g_bg_set;
+
+static void topo_init(void) {
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (n > CPU_SETSIZE) n = CPU_SETSIZE;
+    long top = 0;
+    for (int c = 0; c < n; c++) {
+        long k = cpu_max_khz(c);
+        if (k > top) top = k;
+    }
+    if (!top) return;   // no cpufreq: leave the scheduler alone
+    CPU_ZERO(&g_fast); CPU_ZERO(&g_mid); CPU_ZERO(&g_all_set);
+    int nfast = 0, nmid = 0;
+    for (int c = 0; c < n; c++) {
+        CPU_SET(c, &g_all_set);
+        long k = cpu_max_khz(c);
+        if (k == top) {
+            CPU_SET(c, &g_fast);
+            if (nfast < 2) g_fc[nfast] = c;
+            nfast++;
+        } else if (k * 4 >= top * 3) {
+            CPU_SET(c, &g_mid);
+            if (nmid < 6) g_mc[nmid] = c;
+            nmid++;
+        }
+    }
+    if (!CPU_COUNT(&g_mid)) g_mid = g_fast;
+    g_top_khz = top;
+    g_topo_ok = 1;
+    if (n == 8 && nfast == 2 && nmid == 6) {
+        g_topo_26 = 1;
+        CPU_ZERO(&g_replay_set); CPU_SET(g_fc[1], &g_replay_set);
+        CPU_ZERO(&g_submit_set); CPU_SET(g_fc[0], &g_submit_set);
+        CPU_ZERO(&g_work_set);
+        for (int i = 2; i < 6; i++) CPU_SET(g_mc[i], &g_work_set);
+        CPU_ZERO(&g_enc_set);
+        CPU_SET(g_mc[4], &g_enc_set); CPU_SET(g_mc[5], &g_enc_set);
+        CPU_ZERO(&g_bg_set);
+        for (int i = 0; i < 2; i++) CPU_SET(g_mc[i], &g_bg_set);
+    }
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_hasSmTopo(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_once(&g_topo_once, topo_init);
+    const char *te = getenv("DM_VK_SM8750_TOPO"), *ae = getenv("DM_VK_AFF_ALL");
+    int sm_mode = te ? atoi(te) : 1;
+    int aff_all = ae && atoi(ae) != 0;
+    return (g_topo_26 && sm_mode > 0 && !aff_all) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    static cpu_set_t fast, mid; static int ready;
-    if (!ready) {
-        int n = (int)sysconf(_SC_NPROCESSORS_CONF); if (n > CPU_SETSIZE) n = CPU_SETSIZE;
-        long top = 0;
-        for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k > top) top = k; }
-        if (!top) return -1;   // no cpufreq: leave the scheduler alone
-        // Fast: the cores at the top clock. Middle: the others at 75 % of it or more (a mid cluster: 2.8 of 3.19 GHz on a Snapdragon 8 Gen 2, 3.53 of 4.32 on an
-        // 8 Elite), never the small cores (1.8 of 2.8 on an older big.LITTLE). Without a middle group the encoder and the game share the fast cores
-        CPU_ZERO(&fast); CPU_ZERO(&mid);
-        for (int c = 0; c < n; c++) { long k = cpu_max_khz(c); if (k == top) CPU_SET(c, &fast); else if (k * 4 >= top * 3) CPU_SET(c, &mid); }
-        if (!CPU_COUNT(&mid)) mid = fast;
-        ready = 1;
-        fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
-                CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
+    pthread_once(&g_topo_once, topo_init);
+    if (!g_topo_ok) return -1;   // no cpufreq: leave the scheduler alone
+    const char *ae = getenv("DM_VK_AFF_ALL"), *re = getenv("DM_VK_AFF_REPLAY"), *te = getenv("DM_VK_SM8750_TOPO");
+    if (ae && atoi(ae) != 0) return 0;
+    int aff_replay_ovr = re && atoi(re) != 0;
+    int sm_mode = g_topo_26 ? (te ? atoi(te) : 1) : 0;
+    static int logged;
+    if (!logged) {
+        logged = 1;
+        if (sm_mode == 3) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=3, shared-L2 prime): vk-replay->cpu%d, vk-enc->cpu%d, workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    g_fc[1], g_fc[0], g_mc[0], g_mc[5], g_mc[0], g_mc[1]);
+        } else if (sm_mode == 4) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=4, shared-L2+main): vk-replay->cpu%d, vk-enc+0x1001->cpu%d, workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    g_fc[1], g_fc[0], g_mc[0], g_mc[5], g_mc[0], g_mc[1]);
+        } else if (sm_mode == 5) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=5, shared-L2 pair): vk-replay+vk-enc->cpu%d-%d, workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    g_fc[0], g_fc[1], g_mc[0], g_mc[5], g_mc[0], g_mc[1]);
+        } else if (sm_mode >= 6) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=%d, shared-L2 + opportunistic main): vk-replay+vk-enc->cpu%d-%d, 0x1001->all(nice-4), workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    sm_mode, g_fc[0], g_fc[1], g_mc[0], g_mc[5], g_mc[0], g_mc[1]);
+        } else if (sm_mode == 2) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=2, strict): vk-replay->cpu%d, submit->cpu%d, enc->cpu%d-%d, workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    g_fc[1], g_fc[0], g_mc[4], g_mc[5], g_mc[2], g_mc[5], g_mc[0], g_mc[1]);
+        } else if (sm_mode > 0) {
+            fprintf(stderr, "[nxlaunch] sm8750 2+6 topology (mode=1, quiet-safe): vk-replay->cpu%d-%d, enc->cpu%d-%d, workers->cpu%d-%d, bg->cpu%d-%d\n",
+                    g_fc[0], g_fc[1], g_mc[4], g_mc[5], g_mc[0], g_mc[5], g_mc[0], g_mc[1]);
+        } else {
+            fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
+                    CPU_COUNT(&g_fast), g_top_khz / 1000, CPU_COUNT(&g_mid), CPU_EQUAL(&g_mid, &g_fast) ? " (the same: no middle cluster)" : "");
+        }
     }
+    int submit_tid = (sm_mode == 2 && nxhost_submit_tid) ? nxhost_submit_tid() : 0;
     DIR *d = opendir("/proc/self/task"); if (!d) return 0;
     int placed = 0; struct dirent *e;
     while ((e = readdir(d))) {
@@ -650,13 +725,78 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_pinThreads(JNIEnv *env, 
         FILE *f = fopen(path, "r"); if (!f) continue;
         if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
         name[strcspn(name, "\n")] = 0;
-        int g = !strcmp(name, "vk-replay") ? 1 : !strcmp(name, "vk-enc") || !strncmp(name, "0x", 2) ? 2 : 0;
-        if (!g) continue;   // not a placed thread; looked at again next time (a thread may be renamed after it starts)
-        // Checked every call, not once: the replay thread starts under the name of the game thread that made it, and Android resets every thread to all cores
-        // when it moves the app between foreground and background
-        const cpu_set_t *to = g == 1 ? &fast : &mid; cpu_set_t cur;
+        const cpu_set_t *to = NULL, *fb = NULL;
+        if (sm_mode >= 3) {
+            if (!strcmp(name, "vk-replay")) {
+                if (aff_replay_ovr) continue;
+                to = (sm_mode >= 5) ? &g_fast : &g_replay_set; fb = &g_fast;
+            } else if (!strcmp(name, "vk-enc")) {
+                to = (sm_mode >= 5) ? &g_fast : &g_submit_set; fb = &g_fast;
+                { errno = 0; int p = getpriority(PRIO_PROCESS, (id_t)tid); if (!errno && p > -8) setpriority(PRIO_PROCESS, (id_t)tid, -8); }
+            } else if (sm_mode == 4 && !strncmp(name, "0x1001", 6)) {
+                to = &g_submit_set; fb = &g_mid;
+            } else if (sm_mode >= 6 && !strncmp(name, "0x1001", 6)) {
+                to = &g_all_set; fb = &g_mid;
+                { errno = 0; int p = getpriority(PRIO_PROCESS, (id_t)tid); if (!errno && p > -4) setpriority(PRIO_PROCESS, (id_t)tid, -4); }
+            } else if (!strcmp(name, "vk-psowait") || !strcmp(name, "vk-cswait") ||
+                       !strcmp(name, "vk-upload") || !strcmp(name, "vk-present") ||
+                       !strcmp(name, "vk-complete") || !strcmp(name, "vk-tlsig") || !strncmp(name, "0x", 2)) {
+                to = &g_mid; fb = &g_mid;
+            } else if (!strcmp(name, "vk-psoasync") || !strcmp(name, "vk-prewarm") || !strcmp(name, "vk-psopt") ||
+                       !strcmp(name, "vk-pcache") ||
+                       !strcmp(name, "dm-giveback") || !strcmp(name, "vk-maps") || !strcmp(name, "vk-rss")) {
+                to = &g_bg_set; fb = &g_mid;
+            } else {
+                continue;
+            }
+        } else if (sm_mode == 2) {
+            if (!strcmp(name, "vk-replay")) {
+                if (aff_replay_ovr) continue;
+                to = &g_replay_set; fb = &g_fast;
+            } else if (submit_tid > 0 && tid == submit_tid) {
+                to = &g_submit_set; fb = &g_fast;
+            } else if (!strcmp(name, "vk-psowait") || !strcmp(name, "vk-cswait")) {
+                to = &g_fast; fb = &g_mid;
+            } else if (!strcmp(name, "vk-enc")) {
+                to = &g_enc_set; fb = &g_mid;
+                { errno = 0; int p = getpriority(PRIO_PROCESS, (id_t)tid); if (!errno && p > -4) setpriority(PRIO_PROCESS, (id_t)tid, -4); }
+            } else if (!strcmp(name, "vk-upload") || !strcmp(name, "vk-present") ||
+                       !strcmp(name, "vk-complete") || !strcmp(name, "vk-tlsig") || !strncmp(name, "0x", 2)) {
+                to = &g_work_set; fb = &g_mid;
+            } else if (!strcmp(name, "vk-psoasync") || !strcmp(name, "vk-prewarm") || !strcmp(name, "vk-psopt") ||
+                       !strcmp(name, "vk-pcache") ||
+                       !strcmp(name, "dm-giveback") || !strcmp(name, "vk-maps") || !strcmp(name, "vk-rss")) {
+                to = &g_bg_set; fb = &g_mid;
+            } else {
+                continue;
+            }
+        } else if (sm_mode > 0) {
+            if (!strcmp(name, "vk-replay")) {
+                if (aff_replay_ovr) continue;
+                to = &g_fast; fb = &g_fast;
+            } else if (!strcmp(name, "vk-enc")) {
+                to = &g_enc_set; fb = &g_mid;
+                { errno = 0; int p = getpriority(PRIO_PROCESS, (id_t)tid); if (!errno && p > -8) setpriority(PRIO_PROCESS, (id_t)tid, -8); }
+            } else if (!strcmp(name, "vk-psowait") || !strcmp(name, "vk-cswait") ||
+                       !strcmp(name, "vk-upload") || !strcmp(name, "vk-present") ||
+                       !strcmp(name, "vk-complete") || !strcmp(name, "vk-tlsig") || !strncmp(name, "0x", 2)) {
+                to = &g_mid; fb = &g_mid;
+            } else if (!strcmp(name, "vk-psoasync") || !strcmp(name, "vk-prewarm") || !strcmp(name, "vk-psopt") ||
+                       !strcmp(name, "vk-pcache") ||
+                       !strcmp(name, "dm-giveback") || !strcmp(name, "vk-maps") || !strcmp(name, "vk-rss")) {
+                to = &g_bg_set; fb = &g_mid;
+            } else {
+                continue;
+            }
+        } else {
+            int g = (!strcmp(name, "vk-replay") && !aff_replay_ovr) ? 1 : !strcmp(name, "vk-enc") || !strncmp(name, "0x", 2) ? 2 : 0;
+            if (!g) continue;
+            to = g == 1 ? &g_fast : &g_mid; fb = to;
+        }
+        cpu_set_t cur;
         if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, to)) continue;
-        if (!sched_setaffinity(tid, sizeof *to, to)) placed++;   // fails while a core is parked (core control at low load): the next call places it
+        if (!sched_setaffinity(tid, sizeof *to, to)) placed++;
+        else if (fb != to && !sched_setaffinity(tid, sizeof *fb, fb)) placed++;
     }
     closedir(d);
     return placed;

@@ -1149,6 +1149,7 @@ static int giveback_async(void) {
 }
 static void *gb_worker(void *arg) {
     (void)arg;
+    vka_pin_bg_thread();
     for (;;) {
         pthread_mutex_lock(&g_gbmu);
         while (!g_gb_head) pthread_cond_wait(&g_gbcv, &g_gbmu);
@@ -1630,6 +1631,7 @@ static void maps_tick(int *line_due) {
 }
 static void *maps_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-maps");
+    vka_pin_bg_thread();
     int line_due = 1;
     for (;;) {
         int s = VKA_ENV("DM_VK_MAPS_PERIOD_S", 5); if (s < 1) s = 1;
@@ -1674,6 +1676,7 @@ static void rss_log(const char *why) {
 }
 static void *rss_main(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk-rss");
+    vka_pin_bg_thread();
     const char *e = getenv("DM_MEM_RSSLOG"); int period = e && *e ? atoi(e) : 60;
     if (period <= 0) return NULL;
     uint64_t vka_frame(void); int first = 0; uint64_t last = mono_ns();

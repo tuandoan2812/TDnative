@@ -159,6 +159,8 @@ final class Native {
 
     /** Places the replay thread on the phone's fastest cores and the encoder and the game's threads off the small ones (nxlaunch.c); the number placed by this call, -1 when the phone reports no clocks */
     static native int pinThreads();
+    /** True on 8-core 2+6 big+mid clusters (SM8750) when SM8750 topology pinning should run automatically unless DM_VK_SM8750_TOPO=0 or DM_VK_AFF_ALL!=0. */
+    static native boolean hasSmTopo();
     /** The frame limit while the game runs (games whose speed follows the measured rate: Prefs.paced); 0 = none */
     static native void fpsLimitSet(int fps);
     /** Full game speed at low frame rates while the game runs (games whose profile has fps_decouple: Prefs.fullSpeed; hle_fpslock.c nxhost_fps_decouple_set) */
