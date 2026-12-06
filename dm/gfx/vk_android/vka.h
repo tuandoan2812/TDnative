@@ -314,10 +314,13 @@ typedef struct vka_img {
     uint32_t w, h, depth, layers, levels, samples; uint64_t bytes;
     VkImageCreateFlags cflags; uint32_t nvf; VkFormat vf[6];   // as created: flags and the view format list (none: nvf 0), for imageless framebuffers (DM_VK_CLASSIC_RP)
     int refs, inited, gpu_owned, cpu_dirty;
+    uint32_t pool_refs;      // live bindless texture pool slots holding a view of this image (vka_tex.c slot_put_locked -> vka_tex_fb_in_pool*)
     uint32_t gpu_lv;         // the levels the GPU wrote, bit i image level i (vka_img_written_lv; 0 = not known, as all): the others follow the CPU's writes (vka_wbfollow.h wbf_cpu_levels)
     int is_video;
     uint64_t last_frame;
     uint64_t wr_frame, wr_prev;   // the frame of its last GPU write, and the frame of the write before that frame (vka_img_written): vka_draw.c pass_redrawn
+    uint64_t rp_wr_seq;           // pass generation stamp when written in the currently open render pass (vka_draw.c / vka_tex.c bar_hazard)
+    uint64_t in_fb_gen;           // active framebuffer generation stamp (vka_tex.c in_fb O(1) membership check)
     uint64_t pool_frame;     // the last prune that found a live texture pool slot naming it (vka_tex_prune_locked): shaders may read it through the pool, so it is in use
     uint64_t last_fence;
     int no_storage;          // remaking it with storage use was refused (img_storage_upgrade): not tried again
@@ -464,8 +467,16 @@ VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage
 void vka_tex_id_desc(int id, char *b, size_t n);   // texture ID id described for a [RED] line
 void vka_tex_id_peek(int id, char *b, size_t n);   // the same with its storage address and its image's (DM_VK_TEX_PEEK)
 void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n);   // the open pass's attachments and their levels (n 0: none), for vka_tex_id_view
+void vka_tex_feedback_slots(vka_img *const *ims, const uint32_t *levels, const uint8_t *slots, int n);
+void vka_tex_feedback_subres(vka_img *const *ims, const uint32_t *levels, const uint32_t *a0s, const uint32_t *nas, const uint8_t *slots, int n, uint64_t rp_seq);
+void vka_tex_fb_mark_written(uint32_t wmask);
 int vka_tex_id_in_pass(int id);   // texture ID id's image is an attachment of the open pass (1 = colour, 2 = depth / stencil, 0 = neither)
 int vka_tex_id_in_pass_rec(int id, uint8_t dim);
+int vka_tex_id_in_pass_ds_rec(int id, uint8_t dim);
+int vka_tex_fb_in_pool(void);
+int vka_tex_fb_in_pool_written(uint32_t wmask);
+int vka_tex_id_in_pass_written(int id, uint8_t dim, uint32_t wmask);
+int vka_tex_id_in_pass_written_sub(int id, int sid, uint8_t dim, uint32_t wmask, int subres, int *skip_kind);
 int vka_tex_id_ds_planes(int id);   // vka_tex.c: the plane (vka_dsplanes.h) a texture ID of a depth / stencil image reads
 int vka_tex_id_target(int id);                      // the NVN target texture ID id stands for (its view's), -1 = not registered
 int vka_tex_id_3d_mismatch(int id, uint8_t dim);
@@ -616,6 +627,8 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state re
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
 void vka_pso_trim(void);   // called by the replay thread between submissions
 void vka_rp_end(void);
+void vka_rp_end_chunk(void);
+void vka_rp_end_bar_imm(void);
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
 void vka_compute_push_invalidate(void);
@@ -701,6 +714,8 @@ void vka_nan_dispatch(VkCommandBuffer cb, uint64_t key, vka_img *const *ims, int
 void vka_nan_commit(uint64_t fence);
 void vka_draw_stats(uint64_t *draws, uint64_t *skipped, uint64_t *dispatches, uint64_t *pipelines);
 void vka_draw_run_break(void);   // an instanced run (DM_VK_INSTANCE) is not extended past this point (an occlusion query boundary)
+uint64_t vka_emitted_draws(void);
+int vka_inst_run_open(void);
 void vka_oq_draw(void);          // vka_exec.c Occlusion queries: a draw about to be recorded in the open pass (begins a query while counting)
 void vka_oq_pass_end(void);      // the open pass ends, or a clear is recorded inside it: its query ends
 int vka_is_ndve_key(uint64_t k);

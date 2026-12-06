@@ -10,9 +10,10 @@ typedef struct { const void *v; uint64_t serial; } vkps_ent;
 typedef struct { vkps_ent *e; uint32_t n; uint64_t writes, changes; } vkps;   // one table (a binding of the pool set)
 
 // Slot id will hold view v of the image with serial: 1 = write it (another view than it holds, or nothing known), 0 = it holds that view already. *old: the view it held
-// (NULL: none known); a write over a known view counts as a change (a slot rewritten under parts that may read it)
-static inline int vkps_put(vkps *t, uint32_t id, const void *v, uint64_t serial, const void **old) {
+// (NULL: none known), *old_serial: its image serial (0: none known); a write over a known view counts as a change (a slot rewritten under parts that may read it)
+static inline int vkps_put_ser(vkps *t, uint32_t id, const void *v, uint64_t serial, const void **old, uint64_t *old_serial) {
     if (old) *old = NULL;
+    if (old_serial) *old_serial = 0;
     if (!v) return 0;
     if (id >= t->n) {
         uint32_t n = t->n ? t->n : 1024; while (n <= id) n *= 2;
@@ -22,8 +23,12 @@ static inline int vkps_put(vkps *t, uint32_t id, const void *v, uint64_t serial,
     vkps_ent *s = &t->e[id];
     if (s->v == v && s->serial == serial) return 0;
     if (old) *old = s->v;
+    if (old_serial) *old_serial = s->serial;
     if (s->v) t->changes++;
     s->v = v; s->serial = serial; t->writes++;
     return 1;
+}
+static inline int vkps_put(vkps *t, uint32_t id, const void *v, uint64_t serial, const void **old) {
+    return vkps_put_ser(t, id, v, serial, old, NULL);
 }
 static inline void vkps_free(vkps *t) { free(t->e); memset(t, 0, sizeof *t); }
