@@ -269,7 +269,9 @@ final class Prefs {
     static boolean steps(String titleId) { Profile p = Profile.of(titleId); return p != null && p.steps; }
     /** Hold 60 fps (per game, default off), for steps games at the cap of 60: one step a frame always, where the game's own mode runs two (30 fps) after a frame its work
      *  overran. A frame that runs long then plays a little slower instead of dropping to 30 (DM_FPS_HOLD60=1 at start, Native.hold60Set while it runs) */
-    static boolean fullVegetation(Context c, String titleId) { return of(c).getBoolean(gameKey("full_vegetation", titleId), Recommend.bool(rec(c, titleId, Recommend.VEGETATION), true)); }
+    static boolean fullVegetation(Context c, String titleId) { return of(c).getBoolean(gameKey("full_vegetation", titleId), defaultFullVegetation(c, titleId)); }
+    /** Without the game's own choice: the recommended one, else on (the log's changed-settings lines compare with it) */
+    static boolean defaultFullVegetation(Context c, String titleId) { return Recommend.bool(rec(c, titleId, Recommend.VEGETATION), true); }
     static void fullVegetation(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("full_vegetation", titleId), on).commit(); }
     /** Advanced › 3D scene (Game settings, a game with scene_scale rows: SceneRes; before the Resolution presets, Scene resolution): the row's name, "" for Game default (the game's own palette).
      *  Applies under Advanced only (resolutionChoice); a value from before the presets picks the preset it matches (ResPresets.current) */
@@ -277,9 +279,11 @@ final class Prefs {
     static void sceneRes(Context c, String titleId, String name) {
         if (name == null || name.isEmpty()) of(c).edit().remove(gameKey("scene_res", titleId)).commit(); else of(c).edit().putString(gameKey("scene_res", titleId), name).commit();
     }
-    static boolean gameOption(Context c, String titleId, String env) { return of(c).getBoolean(gameKey("opt_" + env, titleId), Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false)); }
+    static boolean gameOption(Context c, String titleId, String env) { return of(c).getBoolean(gameKey("opt_" + env, titleId), defaultGameOption(c, titleId, env)); }
+    static boolean defaultGameOption(Context c, String titleId, String env) { return Recommend.bool(rec(c, titleId, Recommend.OPTION + env), false); }
     static void gameOption(Context c, String titleId, String env, boolean on) { of(c).edit().putBoolean(gameKey("opt_" + env, titleId), on).commit(); }
-    static boolean hold60(Context c, String titleId) { return of(c).getBoolean(gameKey("hold60", titleId), Recommend.bool(rec(c, titleId, Recommend.HOLD60), false)); }
+    static boolean hold60(Context c, String titleId) { return of(c).getBoolean(gameKey("hold60", titleId), defaultHold60(c, titleId)); }
+    static boolean defaultHold60(Context c, String titleId) { return Recommend.bool(rec(c, titleId, Recommend.HOLD60), false); }
     static void hold60(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("hold60", titleId), on).commit(); }
     static String HOLD60_TEXT() { return Tx.s(R.string.game_hold60_text); }
     static boolean limited(String titleId) { Profile p = Profile.of(titleId); return p != null && (p.decoupled || p.fpsLimit > 0); }
@@ -290,10 +294,13 @@ final class Prefs {
     static int paceOf(int v) { return v <= 0 || v >= 60 ? 0 : v >= 45 ? 45 : v >= 40 ? 40 : v >= 30 ? 30 : 20; }
     static String paceLabel(int v) { return Tx.s(R.string.game_n_fps, v <= 0 ? 60 : v); }   // 0 is 60: the game's own fastest rate, where the decoupling's rate is clamped
     /** A limited game's cap as saved, without capOf (which turns 45 and 40 into 30 for the other games): its own, else its profile's fps_limit, else the main screen's default, as one of PACE_CAPS */
-    static int paceCap(Context c, String titleId) {
+    static int paceCap(Context c, String titleId) { return paceOf(of(c).getInt(gameKey("fps_cap", titleId), paceBase(c, titleId))); }
+    /** paceCap without the game's own choice */
+    static int defaultPaceCap(Context c, String titleId) { return paceOf(paceBase(c, titleId)); }
+    private static int paceBase(Context c, String titleId) {
         int pl = profileLimit(titleId);
         Integer r = recCap(c, titleId);   // the recommended limit comes before the profile's and the main screen's (Recommend.effective)
-        return paceOf(of(c).getInt(gameKey("fps_cap", titleId), r != null ? r : pl > 0 ? pl : of(c).getInt("fps_cap", -1)));
+        return r != null ? r : pl > 0 ? pl : of(c).getInt("fps_cap", -1);
     }
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
@@ -463,8 +470,10 @@ final class Prefs {
     static int drs(Context c) { int v = of(c).getInt("drs2", DRS_DEFAULT); return v >= 0 && v < DRS.length ? v : DRS_DEFAULT; }
     static void drsDefault(Context c, int v) { of(c).edit().putInt("drs2", v).commit(); }
     static boolean ownDrs(Context c, String titleId) { return of(c).contains(gameKey("drs2", titleId)); }
+    /** Without the game's own choice: the recommended range before the main screen's */
+    static int defaultDrs(Context c, String titleId) { int r = Recommend.index(Recommend.DRS_VALUES, rec(c, titleId, Recommend.DRS)); return r >= 0 ? r : drs(c); }
     static int drs(Context c, String titleId) {
-        int r = Recommend.index(Recommend.DRS_VALUES, rec(c, titleId, Recommend.DRS)), d = r >= 0 ? r : drs(c);   // the recommended range before the main screen's
+        int d = defaultDrs(c, titleId);
         int v = of(c).getInt(gameKey("drs2", titleId), d);
         return v >= 0 && v < DRS.length ? v : d;
     }
@@ -492,14 +501,18 @@ final class Prefs {
      * The Resolution choice in force for a game with presets: a preset id or ResPresets.ADVANCED; "" for a game without presets. Nothing stored: the preset that the choices
      * from before the presets match (the game's own Game resolution or the main screen's, and Scene resolution: ResPresets.current), the profile's default without them
      */
-    static String resolutionChoice(Context c, String titleId) {
+    static String resolutionChoice(Context c, String titleId) { return resolutionChoice(c, titleId, false); }
+    /** resolutionChoice as if the game had no preset, window or 3D scene of its own (what Reset to defaults gives) */
+    static String defaultResolutionChoice(Context c, String titleId) { return resolutionChoice(c, titleId, true); }
+    private static String resolutionChoice(Context c, String titleId, boolean defaults) {
         Profile p = Profile.of(titleId);
         java.util.List<ResPresets.Preset> ps = ResPresets.presets(p);
         if (ps.isEmpty()) return "";
-        boolean legacy = ownWindow(c, titleId) || of(c).contains("window") || !sceneRes(c, titleId).isEmpty();
-        String stored = ResPresets.mapStored(ps, p.presetFrom, resPreset(c, titleId)), r = rec(c, titleId, Recommend.RES_PRESET);
-        if (stored.isEmpty() && !ownResolution(c, titleId) && ResPresets.of(ps, r) != null) stored = r;   // nothing of the game's own: the recommended preset, before the main screen's window
-        return ResPresets.current(ps, p, SceneRes.presets(p), stored, legacy, gameWindow(c, titleId), sceneRes(c, titleId));
+        boolean own = !defaults && ownResolution(c, titleId);
+        boolean legacy = !defaults && (ownWindow(c, titleId) || !sceneRes(c, titleId).isEmpty()) || of(c).contains("window");
+        String stored = defaults ? "" : ResPresets.mapStored(ps, p.presetFrom, resPreset(c, titleId)), r = rec(c, titleId, Recommend.RES_PRESET);
+        if (stored.isEmpty() && !own && ResPresets.of(ps, r) != null) stored = r;   // nothing of the game's own: the recommended preset, before the main screen's window
+        return ResPresets.current(ps, p, SceneRes.presets(p), stored, legacy, defaults ? defaultWindow(c, titleId) : gameWindow(c, titleId), defaults ? "" : sceneRes(c, titleId));
     }
     /**
      * Tester rows (Settings › Help › Tester settings, off by default): the launcher rows that only testers need. For a game with Resolution presets they are the Advanced choice with
@@ -517,6 +530,10 @@ final class Prefs {
     static String startWindow(Context c, String titleId) {
         return ResPresets.window(ResPresets.presets(Profile.of(titleId)), resolutionChoice(c, titleId), gameWindow(c, titleId));
     }
+    /** startWindow without the game's own choices */
+    static String defaultStartWindow(Context c, String titleId) {
+        return ResPresets.window(ResPresets.presets(Profile.of(titleId)), defaultResolutionChoice(c, titleId), defaultWindow(c, titleId));
+    }
     /** The 3D scene overlay the game starts with, by its name in the pack's scene_res rows ("" for the game's own palette): its preset's, else (Advanced, or a game without presets) Advanced › 3D scene's */
     static String startScene(Context c, String titleId) {
         java.util.List<ResPresets.Preset> ps = ResPresets.presets(Profile.of(titleId));
@@ -531,6 +548,8 @@ final class Prefs {
     static Profile.Render render(Context c, Profile p, String titleId) {
         return p.renderSetting(gameWindow(c, titleId), of(c).getInt(gameKey("render_pct", titleId), -1), of(c).getInt(gameKey("gfx_quality", titleId), -1));
     }
+    /** render without the game's own choices */
+    static Profile.Render defaultRender(Context c, Profile p, String titleId) { return p.renderSetting(defaultWindow(c, titleId), -1, -1); }
     static void render(Context c, String titleId, Profile.Render r) {
         of(c).edit().putString(gameKey("window", titleId), r.out).putInt(gameKey("render_pct", titleId), r.pct).putInt(gameKey("gfx_quality", titleId), r.quality ? 1 : 0).commit();
     }
@@ -559,7 +578,9 @@ final class Prefs {
     static int fpsCap(Context c) { return capOf(of(c).getInt("fps_cap", -1)); }
     static void fpsCap(Context c, int v) { of(c).edit().putInt("fps_cap", v).commit(); }
     /** The game's cap: its own (set in its Game settings or its in-game panel), else the recommended one, else the default */
-    static int fpsCap(Context c, String titleId) { Integer r = limited(titleId) ? null : recCap(c, titleId); return capOf(of(c).getInt(gameKey("fps_cap", titleId), r != null ? r : fpsCap(c))); }
+    static int fpsCap(Context c, String titleId) { return capOf(of(c).getInt(gameKey("fps_cap", titleId), defaultFpsCap(c, titleId))); }
+    /** fpsCap without the game's own choice: the recommended one, else the main screen's */
+    static int defaultFpsCap(Context c, String titleId) { Integer r = limited(titleId) ? null : recCap(c, titleId); return r != null ? capOf(r) : fpsCap(c); }
     /** Whether the game starts with a cap chosen for it, its own or the recommended one (a limited game passes DM_FPS_LIMIT only then: GameActivity) */
     static boolean chosenFpsCap(Context c, String titleId) { return ownFpsCap(c, titleId) || recCap(c, titleId) != null; }
 
@@ -610,7 +631,8 @@ final class Prefs {
      *  dropped (DM_VK_SKIP_FS). Off by default: the layers were judged hidden by eye in a few places only */
     static boolean skipLayersGame(String titleId) { Profile p = Profile.of(titleId); return p != null && !p.skipLayers.isEmpty(); }
     static String skipLayersKeys(String titleId) { Profile p = Profile.of(titleId); return p == null ? "" : p.skipLayers; }
-    static boolean skipLayers(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_skip_layers", titleId), Recommend.bool(rec(c, titleId, Recommend.SKIP_LAYERS), false)); }
+    static boolean skipLayers(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_skip_layers", titleId), defaultSkipLayers(c, titleId)); }
+    static boolean defaultSkipLayers(Context c, String titleId) { return Recommend.bool(rec(c, titleId, Recommend.SKIP_LAYERS), false); }
     static void skipLayers(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_skip_layers", titleId), on).commit(); }
     /** Game settings › Cheats (Experimental), for a game whose profile has cheat files (Profile.cheats): off by default; while off the launcher passes no DM_CHEATS and the
      *  in-game panel has no Cheats section (Cheats.env, Cheats.panel). Reset to defaults turns it off; the toggles below stay */
@@ -637,7 +659,8 @@ final class Prefs {
     static void instancedDraws(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_instance", titleId), on).commit(); }
     /** Game settings › Background pipelines (DM_VK_PSO_ASYNC): a pipeline the cache doesn't have yet is made on two background threads instead of on the frame,
      *  so a cold cache gives a short pop-in instead of a freeze (Bananza's heaviest area with an empty cache: worst frame 8.1 s → 3.7 s). On by default */
-    static boolean psoAsync(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_pso_async", titleId), true); }
+    static final boolean PSO_ASYNC_DEFAULT = true;
+    static boolean psoAsync(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_pso_async", titleId), PSO_ASYNC_DEFAULT); }
     static void psoAsync(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_pso_async", titleId), on).commit(); }
     /**
      * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
@@ -660,7 +683,8 @@ final class Prefs {
      * On a host-DCVS Adreno with the KGSL floor (Turnip) it also turns the floor on, which is the highest clock there and off by default (vka_dev.c floor_def; frame-rate.md
      * "A GPU clock floor that holds the highest clock in every game"). A profile can recommend it (game.tsv recommend keep_gpu=on, Recommend.KEEP_GPU)
      */
-    static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false)); }
+    static boolean keepGpuUp(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_span_any", titleId), defaultKeepGpuUp(c, titleId)); }
+    static boolean defaultKeepGpuUp(Context c, String titleId) { return Recommend.bool(rec(c, titleId, Recommend.KEEP_GPU), false); }
     static void keepGpuUp(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_adpf_span_any", titleId), on).commit(); }
     /** Game settings › Fast FP16 shader math (TU_DEBUG=fp16, FD_MESA_DEBUG=fp16: Mesa reads them, the host reads no DM_ switch): native 16-bit half-precision ALU instructions on Turnip. Off by default */
     static boolean fp16(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_fp16", titleId), false); }

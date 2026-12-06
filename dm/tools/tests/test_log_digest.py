@@ -224,6 +224,14 @@ class Verdicts(Base):
         self.assertEqual(L.render(d).count('Settings changed from the defaults: none'), 1)
         d = self.digest(start())   # an older log has no [adv] lines: no block
         self.assertIsNone(d['adv']); self.assertNotIn('Settings changed', L.render(d))
+        fp16 = ['[nxlaunch] env TU_DEBUG=fp16', '[nxlaunch] env FD_MESA_DEBUG=fp16',
+                '[nxlaunch] [adv] TU_DEBUG=fp16 FD_MESA_DEBUG=fp16 (Game settings \u203a Fast FP16 shader math)']
+        d = self.digest(start()[:3] + fp16 + start()[3:] + frames(1))
+        self.assertEqual(d['adv'], ['TU_DEBUG=fp16 FD_MESA_DEBUG=fp16 (Game settings \u203a Fast FP16 shader math)'])
+        self.assertIn('-- Settings changed from the defaults (1)\n  TU_DEBUG=fp16 FD_MESA_DEBUG=fp16 (Game settings \u203a Fast FP16 shader math)\n', L.render(d))
+        d = self.digest(start() + ['[nxlaunch] [adv] none: no Game setting, Advanced row, or DM_ line of env.txt or Extra environment'])
+        self.assertEqual(d['adv'], [])
+        self.assertEqual(L.render(d).count('Settings changed from the defaults: none'), 1)
 
     def test_graphics_section(self):
         g = ['[dm] [vk] mesh draws through compute: 10 draws in 5 batches (2.0 a batch), 3 render passes split for one, 0 not prepared',

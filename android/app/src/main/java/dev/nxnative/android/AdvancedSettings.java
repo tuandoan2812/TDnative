@@ -98,7 +98,13 @@ final class AdvancedSettings {
      * known: the switch names of this build (GameActivity.KNOWN_SWITCHES): any other name is not written
      */
     static List<String> notes(Context c, String titleId, Set<String> protectedKeys, Set<String> known, List<String[]> fromFiles) {
+        return notes(c, titleId, protectedKeys, known, fromFiles, null);
+    }
+
+    /** The same, after the changed Game settings' lines (gameNote) first; one [adv] none line when nothing at all is changed */
+    static List<String> notes(Context c, String titleId, Set<String> protectedKeys, Set<String> known, List<String[]> fromFiles, List<String> gameSettings) {
         List<String> out = new ArrayList<>();
+        if (gameSettings != null) out.addAll(gameSettings);
         for (Map.Entry<String, String[]> e : active(c, titleId, protectedKeys).entrySet())
             out.add(line(table(c), known, e.getKey(), e.getValue()[0], "Advanced, " + e.getValue()[1]));
         for (String[] f : fromFiles) {   // {line, source}
@@ -107,7 +113,7 @@ final class AdvancedSettings {
             int i = l.indexOf('=');
             if (i > 0 && l.startsWith("DM")) out.add(line(table(c), known, l.substring(0, i).trim(), l.substring(i + 1).trim(), f[1]));
         }
-        if (out.isEmpty()) out.add("[adv] none: no Advanced row is set and no DM_ line of env.txt or Extra environment");
+        if (out.isEmpty()) out.add("[adv] none: no Game setting, Advanced row, or DM_ line of env.txt or Extra environment");
         return out;
     }
 
@@ -195,8 +201,48 @@ final class AdvancedSettings {
 
     /** One [adv] line for a DM_ line or a switch: the name when this build knows it as a switch (else <unknown-setting>, whose value is not shown), then logValue; the source as a fixed label */
     static String line(List<AdvancedTable.Row> rows, Set<String> known, String key, String value, String source) {
-        boolean ok = known != null && known.contains(key);
-        return "[adv] " + (ok ? key : "<unknown-setting>") + "=" + (ok ? logValue(rows, key, value) : "<text>") + " (" + (SOURCES.contains(source) ? source : "<source>") + ")";
+        return "[adv] " + item(rows, known, key, value) + " (" + (SOURCES.contains(source) ? source : "<source>") + ")";
+    }
+
+    /** One KEY=value of an [adv] line: the name when this build knows it as a switch (or a driver debug variable), else <unknown-setting>=<text>; the value by logValue */
+    private static String item(List<AdvancedTable.Row> rows, Set<String> known, String key, String value) {
+        boolean ok = known != null && known.contains(key) || GPU_FLAGS.containsKey(key);
+        return ok ? key + "=" + logValue(rows, key, value) : "<unknown-setting>=<text>";
+    }
+
+    /** The launcher's settings rows a Game settings note may name (GameActivity.settingsEnv): a fixed list, never a profile's or a player's text; any other is <source> */
+    static final Set<String> GAME_SOURCES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "Game settings \u203a 3D scene", "Game settings \u203a Aspect ratio", "Game settings \u203a Background pipelines", "Game settings \u203a Button mapping",
+            "Game settings \u203a Cheats", "Game settings \u203a Classic render passes", "Game settings \u203a Dynamic resolution", "Game settings \u203a Fast FP16 shader math",
+            "Game settings \u203a Frame generation", "Game settings \u203a Frame rate cap", "Game settings \u203a Full game speed at low frame rates", "Game settings \u203a Full vegetation",
+            "Game settings \u203a Game language", "Game settings \u203a Game options", "Game settings \u203a GPU driver", "Game settings \u203a GPU timing",
+            "Game settings \u203a Hold 60 fps", "Game settings \u203a Instanced draws", "Game settings \u203a Keep GPU clock up", "Game settings \u203a Link Play",
+            "Game settings \u203a Mods", "Game settings \u203a Motion sensitivity", "Game settings \u203a Picture size", "Game settings \u203a RAM saver",
+            "Game settings \u203a Resolution", "Game settings \u203a Shaders while playing", "Game settings \u203a Speedhack: Turn off hidden layers", "Game settings \u203a Stretch to screen",
+            "Game settings \u203a Upscaler", "Game settings \u203a Volume", "Game settings \u203a Xbox button labels",
+            "Settings \u203a Time of day", "Settings \u203a Users"));
+
+    /**
+     * A launcher toggle's item for gameNote: KEY=1 or KEY=0, the value the game starts with, when it differs from its default (the reader's own default: the recommended value,
+     * else the built-in one); null when it does not. Compared by value, so an untouched recommendation or an explicit choice equal to the default is no change, and a
+     * recommended-on option turned off is one, though it adds no launch line
+     */
+    static String toggleLine(String key, boolean on, boolean def) { return on == def ? null : key + "=" + (on ? "1" : "0"); }
+
+    /**
+     * One [adv] line for a Game setting (or launcher setting) whose value differs from its default: each KEY=value by the same rule as line() (known switch names only, values
+     * by logValue), the row as the source; null when there is no line
+     */
+    static String gameNote(List<AdvancedTable.Row> rows, Set<String> known, String source, List<String> lines) {
+        if (lines == null) return null;
+        List<String> items = new ArrayList<>();
+        for (String kv : lines) {
+            if (kv == null) continue;
+            int eq = kv.indexOf('=');
+            items.add(eq > 0 ? item(rows, known, kv.substring(0, eq).trim(), kv.substring(eq + 1).trim()) : "<unknown-setting>=<text>");
+        }
+        if (items.isEmpty()) return null;
+        return "[adv] " + String.join(" ", items) + " (" + (GAME_SOURCES.contains(source) ? source : "<source>") + ")";
     }
 
     /**

@@ -155,6 +155,13 @@ class LauncherDigest(unittest.TestCase):
         self.assertEqual(py['-- Settings changed from the defaults'], ['-- Settings changed from the defaults: none'])
         py, _ = self.same(start() + frames(1), RUN, 1, 0)
         self.assertNotIn('-- Settings changed from the defaults', py)
+        fp16 = ['[nxlaunch] env TU_DEBUG=fp16', '[nxlaunch] env FD_MESA_DEBUG=fp16',
+                '[nxlaunch] [adv] TU_DEBUG=fp16 FD_MESA_DEBUG=fp16 (Game settings \u203a Fast FP16 shader math)']
+        py, _ = self.same(start()[:3] + fp16 + start()[3:] + frames(1), RUN, 1, 0)
+        self.assertEqual(py['-- Settings changed from the defaults'],
+                         ['-- Settings changed from the defaults (1)', '  TU_DEBUG=fp16 FD_MESA_DEBUG=fp16 (Game settings \u203a Fast FP16 shader math)'])
+        py, _ = self.same(start()[:3] + ['[nxlaunch] [adv] none: no Game setting, Advanced row, or DM_ line of env.txt or Extra environment'] + start()[3:], RUN, 1, 0)
+        self.assertEqual(py['-- Settings changed from the defaults'], ['-- Settings changed from the defaults: none'])
 
     def test_adv_block_when_the_tail_misses_the_start(self):
         end = start() + frames(2) + CRASH

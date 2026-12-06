@@ -37,9 +37,14 @@ final class GameUpscaler {
     static boolean ownMode(Context c, String titleId) { return Prefs.of(c).contains(Prefs.gameKey("ndsr_choice2", titleId)); }
     /** The game's own choice, else the recommended one (Prefs.recommended), else the main screen's */
     static int mode(Context c, String titleId) {
-        int r = Prefs.dlssGame(titleId) ? -1 : Recommend.index(Recommend.UPSCALERS, Prefs.rec(c, titleId, Recommend.UPSCALER)), d = r >= 0 ? r : mode(c);
+        int d = defaultMode(c, titleId);
         int m = Prefs.of(c).getInt(Prefs.gameKey("ndsr_choice2", titleId), d);
         return m >= 0 && m < MODES.length ? m : d;
+    }
+    /** mode without the game's own choice: the recommended one, else the main screen's */
+    static int defaultMode(Context c, String titleId) {
+        int r = Prefs.dlssGame(titleId) ? -1 : Recommend.index(Recommend.UPSCALERS, Prefs.rec(c, titleId, Recommend.UPSCALER));
+        return r >= 0 ? r : mode(c);
     }
     static void mode(Context c, String titleId, Integer m) {
         if (m == null) Prefs.of(c).edit().remove(Prefs.gameKey("ndsr_choice2", titleId)).commit(); else Prefs.of(c).edit().putInt(Prefs.gameKey("ndsr_choice2", titleId), m).commit();
@@ -75,8 +80,12 @@ final class GameUpscaler {
     // A game on the DLSS stand-in: its Upscaler row is the stand-in's mode (Tx.arr(R.array.arr_dlss_modes)), stored per game only (no main-screen default: no other game has the stand-in)
     static boolean ownDlssMode(Context c, String titleId) { return Prefs.of(c).contains(Prefs.gameKey("dlss_mode", titleId)); }
     static int dlssMode(Context c, String titleId) {   // the game's own, else the recommended one (Prefs.recommended), else the stand-in's default
-        int r = Recommend.index(Recommend.DLSS_MODES, Prefs.rec(c, titleId, Recommend.UPSCALER)), d = r >= 0 ? r : DlssTune.MODE_DEFAULT;
+        int d = defaultDlssMode(c, titleId);
         return DlssTune.clamp(Prefs.of(c).getInt(Prefs.gameKey("dlss_mode", titleId), d), Tx.arr(R.array.arr_dlss_modes).length, d);
+    }
+    static int defaultDlssMode(Context c, String titleId) {
+        int r = Recommend.index(Recommend.DLSS_MODES, Prefs.rec(c, titleId, Recommend.UPSCALER));
+        return r >= 0 ? r : DlssTune.MODE_DEFAULT;
     }
     static void dlssMode(Context c, String titleId, Integer v) {
         if (v == null) Prefs.of(c).edit().remove(Prefs.gameKey("dlss_mode", titleId)).commit(); else Prefs.of(c).edit().putInt(Prefs.gameKey("dlss_mode", titleId), v).commit();
@@ -103,6 +112,17 @@ final class GameUpscaler {
     static List<String> lines(Context c, String titleId) {
         int m = mode(c, titleId); float s = sharp(c, titleId);
         if (Prefs.dlssGame(titleId)) return DlssTune.lines(dlssMode(c, titleId), clarity(c, titleId), dlssSharp(c, titleId), m, s, storedScreen(c, titleId));   // the stand-in's row; the present: Screen scaling, else the stored choice
+        return lines(m, s);
+    }
+
+    /** lines without the game's own choices (its Upscaler, sharpness, clarity and Screen scaling rows at their defaults), for the log's changed-settings lines */
+    static List<String> defaultLines(Context c, String titleId) {
+        int m = defaultMode(c, titleId); float s = sharp(c);
+        if (Prefs.dlssGame(titleId)) return DlssTune.lines(defaultDlssMode(c, titleId), DlssTune.CLARITY_DEFAULT, DlssTune.SHARP_DEFAULT, m, s, null);
+        return lines(m, s);
+    }
+
+    private static List<String> lines(int m, float s) {
         return java.util.Arrays.asList("DM_VK_NDSR=" + NDSR[m], "DM_VK_NDSR_SHARP=" + s, "DM_VK_FSR=" + (m == MODE_FSR ? 1 : 0), "DM_VK_FSR_SHARP=" + s,
                                        "DM_VK_PRESENT_NEAREST=" + (NDSR[m] == 3 ? 1 : 0));
     }
