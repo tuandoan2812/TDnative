@@ -696,6 +696,13 @@
     <string name="game_controller_colon">控制器：%1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">請按下對應 Switch %1$s 的控制器按鍵。</string>
+    <string name="game_mapping_all_controllers">所有控制器（預設）</string>
+    <string name="game_mapping_pick_controller">選擇要變更的按鍵對應：</string>
+    <string name="game_mapping_for_controller">僅適用於 %1$s。未變更的按鍵維持 Switch 位置。</string>
+    <string name="game_mapping_presets">快速配置：</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">已有此應用程式的著色器庫（%1$s）：可以遊玩。</string>
     <string-array name="arr_theme">
         <item>跟隨系統</item>

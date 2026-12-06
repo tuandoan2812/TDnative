@@ -199,6 +199,18 @@ final class Prefs {
     static boolean ownPadMap(Context c, String titleId) { return of(c).contains(gameKey("pad_map", titleId)); }
     /** null: back to Default (follows Settings) */
     static void padMap(Context c, String titleId, String spec) { put(c, gameKey("pad_map", titleId), spec); }
+    /** Per-controller button map (PadMap.deviceKey): empty/unset falls back to game/global Button mapping */
+    static String padMapForDevice(Context c, String devKey) {
+        return devKey == null || devKey.isEmpty() ? "" : of(c).getString("pad_map_dev_" + devKey, "");
+    }
+    static boolean hasPadMapForDevice(Context c, String devKey) {
+        return devKey != null && !devKey.isEmpty() && of(c).contains("pad_map_dev_" + devKey);
+    }
+    static void padMapForDevice(Context c, String devKey, String spec) {
+        if (devKey == null || devKey.isEmpty()) return;
+        if (spec == null || spec.isEmpty()) of(c).edit().remove("pad_map_dev_" + devKey).commit();
+        else of(c).edit().putString("pad_map_dev_" + devKey, spec).commit();
+    }
 
     /** Game settings › Display (per game): false = Fit (keep aspect, letterboxed; the default), true = Stretch to screen (DM_VK_STRETCH=1: the picture fills the display) */
     /** Settings › Screen rotation: false = Landscape (the default: the game window is locked to landscape on a phone), true = Automatic (no orientation request, the window follows the display, portrait too) */

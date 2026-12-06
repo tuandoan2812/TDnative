@@ -697,6 +697,13 @@
     <string name="game_controller_colon">컨트롤러: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Switch %1$s에 해당할 컨트롤러 버튼을 누르세요.</string>
+    <string name="game_mapping_all_controllers">모든 컨트롤러 (기본값)</string>
+    <string name="game_mapping_pick_controller">변경할 매핑 선택:</string>
+    <string name="game_mapping_for_controller">%1$s 전용 매핑입니다. 변경하지 않은 버튼은 Switch 위치를 따릅니다.</string>
+    <string name="game_mapping_presets">빠른 레이아웃:</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">이 앱의 셰이더 라이브러리(%1$s)가 있어서 바로 플레이할 수 있어요.</string>
     <string-array name="arr_theme">
         <item>시스템 설정 따르기</item>

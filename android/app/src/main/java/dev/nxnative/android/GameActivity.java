@@ -1977,6 +1977,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     private void padConnected(int id) {
         if (!pads.add(id)) return;
+        InputDevice d = InputDevice.getDevice(id);
+        String key = d != null ? PadMap.deviceKey(d.getVendorId(), d.getProductId(), d.getName()) : "";
+        if (!key.isEmpty() && Prefs.hasPadMapForDevice(this, key)) Native.devicePadMap(id, Prefs.padMapForDevice(this, key));
         controls.setGamepad(true);
         if (rumble != null) rumble.route(id);
         if (padMotion != null) padMotion.attach(id);

@@ -709,6 +709,13 @@
     <string name="game_controller_colon">Геймпад: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Натисніть кнопку на геймпаді для Switch %1$s.</string>
+    <string name="game_mapping_all_controllers">Усі контролери (типово)</string>
+    <string name="game_mapping_pick_controller">Виберіть розкладку для зміни:</string>
+    <string name="game_mapping_for_controller">Розкладка лише для %1$s. Незмінені кнопки відповідають позиціям Switch.</string>
+    <string name="game_mapping_presets">Швидкі макети:</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">Містить бібліотеку шейдерів цієї версії додатка (%1$s): готово до гри.</string>
     <string-array name="arr_theme">
         <item>Як у системі</item>

@@ -705,6 +705,13 @@
     <string name="game_controller_colon">Manette : %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Appuyez sur le bouton de la manette pour Switch %1$s.</string>
+    <string name="game_mapping_all_controllers">Toutes les manettes (par défaut)</string>
+    <string name="game_mapping_pick_controller">Choisissez la configuration à modifier :</string>
+    <string name="game_mapping_for_controller">Configuration pour %1$s uniquement. Les boutons inchangés suivent la disposition Switch.</string>
+    <string name="game_mapping_presets">Dispositions rapides :</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">Il a la bibliothèque de shaders de cette app (%1$s) : prêt à jouer.</string>
     <string-array name="arr_theme">
         <item>Suivre le système</item>

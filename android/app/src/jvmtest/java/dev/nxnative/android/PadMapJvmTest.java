@@ -36,6 +36,21 @@ public final class PadMapJvmTest {
         check(PadMap.summary("BUTTON_A=B").equals("Custom (as the default)"), "summary unchanged");
         check(PadMap.gameLabel(false, "").equals("As in Settings: no buttons moved") && PadMap.gameLabel(false, "BUTTON_A=A,BUTTON_B=B").equals("As in Settings: Custom (2 buttons moved)")
               && PadMap.gameLabel(true, "").equals("Default"), "a game's row names where its mapping comes from, never Default · Default");
+
+        PadMap p = PadMap.parse("BUTTON_L1=R,BUTTON_R1=L", 0);
+        p.applyFacePreset(PadMap.PRESET_XBOX_ABXY);
+        check(p.target[0] == 0 && p.target[1] == 1 && p.target[2] == 2 && p.target[3] == 3, "preset Xbox ABXY face targets");
+        check(p.target[PadMap.source("BUTTON_L1")] == 7 && p.target[PadMap.source("BUTTON_R1")] == 6, "preset keeps shoulder mapping");
+        p.applyFacePreset(PadMap.PRESET_XBOX_AB);
+        check(p.target[0] == 0 && p.target[1] == 1 && p.target[2] == 3 && p.target[3] == 2, "preset Xbox A/B face targets");
+        p.applyFacePreset(PadMap.PRESET_SWITCH);
+        check(p.target[0] == 1 && p.target[1] == 0 && p.target[2] == 3 && p.target[3] == 2, "preset Switch face targets");
+        for (int sw = 0; sw < 16; sw++) { int n = 0; for (int t : p.target) if (t == sw) n++; check(n == 1, "preset keeps 1:1 Switch buttons: " + sw); }
+        check(PadMap.parse(p.spec(), 0).spec().equals(p.spec()), "preset spec round-trips");
+
+        check(PadMap.deviceKey(0x045e, 0x0b13, "Xbox Wireless Controller").equals("045e_0b13"), "deviceKey VID/PID");
+        check(PadMap.deviceKey(0, 0, "Pro Controller (BT)!").equals("name_pro_controller_bt"), "deviceKey fallback name");
+        check(PadMap.deviceKey(0, 0, null).isEmpty() && PadMap.deviceKey(0, 0, "   ").isEmpty(), "deviceKey blank/null");
         System.out.println("ok");
     }
 }

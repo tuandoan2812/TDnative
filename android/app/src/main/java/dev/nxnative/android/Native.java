@@ -45,6 +45,9 @@ final class Native {
 
     static native void deviceRemoved(int device);
 
+    /** Per-controller button map for a device (null or empty resets to DM_PAD_MAP). */
+    static native void devicePadMap(int device, String spec);
+
     /** A gamepad / D-pad key; true when it is a pad button (the event is consumed). */
     static native boolean key(int device, int keyCode, boolean down);
 

@@ -746,6 +746,13 @@
     <string name="game_controller_colon">Controller: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Press the controller button for Switch %1$s.</string>
+    <string name="game_mapping_all_controllers">All controllers (default)</string>
+    <string name="game_mapping_pick_controller">Choose which mapping to change:</string>
+    <string name="game_mapping_for_controller">Mapping for %1$s only. Unchanged buttons follow Switch positions.</string>
+    <string name="game_mapping_presets">Quick layouts:</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">It has this app\'s shader library (%1$s): ready to play.</string>
 
     <!-- labels of the pickers (arrays; the English constants in the code stay for tests and logs) -->

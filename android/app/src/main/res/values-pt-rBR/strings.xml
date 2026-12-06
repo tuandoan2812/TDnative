@@ -704,6 +704,13 @@
     <string name="game_controller_colon">Controle: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Pressione o botão do controle para Switch %1$s.</string>
+    <string name="game_mapping_all_controllers">Todos os controles (padrão)</string>
+    <string name="game_mapping_pick_controller">Escolha qual mapeamento alterar:</string>
+    <string name="game_mapping_for_controller">Mapeamento apenas para %1$s. Botões inalterados seguem as posições do Switch.</string>
+    <string name="game_mapping_presets">Layouts rápidos:</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">Possui a biblioteca de shaders deste app (%1$s): pronto para jogar.</string>
     <string-array name="arr_theme">
         <item>Seguir o sistema</item>

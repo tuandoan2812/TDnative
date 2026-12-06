@@ -701,6 +701,13 @@
     <string name="game_controller_colon">Kumanda: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">Switch %1$s için kumanda düğmesine basın.</string>
+    <string name="game_mapping_all_controllers">Tüm kontrolcüler (varsayılan)</string>
+    <string name="game_mapping_pick_controller">Değiştirilecek eşlemeyi seçin:</string>
+    <string name="game_mapping_for_controller">Yalnızca %1$s için eşleme. Değişmeyen düğmeler Switch konumlarını izler.</string>
+    <string name="game_mapping_presets">Hızlı düzenler:</string>
+    <string name="game_preset_switch">Switch (B/A, Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B, X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">Bu uygulamanın gölgelendirici kitaplığı var (%1$s): oynamaya hazır.</string>
     <string-array name="arr_theme">
         <item>Sistemi izle</item>

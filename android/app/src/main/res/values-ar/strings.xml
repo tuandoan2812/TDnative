@@ -717,6 +717,13 @@
     <string name="game_controller_colon">ذراع التحكم: %1$s</string>
     <string name="game_switch_button">Switch %1$s</string>
     <string name="game_press_button_for_switch">اضغط زر ذراع التحكم المقابل لـ Switch %1$s.</string>
+    <string name="game_mapping_all_controllers">جميع وحدات التحكم (الافتراضي)</string>
+    <string name="game_mapping_pick_controller">اختر التعيين الذي تريد تغييره:</string>
+    <string name="game_mapping_for_controller">تعيين لـ %1$s فقط. الأزرار غير المتغيرة تتبع مواقع Switch.</string>
+    <string name="game_mapping_presets">تخطيطات سريعة:</string>
+    <string name="game_preset_switch">Switch (B/A، Y/X)</string>
+    <string name="game_preset_xbox">Xbox (A/B، X/Y)</string>
+    <string name="game_preset_xbox_ab">Xbox A/B</string>
     <string name="prepare_has_this_apps_library">لديها مكتبة مُظلِّلات هذا التطبيق (%1$s): جاهزة للعب.</string>
     <string-array name="arr_theme">
         <item>اتباع النظام</item>
