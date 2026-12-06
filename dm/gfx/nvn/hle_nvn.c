@@ -2371,10 +2371,20 @@ NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {
         LOG("[nvn] the game sets present interval %d → %d (from %s+%#llx)", ((win_t *)w)->interval, v, m ? m->name : "?", m ? (unsigned long long)((uint64_t)__builtin_return_address(0) - (uint64_t)m->base) : 0ULL); }
     ((win_t *)w)->interval = v;
 }
+// The last window crop the game set (nvnWindowSetCrop), x, y, w, h as 16 bits each in one word so a reader on another thread never sees half of a change; 0 = none (or a
+// value outside 0..65535). Read by the Vulkan replay's NDSR replacement (vka_draw.c, the profile's ndsr_dst_crop) through dm_nvn_window_crop
+static _Atomic uint64_t g_win_crop;
+int dm_nvn_window_crop(int c[4]) {
+    uint64_t v = atomic_load_explicit(&g_win_crop, memory_order_acquire);
+    for (int i = 0; i < 4; i++) c[i] = (int)(v >> (48 - 16 * i) & 0xffff);
+    return v != 0;
+}
 NVN(nvnWindowSetCrop, void, NVNwindow *w, int x, int y, int ww, int hh) {
     win_t *o = (win_t *)w; int v[4] = {x, y, ww, hh};
     if (memcmp(o->crop, v, sizeof v)) LOG("[nvn] WindowCrop %d,%d %dx%d", x, y, ww, hh);
     memcpy(o->crop, v, sizeof v);
+    uint64_t p = 0; for (int i = 0; i < 4; i++) { if (v[i] < 0 || v[i] > 0xffff) { p = 0; break; } p |= (uint64_t)v[i] << (48 - 16 * i); }
+    atomic_store_explicit(&g_win_crop, p, memory_order_release);
 }
 NVN(nvnWindowGetCrop, void, const NVNwindow *w, NVNrectangle *r) {   // Bayonetta 3 reads it back every few frames; before any SetCrop it is the whole first texture, as NVN starts it
     const win_t *o = (const win_t *)w;
