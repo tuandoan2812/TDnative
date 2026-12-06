@@ -1633,34 +1633,74 @@ NVN(nvnCommandBufferCopyCommands, void, NVNcommandBuffer *c, int n, const NVNcom
     }
 }
 static size_t rec_expand(const uint8_t *rec_, uint8_t *out);
-// A block of canonical records the host builds from control lists (rec_linear): grows by doubling
+// A block of canonical records the host builds from control lists (rec_linear): pooled up to 4 MiB per block
+enum { REC_POOL_MAX = 16, REC_POOL_INIT_CAP = 262144, REC_POOL_MAX_BYTES = 4 * 1024 * 1024 };
 typedef struct { uint8_t *buf; size_t n, cap; } rec_blk;
-static uint8_t *rec_room(rec_blk *b, size_t m) {
+static pthread_mutex_t g_rec_pool_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint8_t *buf; size_t cap; } g_rec_pool[REC_POOL_MAX];
+static int g_rec_pool_n;
+static rec_blk rec_blk_take(void) {
+    rec_blk b = {0};
+    pthread_mutex_lock(&g_rec_pool_mu);
+    if (g_rec_pool_n > 0) {
+        g_rec_pool_n--;
+        b.buf = g_rec_pool[g_rec_pool_n].buf;
+        b.cap = g_rec_pool[g_rec_pool_n].cap;
+    }
+    pthread_mutex_unlock(&g_rec_pool_mu);
+    return b;
+}
+void nvn_rec_blk_recycle(void *buf, size_t cap) {
+    if (!buf) return;
+    if (cap >= REC_POOL_INIT_CAP && cap <= REC_POOL_MAX_BYTES) {
+        pthread_mutex_lock(&g_rec_pool_mu);
+        if (g_rec_pool_n < REC_POOL_MAX) {
+            g_rec_pool[g_rec_pool_n].buf = (uint8_t *)buf;
+            g_rec_pool[g_rec_pool_n].cap = cap;
+            g_rec_pool_n++;
+            pthread_mutex_unlock(&g_rec_pool_mu);
+            return;
+        }
+        pthread_mutex_unlock(&g_rec_pool_mu);
+    }
+    free(buf);
+}
+static inline void rec_reserve(rec_blk *b, size_t m) {
     if (b->n + m > b->cap) {
-        size_t cap = b->cap ? b->cap : 4096; while (cap < b->n + m) cap *= 2;
+        size_t cap = b->cap ? b->cap : REC_POOL_INIT_CAP;
+        while (cap < b->n + m) cap *= 2;
         uint8_t *nb = realloc(b->buf, cap); if (!nb) die("NVN command list: out of memory for a linear copy");
         b->buf = nb; b->cap = cap;
     }
+}
+static inline uint8_t *rec_room(rec_blk *b, size_t m) {
+    rec_reserve(b, m);
     uint8_t *p = b->buf + b->n; b->n += m; return p;
 }
-// A recording's records in order, appended to b and ending in OP_END: compact records expanded (rec_expand), the called lists' pieces already in the list (CallCommands).
+// A recording's records in order, appended to b and ending in OP_END: compact records expanded directly into b (rec_expand), the called lists' pieces already in the list (CallCommands).
 // The one place a control list becomes the canonical stream the replay, the capture and the replay walkers read (nvnQueueSubmitCommands). A piece runs what its command memory
 // holds at submit: the records that fit in it (nvn_piece_record)
-static void rec_linear(rec_blk *b, uint64_t handle) {
+static void rec_linear(rec_blk *b, uint64_t handle, int *has_sync) {
     ctl_iter it = { (const uint8_t *)(uintptr_t)handle, 0 }; uint64_t v; op_hdr h;
     while (ctl_next(&it, &v)) {
         size_t k = ctl_chunk_bytes(v);
         for (const uint8_t *p = ctl_addr(v), *pe = p + k; nvn_piece_record((const void *)(uintptr_t)handle, v, p, pe, &h); ) {
-            uint8_t x[REC_EXPAND_MAX] __attribute__((aligned(8))); const uint8_t *src = p; size_t m = h.size;
-            if (rec_compact(h.op)) { m = rec_expand(p, x); src = x; }
-            memcpy(rec_room(b, m), src, m); p += h.size;
+            if (rec_compact(h.op)) {
+                rec_reserve(b, REC_EXPAND_MAX);
+                b->n += rec_expand(p, b->buf + b->n);
+            } else {
+                if (has_sync && (h.op == OP_FENCE_SYNC || h.op == OP_WAIT_SYNC || h.op == OP_WAIT_EVENT || h.op == OP_SIGNAL_EVENT || h.op == OP_CALL || h.op == OP_JUMP))
+                    *has_sync = 1;
+                memcpy(rec_room(b, h.size), p, h.size);
+            }
+            p += h.size;
         }
     }
     put_hdr(rec_room(b, 8), OP_END, 8);
 }
 // Its records in order, ending in OP_END
 uint8_t *nvn_rec_linear(uint64_t handle, size_t *len) {
-    rec_blk b = {0}; rec_linear(&b, handle);
+    rec_blk b = {0}; rec_linear(&b, handle, NULL);
     if (len) *len = b.n;
     return b.buf;
 }
@@ -2254,17 +2294,18 @@ void dm_gfx_suspend(int on) {
 // as upstream's queue snapshots it (nvn_queue.inc nq_flatten). The block is the backend's to free once it has replayed it (mtl_sub_keep: the Vulkan replay worker replays after the
 // game goes on); a backend that replays within mtl_sub_commit leaves it to be freed here
 __attribute__((weak)) int mtl_sub_keep(void *block) { (void)block; return 0; }
+__attribute__((weak)) int mtl_sub_keep_ex(void *block, size_t cap, int has_sync) { (void)cap; (void)has_sync; return mtl_sub_keep(block); }
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
     dm_host_mutex_lock(&g_sub_mu);
     dm_host_work++; mtl_prepare(); dm_host_work--;
     gfx_enter();
     uint64_t t0 = now_ns(), c0 = plat_clock_ns(CLOCK_THREAD_CPUTIME_ID), i0, y0, s0 = thr_sys_ns(); thr_counts(&i0, &y0);
-    rec_blk blk = {0}; uint64_t lh_[16], *lh = n <= 16 ? lh_ : malloc(sizeof *lh * (size_t)n);
+    rec_blk blk = rec_blk_take(); int has_sync = 0; uint64_t lh_[16], *lh = n <= 16 ? lh_ : malloc(sizeof *lh * (size_t)n);
     if (!lh) die("NVN submit: out of memory for %d handles", n);
     for (int i = 0; i < n; i++) {   // offsets first: the block moves while it grows
         if (!h[i]) { lh[i] = UINT64_MAX; continue; }
         if (h[i] & 7 || h[i] >= CTL_ADDR_LIMIT) { static int red; if (red++ < 8) LOG("[RED] QueueSubmitCommands: handle %#llx is no command list, not run", (unsigned long long)h[i]); lh[i] = UINT64_MAX; continue; }
-        lh[i] = blk.n; rec_linear(&blk, h[i]);
+        lh[i] = blk.n; rec_linear(&blk, h[i], &has_sync);
     }
     for (int i = 0; i < n; i++) lh[i] = lh[i] == UINT64_MAX ? 0 : (uint64_t)(uintptr_t)(blk.buf + lh[i]);
     ((queue_t *)q)->submits++;
@@ -2276,9 +2317,9 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     mtl_sub_index(lh, n);
     for (int i = 0; i < n; i++) { mtl_exec_rest(lh + i + 1, n - i - 1); mtl_exec((const uint8_t *)(uintptr_t)lh[i]); }
     mtl_exec_rest(NULL, 0);
-    int kept = blk.buf && mtl_sub_keep(blk.buf);
+    int kept = blk.buf && mtl_sub_keep_ex(blk.buf, blk.cap, has_sync);
     mtl_sub_commit();
-    if (!kept) free(blk.buf);
+    if (!kept) nvn_rec_blk_recycle(blk.buf, blk.cap);
     if (lh != lh_) free(lh);
     pthread_mutex_unlock(&g_sub_mu);
     uint64_t dw = now_ns() - t0;

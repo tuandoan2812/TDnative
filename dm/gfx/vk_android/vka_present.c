@@ -63,7 +63,7 @@ static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used; } g_fr[NFRAME];
 static VkCommandPool g_ppool; static unsigned g_fi;
-static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
+static uint64_t g_refresh_ns, g_last_desired, g_vblank_ref, g_drawable_ns;
 static uint64_t g_fg_acquire_ns, g_fg_gpu_ns;   // present thread, for one game frame
 static int g_recreate;
 static struct { uint64_t n; double t; } g_pres[PRING];
@@ -734,7 +734,7 @@ static int swap_create(void) {
     }
     g_refresh_ns = 0;
     if (V.display_timing && vk.vkGetRefreshCycleDurationGOOGLE) { VkRefreshCycleDurationGOOGLE rc; if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, sw, &rc)) g_refresh_ns = rc.refreshDuration; }
-    g_last_desired = 0; g_recreate = 0;
+    g_last_desired = 0; g_vblank_ref = 0; g_recreate = 0;
     g_refresh_n = 0;
     VLOG("swapchain %ux%u, %u images, format %d, FIFO, transform %#x (surface %#x%s), refresh %.2f Hz%s", ext.width, ext.height, g_nimg, pick.format, pre, caps.currentTransform,
          rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
@@ -783,7 +783,10 @@ static void timing_poll(void) {
     if (!V.display_timing || !g_swap || !vk.vkGetPastPresentationTimingGOOGLE) return;
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t n = 16;
     if (vk.vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &n, pt) < 0) return;
-    for (uint32_t i = 0; i < n; i++) pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+    for (uint32_t i = 0; i < n; i++) {
+        pres_note(pt[i].presentID, pt[i].actualPresentTime / 1e9);
+        if (pt[i].actualPresentTime > g_vblank_ref) g_vblank_ref = pt[i].actualPresentTime;
+    }
     // Every 300 game frames: from the moment a frame's last submission was handed to the queue to its first refresh on screen (the host's share of the input latency)
     static double lat[300]; static int nl;
     for (uint32_t i = 0; i < n; i++) {
@@ -847,7 +850,7 @@ static void refresh_poll(void) {
     if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) && rc.refreshDuration && rc.refreshDuration != g_refresh_ns) {
         uint64_t a = rc.refreshDuration, b = g_refresh_ns, d = a > b ? a - b : b - a;
         if (b && d * 100 < b) g_refresh_ns = a;
-        else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_last_desired = 0; }
+        else { VLOG("display refresh %.2f Hz", 1e9 / rc.refreshDuration); g_refresh_ns = rc.refreshDuration; g_last_desired = 0; g_vblank_ref = 0; }
     }
     if (g_refresh_n > 300) g_refresh_n = 0;   // settled
 }
@@ -1040,32 +1043,67 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
+    vka_qhold_add(0, th1 - th0);
+    pthread_mutex_unlock(&V.qmu);
     VkResult pr = r;
     if (!r) {
         // The image's desired present time, chosen here, after the waits above (the frame's timeline value, a gate, the queue lock) and the submission: chosen before them
         // it could be past already when presented (a wait of up to the gate's 30 ms on Turnip), and a failed submission advanced the next frame's time
         uint64_t want = 0, period = (uint64_t)((it->hold > 0 ? it->hold : it->period) * 1e9);
+        int subv = !g_fg_on && VKA_ENV("DM_VK_PRESENT_SUBVBLANK", 1);
         // With frame generation every image gets a time too, at least one refresh after the one before: a game frame and its generated frames are handed over back to back,
         // and with their hold under 1.5 refreshes (4x at 25 fps: 10 ms) they went out untimed, two landed in one refresh and the compositor dropped one (on the Portal
         // about 48 of 105 a second, mostly generated frames, so the screen showed little more than the game's own rate)
         if (g_fg_on && g_refresh_ns && period < g_refresh_ns) period = g_refresh_ns;
         if (g_refresh_ns && (period > g_refresh_ns * 3 / 2 || g_fg_on)) {   // hold each image for its present period: the panel refreshes faster than the game presents
-            uint64_t now = now_ns(); want = g_last_desired ? g_last_desired + period : now;
-            if (want < now) want = now;
-            // A game frame's first image at most one hold from now (DM_LSFG_PACE_GAME, live, on), still a refresh after the image before: each time chained on the one before,
-            // a chain running ahead of the clock was never pulled back, and every image of every later frame waited that much longer. (Timing it from when the GPU will have
-            // made the images, learned from the shown times, fed on itself: a late present thread learned a longer delay, 26 images a second or 180 ms on Orbitals)
-            if (g_fg_on && it->first && g_last_desired && want > now + period && VKA_ENV("DM_LSFG_PACE_GAME", 1))
-                want = now + period > g_last_desired + g_refresh_ns ? now + period : g_last_desired + g_refresh_ns;
-            g_last_desired = want; want -= g_refresh_ns / 2;
+            uint64_t now = now_ns();
+            if (subv) {
+                uint64_t step = ((period + g_refresh_ns / 2) / g_refresh_ns) * g_refresh_ns;
+                if (!step) step = g_refresh_ns;
+                uint64_t base = (g_vblank_ref && g_vblank_ref <= now && now - g_vblank_ref < 5000000000ull) ? g_vblank_ref : (g_last_desired ? g_last_desired : now);
+                if (!g_last_desired || now > g_last_desired + 200000000ull) {
+                    uint64_t k = now > base ? ((now - base + g_refresh_ns - 1) / g_refresh_ns) : 1;
+                    want = base + k * g_refresh_ns;
+                } else {
+                    want = g_last_desired + step;
+                    if (want < now) {
+                        uint64_t k = now > base ? ((now - base + g_refresh_ns - 1) / g_refresh_ns) : 1;
+                        want = base + k * g_refresh_ns;
+                        if (want < g_last_desired + g_refresh_ns) want = g_last_desired + g_refresh_ns;
+                    }
+                }
+                if (want > now + step + g_refresh_ns) {
+                    uint64_t tgt = now + step;
+                    uint64_t k = tgt > base ? ((tgt - base + g_refresh_ns - 1) / g_refresh_ns) : 1;
+                    want = base + k * g_refresh_ns;
+                }
+                g_last_desired = want; want -= g_refresh_ns / 2;
+            } else {
+                want = g_last_desired ? g_last_desired + period : now;
+                if (want < now) want = now;
+                // A game frame's first image at most one hold from now (DM_LSFG_PACE_GAME, live, on), still a refresh after the image before: each time chained on the one before,
+                // a chain running ahead of the clock was never pulled back, and every image of every later frame waited that much longer. (Timing it from when the GPU will have
+                // made the images, learned from the shown times, fed on itself: a late present thread learned a longer delay, 26 images a second or 180 ms on Orbitals)
+                if (g_fg_on && it->first && g_last_desired && want > now + period && VKA_ENV("DM_LSFG_PACE_GAME", 1))
+                    want = now + period > g_last_desired + g_refresh_ns ? now + period : g_last_desired + g_refresh_ns;
+                g_last_desired = want; want -= g_refresh_ns / 2;
+            }
         } else g_last_desired = 0;
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
         VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
-        pr = vk.vkQueuePresentKHR(V.q, &pi);
+        if (V.pq && V.pq != V.q) {
+            pthread_mutex_lock(&V.pqmu);
+            pr = vk.vkQueuePresentKHR(V.pq, &pi);
+            pthread_mutex_unlock(&V.pqmu);
+        } else {
+            pthread_mutex_lock(&V.qmu);
+            uint64_t tp0 = now_ns();
+            pr = vk.vkQueuePresentKHR(V.q, &pi);
+            vka_qhold_add(1, now_ns() - tp0);
+            pthread_mutex_unlock(&V.qmu);
+        }
     }
-    vka_qhold_add(0, th1 - th0); vka_qhold_add(1, now_ns() - th1);
-    pthread_mutex_unlock(&V.qmu);
     g_fr[k].held = im;
     if (!r) vka_ctl_shot_done(g_fr[k].fence);
     if (r == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) vka_device_lost(r ? "the present's submission" : "vkQueuePresentKHR");

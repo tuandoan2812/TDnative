@@ -60,7 +60,7 @@ static int vka_placed_probe_n(VkDeviceSize n, int adv) {
 static int vka_placed_probe(void) { return vka_placed_probe_n(64 << 10, 0); }
 
 vka_fns vk;
-vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER};
+vka_dev V = {.qmu = PTHREAD_MUTEX_INITIALIZER, .pqmu = PTHREAD_MUTEX_INITIALIZER};
 static int g_state;   // 0 not tried, 1 up, -1 failed
 static int g_fault_on;   // VK_EXT_device_fault enabled (fault_report)
 static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -158,6 +158,7 @@ static int init_once(void) {
       // Sparse residency images (vka_sparse.c) need it all: binding on the replay's queue, 2D residency, the standard block shape (NVN's 64 KB tiles) and strict non-resident reads
       // (an unbound tile reads 0, as an unmapped NVN page). The features are enabled with every other supported one (vkGetPhysicalDeviceFeatures2 below)
       V.sparse_res = pf.sparseBinding && pf.sparseResidencyImage2D && sp->residencyStandard2DBlockShape && sp->residencyNonResidentStrict && V.qf < nq && (qp[V.qf].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT); }
+    uint32_t qcount = V.qf < nq ? qp[V.qf].queueCount : 1;
     free(qp);
     if (V.qf == UINT32_MAX) { VRED("no graphics + compute queue family"); return 0; }
 
@@ -278,8 +279,9 @@ static int init_once(void) {
     V.bda = f12.bufferDeviceAddress; V.uab = f12.descriptorBindingSampledImageUpdateAfterBind && f12.descriptorBindingPartiallyBound && f12.runtimeDescriptorArray;
     V.sampled_nonuniform = f12.shaderSampledImageArrayNonUniformIndexing;
     V.placed = placed && fmp.memoryMapPlaced; V.placed_range = placed && fmp.memoryMapRangePlaced; V.unmap_reserve = placed && fmp.memoryUnmapReserve;
-    float prio = 1.f;
-    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = V.qf, .queueCount = 1, .pQueuePriorities = &prio};
+    int use_pq = qcount >= 2 && VKA_ENV("DM_VK_PRESENT_QUEUE", 1);
+    float prio[2] = {1.f, 1.f};
+    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = V.qf, .queueCount = use_pq ? 2u : 1u, .pQueuePriorities = prio};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
     const VkAllocationCallbacks *vka_hostmem_device_callbacks(int driver_id);   // vka_hostmem.c: the arena on Qualcomm's driver (DM_VK_HOSTMEM_ARENA)
@@ -317,6 +319,8 @@ static int init_once(void) {
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
+    if (use_pq) vk.vkGetDeviceQueue(V.dev, V.qf, 1, &V.pq); else V.pq = V.q;
+    VLOG("present queue: %s (queueCount=%u, DM_VK_PRESENT_QUEUE)", V.pq != V.q ? "dedicated queue 1" : "shared queue 0", qcount);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
     vka_kgsl_after(V.perf_hint != NULL);
@@ -633,8 +637,8 @@ uint64_t vka_done_at(uint64_t fence) {
     return v == fence && atomic_load(&g_done_at_v[k]) == fence ? t : 0;
 }
 
-uint64_t vka_fence_last(void) { pthread_mutex_lock(&g_fmu); uint64_t f = g_fence; pthread_mutex_unlock(&g_fmu); return f; }
-uint64_t vka_fence_next(void) { pthread_mutex_lock(&g_fmu); uint64_t f = ++g_fence; pthread_mutex_unlock(&g_fmu); return f; }
+uint64_t vka_fence_last(void) { return __atomic_load_n(&g_fence, __ATOMIC_ACQUIRE); }
+uint64_t vka_fence_next(void) { pthread_mutex_lock(&g_fmu); uint64_t f = g_fence + 1; __atomic_store_n(&g_fence, f, __ATOMIC_RELEASE); pthread_mutex_unlock(&g_fmu); return f; }
 void vka_fence_post(uint64_t fence, void *ops, int n, void (*run)(void *, int)) {
     pthread_mutex_lock(&g_fmu);
     while (g_post[fence % POST_RING].fence && g_post[fence % POST_RING].fence != fence) pthread_cond_wait(&g_fcv, &g_fmu);   // that slot's earlier fence has not completed yet
@@ -1044,6 +1048,8 @@ static void sblk_trim(uint64_t done, uint64_t udone) {
         } else { if (id) idle += b->size; pp = &b->next; }
     }
 }
+static _Atomic uint64_t g_up_bytes_total;
+uint64_t vka_up_bytes_total(void) { return atomic_load_explicit(&g_up_bytes_total, memory_order_relaxed); }
 int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     if (!align) align = 16;
     int c = vka_scr_up ? 1 : 0;
@@ -1062,6 +1068,7 @@ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
     }
     b->used = o + n; *out = (vka_span){b->buf, b->ptr + o, o};
     if (c) g_ubytes += n;
+    atomic_fetch_add_explicit(&g_up_bytes_total, (uint64_t)n, memory_order_relaxed);
     pthread_mutex_unlock(&g_smu);
     return 1;
 }
@@ -1474,12 +1481,81 @@ void vka_floor_done(int counted) {     // the completion thread, that submission
     atomic_fetch_sub(&g_tail_n, 1);
     if (floor_mode() == 2) floor_set_(floor_top(), 1, 0);
 }
+static _Atomic int g_burst_on;
+static uint64_t g_burst_until_f, g_burst_log_f;
+static int g_burst_logs;
+int vka_burst_active(void) { return atomic_load_explicit(&g_burst_on, memory_order_relaxed); }
+static int burst_enabled(void) {
+    return (V.perf_hint || g_kg_n) && VKA_ENV("DM_VK_BURST_GOV", 1) > 0 && VKA_ENV("DM_VK_GPU_FLOOR", -1) != 0 && floor_mode() == 0;
+}
+void vka_burst_observe(uint64_t frame, uint32_t frame_draws, uint32_t frame_disp, uint64_t frame_up_bytes, double frame_rec_ms) {
+    double mtl_gpu_ms(uint64_t f);
+    int vka_perf_thermal_status(void);
+    if (!burst_enabled() || floor_top() >= 100) {
+        if (atomic_exchange_explicit(&g_burst_on, 0, memory_order_relaxed)) {
+            floor_set_(floor_top(), 0, 0);
+            if (VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0) > 0) VLOG("burst governor: disabled at frame %llu", (unsigned long long)frame);
+        }
+        return;
+    }
+    int d_thr = VKA_ENV("DM_VK_BURST_DRAWS", 6000);
+    int hold = VKA_ENV("DM_VK_BURST_HOLD", 20);
+    if (d_thr < 100) d_thr = 100;
+    if (hold < 1) hold = 20;
+    double gpu_ms = -1.0, gpu_prev = -1.0;
+    for (uint64_t k = 1; k <= 6 && k < frame; k++) {
+        double gm = mtl_gpu_ms(frame - k);
+        if (gm >= 0.0) {
+            if (gpu_ms < 0.0) gpu_ms = gm;
+            else { gpu_prev = gm; break; }
+        }
+    }
+    int th = vka_perf_thermal_status();
+    uint32_t eff_draws = th >= 3 ? (uint32_t)d_thr + 1500u : (uint32_t)d_thr;
+    int eff_hold = th >= 3 ? (hold > 12 ? hold / 2 : 8) : hold;
+    const char *why = NULL;
+    if (frame_draws >= eff_draws) why = "draws";
+    else if (th < 3 && frame_disp >= 180) why = "disp";
+    else if (th < 3 && frame_draws >= 2000 && frame_up_bytes >= (12ull << 20)) why = "upload";
+    else if (th < 3 && frame_draws >= 3000 && gpu_ms >= 16.5 && gpu_prev >= 16.5) why = "gpu";
+    if (why) {
+        g_burst_until_f = frame + (uint64_t)eff_hold;
+        int was = atomic_exchange_explicit(&g_burst_on, 1, memory_order_relaxed);
+        floor_set_(100, 0, 0);
+        if (!was && (g_burst_logs < 24 || frame >= g_burst_log_f + 300 || VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0) > 0)) {
+            g_burst_logs++;
+            g_burst_log_f = frame;
+            VLOG("burst governor: ENGAGED at frame %llu (%s: draws=%u disp=%u up=%.1fMB rec=%.1fms gpu=%.1fms; hold=%d th=%d)",
+                 (unsigned long long)frame, why, frame_draws, frame_disp, frame_up_bytes / (1024.0 * 1024.0), frame_rec_ms, gpu_ms, eff_hold, th);
+        }
+    } else if (atomic_load_explicit(&g_burst_on, memory_order_relaxed) && frame > g_burst_until_f) {
+        int tgt = floor_top();
+        atomic_store_explicit(&g_burst_on, 0, memory_order_relaxed);
+        floor_set_(tgt, 0, 0);
+        if (g_burst_logs < 24 || frame >= g_burst_log_f + 300 || VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0) > 0) {
+            g_burst_logs++;
+            g_burst_log_f = frame;
+            VLOG("burst governor: RELEASED at frame %llu (back to %d %%)", (unsigned long long)frame, tgt);
+        }
+    }
+}
 void vka_gpu_floor(void) {
     int mode = floor_mode(); if (mode < 0 || mode == 2) return;
     int s = floor_top();
     uint64_t vka_frame(void);
     uint64_t f = vka_frame();
     if (mode == 1) s = floor_auto(s, f);
+    else if (burst_enabled() && atomic_load_explicit(&g_burst_on, memory_order_relaxed)) {
+        if (f <= g_burst_until_f) { if (s < 100) s = 100; }
+        else {
+            atomic_store_explicit(&g_burst_on, 0, memory_order_relaxed);
+            if (g_burst_logs < 24 || f >= g_burst_log_f + 300 || VKA_ENV("DM_VK_GPU_FLOOR_LOG", 0) > 0) {
+                g_burst_logs++;
+                g_burst_log_f = f;
+                VLOG("burst governor: RELEASED at frame %llu (back to %d %%)", (unsigned long long)f, s);
+            }
+        }
+    }
     static uint64_t sent_f;   // the KGSL rule again every 30 frames (it is lost when the GMU registers the context again)
     int again = !V.perf_hint && (f >= sent_f + 30 || f < sent_f);
     if (again) sent_f = f;

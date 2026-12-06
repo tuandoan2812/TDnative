@@ -542,6 +542,9 @@ DM_VK_BC_RT	developer	Graphics			text			both
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both							
 DM_VK_BIND_LOG	developer	Diagnostics			text			both							
 DM_VK_BISECT	developer	Diagnostics			text			both							
+DM_VK_BURST_DRAWS	developer	Performance			text			both							
+DM_VK_BURST_GOV	developer	Performance			text			both							
+DM_VK_BURST_HOLD	developer	Performance			text			both							
 DM_VK_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_VK_CB_RELEASE	developer	Diagnostics			text			both							
 DM_VK_CHUNK	developer	Graphics			text			both							
@@ -759,7 +762,9 @@ DM_VK_PRESENT_NEAREST	developer	Performance			text			both
 DM_VK_PRESENT_ORDER	developer	Diagnostics			text			both							
 DM_VK_PRESENT_OWNFMT	developer	Diagnostics			text			both							
 DM_VK_PRESENT_PREWAIT	developer	Diagnostics			text			both							
+DM_VK_PRESENT_QUEUE	developer	Performance			text			both							
 DM_VK_PRESENT_SCALE	developer	Performance			text			both							
+DM_VK_PRESENT_SUBVBLANK	developer	Performance			text			both							
 DM_VK_PRETRANSFORM	developer	Graphics			text			both							
 DM_VK_PREWARM	developer	Graphics			text		4 threads; 0 (off) with Qualcomm's driver before 512.800	both							
 DM_VK_PREWARM_COMPUTE_SEED	developer	Graphics			text			both							

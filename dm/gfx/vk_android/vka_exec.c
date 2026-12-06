@@ -696,6 +696,16 @@ static void sh_save(unsigned slot) {   // the slot's last use is done: its segme
     atomic_store(&g_sh_use[slot][j], use); g_slot_nq[slot] = 0;
 }
 static int g_sub_cont;
+static uint64_t g_bf_frame, g_bf_draws0, g_bf_disp0, g_bf_up0, g_bf_rec_ns;
+static void burst_check(uint64_t add_rec_ns) {
+    uint64_t f = g_job_frame_set ? g_job_frame : g_frame;
+    uint64_t d = 0, disp = 0; vka_draw_stats(&d, NULL, &disp, NULL);
+    uint64_t up = vka_up_bytes_total();
+    uint32_t fd = (uint32_t)(d >= g_bf_draws0 ? d - g_bf_draws0 : 0);
+    uint32_t fdisp = (uint32_t)(disp >= g_bf_disp0 ? disp - g_bf_disp0 : 0);
+    uint64_t fup = up >= g_bf_up0 ? up - g_bf_up0 : 0;
+    vka_burst_observe(f, fd, fdisp, fup, (double)(g_bf_rec_ns + add_rec_ns) / 1e6);
+}
 void vka_rp_sub_cont(int on) { g_sub_cont = on != 0; }
 void vka_rp_sub_begin(void) {
     int cont = g_sub_cont; g_sub_cont = 0;
@@ -706,7 +716,10 @@ void vka_rp_sub_begin(void) {
     // the GPU's reads; one that stays lies in the commands themselves
     if (VKA_ENV("DM_VK_PART_SERIAL", 0) && vka_ok() && !vka_hung()) vka_queue_idle();
     atomic_store_explicit(&g_rec_tid, gettid(), memory_order_relaxed); replay_nice();
-    { uint64_t f = g_job_frame_set ? g_job_frame : g_frame; if (atomic_load(&g_fstart_f[f % 64]) != f) { atomic_store(&g_fstart[f % 64], now_ns()); atomic_store(&g_fstart_f[f % 64], f); } }
+    { uint64_t f = g_job_frame_set ? g_job_frame : g_frame;
+      if (atomic_load(&g_fstart_f[f % 64]) != f) { atomic_store(&g_fstart[f % 64], now_ns()); atomic_store(&g_fstart_f[f % 64], f); }
+      if (f != g_bf_frame) { uint64_t d = 0, disp = 0; vka_draw_stats(&d, NULL, &disp, NULL); g_bf_frame = f; g_bf_draws0 = d; g_bf_disp0 = disp; g_bf_up0 = vka_up_bytes_total(); g_bf_rec_ns = 0; }
+    }
     g_npost = 0; g_rc_rec = 0; g_cb = VK_NULL_HANDLE;
     if (!vka_init()) return;
     vka_gpu_floor();
@@ -740,9 +753,10 @@ void vka_rp_sub_begin(void) {
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(g_cb, &bi);
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
+    uint64_t jf = g_job_frame_set ? g_job_frame : g_frame;
     if (ts_init()) {
         qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS);
-        g_slot_frame[k] = g_frame; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(g_frame);
+        g_slot_frame[k] = jf; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(jf);
         g_cal_on[k] = 0; atomic_store(&g_cal_post[k], 0);
         if (atomic_load_explicit(&g_tscal, memory_order_relaxed) > 0) { for (unsigned q = 0; q < 2 * (NCHUNK + 1); q++) atomic_store(&g_cal_seenq[k][q], 0); atomic_store(&g_cal_arm[k], 1); }
         g_sq_n = 0; g_sq_base = (int)k * SEGQ; g_slot_nq[k] = 0; atomic_fetch_add(&g_slot_use[k], 1);
@@ -753,7 +767,7 @@ void vka_rp_sub_begin(void) {
         }
         if (g_sqp) qf.reset(g_cb, g_sqp, (uint32_t)g_sq_base, SEGQ);
     }
-    vka_gp_sub_begin(g_cb, g_frame);
+    vka_gp_sub_begin(g_cb, jf);
     vka_enc_start(g_cb);
     vka_barrier(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
     vka_crumb(g_cb, CR_PART_BEGIN, 0);
@@ -874,6 +888,7 @@ static void chunk(void) {
     vka_crumb(g_cb, CR_PART_END, 0);
     vka_up_flush(); vka_up_throttle();   // the upload batch goes first: the part may use what it made (vka_dev.c "Upload batches")
     vka_ind_check();   // DM_VK_IND_PEEK=4 (vka_draw.c): this part's indirect arguments, as the GPU will read them, after the parts before it are done
+    burst_check(now_ns() - g_sub_t0);
     // With the encoder the part's end, its submit and the next part's reset and begin are made on its thread, in order with the calls before: the replay thread goes on
     if (vka_enc_call(part_submit, &pe, sizeof pe)) { vka_enc_call(part_begin, &pb, sizeof pb); vka_enc_switch(next); }
     else { part_submit(&pe); part_begin(&pb); }
@@ -977,8 +992,10 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (g_slot_ts[k]) { g_part_draws[k][g_slot_parts[k] - 1] = (uint32_t)(g_stat_draws - g_chunk_d0); qf.write(g_cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, k * QPS + 2 * (g_slot_parts[k] - 1) + 1); }
     vka_gp_commit(g_cb, fence);
     VkResult r = vk.vkEndCommandBuffer(g_cb);
-    g_rec_ns += now_ns() - g_sub_t0;
-    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
+    uint64_t sub_rec = now_ns() - g_sub_t0;
+    g_rec_ns += sub_rec;
+    g_bf_rec_ns += sub_rec;
+    g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, sub_rec, 0};
     vka_tex_gw_commit(fence);
     vka_floor_commit(tail);
     tc0 = now_ns();
@@ -988,6 +1005,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     if (!signal && !g_slot[ks].vf) { VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; if (vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[ks].vf)) g_slot[ks].vf = VK_NULL_HANDLE; }
     if (g_slot_ts[ks]) cal_submit(ks * QPS + 2 * (g_slot_parts[ks] - 1) + 1);
     vka_ind_check();   // DM_VK_IND_PEEK=4 (vka_draw.c): the last part's indirect arguments, as the GPU will read them
+    burst_check(0);
     uint64_t gt = gate_take();
     if (!r) r = vka_submit_fence(g_cb, signal, !signal ? g_slot[ks].vf : VK_NULL_HANDLE, gt);
     if (gt) vka_qtrace(QT_GATE_SUB, S.serial, fence, gt, (uint32_t)r, 1, 0, 0, NULL);
