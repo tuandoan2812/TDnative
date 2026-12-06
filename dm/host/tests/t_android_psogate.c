@@ -79,8 +79,8 @@ int main(void) {
     CHECK(!vkpg_spec_ok(32765, 65530, 50) && !vkpg_spec_ok(57807, 65530, 50) && !vkpg_spec_ok(66276, 65530, 50) && !vkpg_spec_ok(11645, 65530, 10), "and not from half of it on (#338 ran prewarm on at 57,807 and 64,529)");
     CHECK(vkpg_spec_ok(-1, 65530, 50) && vkpg_spec_ok(60000, 0, 50) && vkpg_spec_ok(60000, -1, 50) && vkpg_spec_ok(60000, 65530, 0), "an unknown count or limit holds nothing");
     // The default cap by driver
-    CHECK(vkpg_cap_default(1) == 1 && vkpg_cap_default(0) == VKPG_CAP, "one compile at a time on Turnip, the cap elsewhere");
-    CHECK(vkpg_slots(6430, 10616, 65530, vkpg_cap_default(1)) == 1, "Turnip with memory and maps to spare: still one");
+    CHECK(vkpg_cap_default(1) == 2 && vkpg_cap_default(0) == VKPG_CAP, "two compiles at a time on Turnip, the cap elsewhere");
+    CHECK(vkpg_slots(6430, 10616, 65530, vkpg_cap_default(1)) == 2, "Turnip with memory and maps to spare: two");
     CHECK(!vkpg_take_oldest(1999, 2000, 0) && vkpg_take_oldest(2000, 2000, 0) && !vkpg_take_oldest(5000, 2000, -1), "the oldest's turn: waited long enough and the cheap ones had their time");
 
     // Ocarina of Time's Castle Town market on Turnip, cold (run2-tu, 2026-11-11), in ticks of 10 ms: 552 pipelines queued within a few seconds, 58 of their libraries slow

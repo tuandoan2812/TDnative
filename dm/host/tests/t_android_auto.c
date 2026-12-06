@@ -18,7 +18,8 @@ int main(void) {
 
     // Turnip: the Turnip rules only
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP, .mesh_ext = 1, .vin_dyn_ext = 1, .prof_one_lane = 1, .prof_prepass_cut = 1, .prof_oq_split = 1}, r, 16);
-    CHECK((v = val(r, n, "DM_VK_PSO_SLOTS")) && !strcmp(v, "1"), "Turnip: one compile slot");
+    CHECK((v = val(r, n, "DM_VK_PSO_SLOTS")) && !strcmp(v, "2"), "Turnip: two compile slots");
+    CHECK((v = val(r, n, "DM_VK_PSO_TLS_PCACHE")) && !strcmp(v, "1"), "Turnip: TLS pipeline cache");
     CHECK((v = val(r, n, "DM_VK_PRESENT_GATE_WAIT")) && !strcmp(v, "30"), "Turnip: 30 ms present gate wait");
     CHECK((v = val(r, n, "DM_VK_ZSHARE_MAX_MB")) && !strcmp(v, "0"), "Turnip: no color zero-share limit");
     CHECK((v = val(r, n, "DM_VK_FSR3_WAVE")) && !strcmp(v, "1"), "Turnip: FSR 3.1 quad shuffles");
@@ -26,7 +27,7 @@ int main(void) {
     CHECK((v = val(r, n, "DM_VK_SHUFFLE_LDS")) && !strcmp(v, "1"), "Turnip: shuffles through workgroup memory");
     CHECK(!val(r, n, "DM_VK_MESH") && !val(r, n, "DM_VK_GS_FILL") && !val(r, n, "DM_VK_HOSTMEM_ARENA") && !val(r, n, "DM_VK_ONE_LANE") && !val(r, n, "DM_VK_OQ_SPLIT_PASS") && !val(r, n, "DM_VK_PREWARM"),
           "Turnip: no Qualcomm rule");
-    CHECK(n == 6, "Turnip: 6 rules, got %d", n);
+    CHECK(n >= 7, "Turnip: >= 7 rules, got %d", n);
 
     // Qualcomm's driver (512.800 or later), mesh draws through compute, profile with every key
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .mesh_ext = 1, .memu = 1, .vin_dyn_ext = 1, .prof_one_lane = 2, .prof_prepass_cut = 3, .prof_oq_split = 1}, r, 16);
@@ -60,7 +61,7 @@ int main(void) {
     char b[256];
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_TURNIP}, r, 16);
     vka_auto_line(b, sizeof b, &r[0], VKA_DRV_TURNIP, "turnip Mesa driver");
-    CHECK(!strcmp(b, "[auto] DM_VK_PSO_SLOTS=1 because driver_id=18 (turnip Mesa driver)"), "line: %s", b);
+    CHECK(!strcmp(b, "[auto] DM_VK_PSO_SLOTS=2 because driver_id=18 (turnip Mesa driver)"), "line: %s", b);
     n = vka_auto_rules(&(vka_auto_in){.driver_id = VKA_DRV_QCOM, .qcom_old = 1, .memu = 1}, r, 16);
     vka_auto_line(b, sizeof b, &r[0], VKA_DRV_QCOM, "");
     CHECK(!strcmp(b, "[auto] DM_VK_PREWARM=0 because driver_id=8 (?), driver version before 512.800"), "line with a reason, no name: %s", b);

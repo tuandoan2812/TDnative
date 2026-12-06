@@ -49,7 +49,7 @@ static inline int vkpg_spec_ok(long maps, long max, int pct) { return max <= 0 |
 // DM_VK_PSO_SLOTS's default by driver (driverID): one on Turnip (VK_DRIVER_ID_MESA_TURNIP), as g_pw_one ran them before 2026-11-11. With the gate at 4 slots Mario Kart
 // World lost the device on Turnip V39 twice in two runs (frames 484 and 416, `submission N: -4`), and ran on with DM_VK_PSO_SLOTS=1; the cause is not known (open in
 // docs/reference/rendering.md), so Turnip keeps one background compile at a time until it is
-static inline int vkpg_cap_default(int turnip) { return turnip ? 1 : VKPG_CAP; }
+static inline int vkpg_cap_default(int turnip) { return turnip ? 2 : VKPG_CAP; }
 
 // The asynchronous threads' queue (vka_pso.c as_main): which job a thread takes next. Turnip compiles a library part of most shaders in tens of milliseconds and of a
 // few in 1.6-3.8 s (Ocarina of Time's Castle Town market, cold: 58 of ~270 libraries took 120 of 125 s of library time, pixel shaders of 99-130 KB SPIR-V and vertex

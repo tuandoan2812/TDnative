@@ -179,6 +179,7 @@ DM_MEM_CAP_GB	internal	Memory			text			both						Mac or iOS only
 DM_MEM_FILEBACK	advanced	Memory	RAM saver		toggle			game		Game settings > RAM saver					
 DM_MEM_FILEBACK_KINDS	developer	Memory			text			both							
 DM_MEM_FILEBACK_MB	developer	Memory			text			both							
+DM_MEM_FILEBACK_MINCORE	developer	Memory			text			both							
 DM_MEM_RSSLOG	developer	Memory			text			both							
 DM_METAL_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_METAL_HUD	internal	Game			text			both						Mac or iOS only	
@@ -779,8 +780,9 @@ DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game s
 DM_VK_PSO_FAIR_MS	developer	Performance			text			both							
 DM_VK_PSO_ISA	developer	Diagnostics			text			both							
 DM_VK_PSO_ORDER	developer	Performance			text			both							
-DM_VK_PSO_SLOTS	developer	Performance			text		1 with Turnip, 4 with other drivers	both							
+DM_VK_PSO_SLOTS	developer	Performance			text		2 with Turnip, 4 with other drivers	both							
 DM_VK_PSO_STATS	developer	Diagnostics			text			both							
+DM_VK_PSO_TLS_PCACHE	developer	Performance			text		1 with Turnip, 0 with other drivers	both							
 DM_VK_PSO_WAIT_FRAME_MS	developer	Performance			text			both							
 DM_VK_PSO_WAIT_MS	developer	Performance			text			both							
 DM_VK_PUSH_DEDUP	developer	Graphics			text			both							

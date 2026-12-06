@@ -1858,7 +1858,7 @@ void dm_gfx_pool_fileback(const void *mem, uint64_t size, int kind) {   // hle_n
     int stay = fb_stays(lo, hi);   // (no file made for a pool that stays; looked at again below, once its file is ready)
     if (g_fb_pm == -2) {
         g_fb_pm = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC); g_fbs.wb0 = proc_write_bytes();
-        VLOG("file-backed pools: an unlinked file for each pool in %s%s", dir, g_fb_pm < 0 ? "; /proc/self/pagemap not readable: every readable page of a pool is looked at (zero pages still skipped)" : "");
+        VLOG("file-backed pools: an unlinked file for each pool in %s%s", dir, g_fb_pm < 0 ? "; /proc/self/pagemap not readable: mincore(2) resident-page scan when VmSwap == 0 (DM_MEM_FILEBACK_MINCORE)" : "");
     }
     pthread_mutex_unlock(&g_fbmu); pthread_mutex_unlock(&g_pl);
     // The pool's own file, its blocks reserved, before g_pl and g_fbmu: these calls wait on the filesystem, and as nothing else uses this file yet, the write-back

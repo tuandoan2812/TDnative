@@ -61,12 +61,33 @@ static inline int64_t vkfb_alloc(int fd, uint64_t *next, uint64_t n) {
 }
 static inline int vkfb_punch(int fd, uint64_t off, uint64_t n) { return fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)off, (off_t)n) ? -errno : 0; }
 static inline int vkfb_zero_page(const void *p) { const uint64_t *w = (const uint64_t *)p; uint64_t o = 0; for (int i = 0; i < VKFB_PG / 8; i++) o |= w[i]; return !o; }
-// Pages of [a, a + 4096 k) with data: pagemap bits 63 (present) or 62 (swapped). pm < 0, or a read that fails: every page counts (the zero check still skips empty ones)
+static inline int vkfb_vmswap_zero(void) {
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buf[4096]; size_t have = 0; ssize_t n;
+    while (have + 1 < sizeof buf && (n = read(fd, buf + have, sizeof buf - 1 - have)) > 0) have += (size_t)n;
+    close(fd);
+    buf[have] = 0;
+    const char *p = strstr(buf, "\nVmSwap:");
+    if (!p) p = strncmp(buf, "VmSwap:", 7) == 0 ? buf : NULL; else p++;
+    if (!p) return 0;
+    return strtoull(p + 7, NULL, 10) == 0;
+}
+// Pages of [a, a + 4096 k) with data: pagemap bits 63 (present) or 62 (swapped). When pagemap is unreadable (pm < 0) and VmSwap == 0, mincore(2) identifies zero/untouched pages.
 static inline void vkfb_touched(int pm, uintptr_t a, size_t k, uint8_t *t) {
+    if (pm < 0) {
+        const char *mc = getenv("DM_MEM_FILEBACK_MINCORE");
+        if ((!mc || strcmp(mc, "0")) && !(a & (VKFB_PG - 1)) && k && vkfb_vmswap_zero() && mincore((void *)a, k * VKFB_PG, t) == 0) {
+            for (size_t i = 0; i < k; i++) t[i] &= 1;
+            return;
+        }
+        memset(t, 1, k);
+        return;
+    }
     uint64_t e[512];
     for (size_t i = 0; i < k;) {
         size_t m = k - i < 512 ? k - i : 512;
-        ssize_t r = pm >= 0 ? pread(pm, e, m * 8, (off_t)((a / VKFB_PG + i) * 8)) : -1;
+        ssize_t r = pread(pm, e, m * 8, (off_t)((a / VKFB_PG + i) * 8));
         for (size_t j = 0; j < m; j++) t[i + j] = r != (ssize_t)(m * 8) || (e[j] >> 62) != 0;
         i += m;
     }
