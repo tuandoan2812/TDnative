@@ -56,13 +56,14 @@ typedef struct thr {
     uint64_t born_ns, exit_ns; uint32_t born_tick, exit_tick;   // Time of creation / exit and the game tick at that time (for the state dump: did the job worker exit before the stall)
     int started, entered, exited, cancel;   // entered: its pthread has been dispatched and goes on to guest code
     pthread_t pt; pthread_cond_t cv;
+    pthread_mutex_t wmu; pthread_cond_t wcv;
     // Current wait: kind 0=none 1=lock 2=condition 3=address 4=synchronization object
-    int wkind, woke; uint64_t waddr, wkey; uint32_t wtag; int64_t wres;
+    _Atomic int wkind, wbucket; int woke; uint64_t waddr, wkey; uint32_t wtag; int64_t wres; uint32_t slot;
     _Atomic int sleeping;      // inside SleepThread's timed sleep (not runnable; used by dm_yield_to_core_peers)
     int yield_pending;         // this caller woke a higher-priority thread pinned to its core: hand off before returning to guest code
     _Atomic uint64_t hand_epoch;   // this thread's current handoff: threads it makes runnable belong to it until its next thread SVC returns (svc_thread)
     struct thr *start_by; uint64_t start_epoch;   // the lower-priority thread on this core whose StartThread holds for this thread, and that handoff (dm_thread_service_request)
-    struct { struct thr *by; uint64_t epoch; } hand[4]; int nhand;   // the handoffs this thread was made runnable for (its waker's, then those the waker belonged to), until it blocks (note_runnable / hand_leave)
+    struct { struct thr *by; uint32_t slot; uint64_t id, epoch; } hand[4]; _Atomic int nhand;   // the handoffs this thread was made runnable for (its waker's, then those the waker belonged to), until it blocks (note_runnable / hand_leave)
     _Atomic int *host_work;    // points at the thread's dm_host_work (registered when the thread starts)
     int native_wait;          // nesting depth of a blocking native HLE wait (G held)
     int host_owned;            // a guest thread the host created itself (dm_guest_thread_spawn): it waits in host code and is not one of the game's threads
@@ -109,13 +110,57 @@ static int g_core_preempt;   // also check already-runnable peers after every th
 
 static pthread_mutex_t G = PTHREAD_MUTEX_INITIALIZER;
 #define MAX_H 4096
-static struct { int type; void *obj; } g_h[MAX_H];
+static struct { _Atomic int type; void *obj; } g_h[MAX_H];
+static _Atomic uint64_t g_uid_seq = 1, g_hid[MAX_H], g_hepoch[MAX_H];
 static pthread_key_t g_keythr;
 static uint64_t g_next_id = 0x51;
-static thr_t *g_wait;          // All waiting threads (lock / condition / address / synchronization)
+static thr_t *g_wait;          // Synchronization object waits (wkind == 4, under G)
+
+typedef struct {
+    _Alignas(64) pthread_mutex_t mu;
+    thr_t *head;
+    uint64_t seq;
+} wait_bucket_t;
+static wait_bucket_t g_wb[256];
+static pthread_once_t g_wb_once = PTHREAD_ONCE_INIT;
+static void wb_init_once(void) {
+    for (int i = 0; i < 256; i++) pthread_mutex_init(&g_wb[i].mu, NULL);
+}
+static inline void wb_init(void) { pthread_once(&g_wb_once, wb_init_once); }
+static inline int wb_idx(uint64_t addr) {
+#ifdef DM_HLE_SINGLE_LOCK
+    (void)addr;
+    return 0;
+#else
+    return (int)(((uint32_t)(addr >> 2) * 0x9e3779b1u) >> 24);
+#endif
+}
+
+#ifdef __ANDROID__
+#define WAIT_CLOCK CLOCK_MONOTONIC
+static void wait_cv_init(pthread_cond_t *cv) { pthread_condattr_t a; pthread_condattr_init(&a); pthread_condattr_setclock(&a, WAIT_CLOCK); pthread_cond_init(cv, &a); pthread_condattr_destroy(&a); }
+#else
+#define WAIT_CLOCK CLOCK_REALTIME
+static void wait_cv_init(pthread_cond_t *cv) { pthread_cond_init(cv, NULL); }
+#endif
 
 static uint32_t h_try_new(int type, void *obj) {     // Caller holds G
-    for (int i = 1; i < MAX_H; i++) if (!g_h[i].type) { g_h[i].type = type; g_h[i].obj = obj; return 0x1000 + i; }
+    wb_init();
+    for (int i = 1; i < MAX_H; i++) if (atomic_load_explicit(&g_h[i].type, memory_order_relaxed) == O_FREE) {
+        if (type == O_THREAD) {
+            thr_t *th = (thr_t *)obj;
+            pthread_mutex_init(&th->wmu, NULL);
+            wait_cv_init(&th->wcv);
+            atomic_store_explicit(&th->wbucket, -1, memory_order_relaxed);
+            atomic_store_explicit(&th->wkind, 0, memory_order_relaxed);
+            th->slot = (uint32_t)i;
+            atomic_store_explicit(&g_hepoch[i], 0, memory_order_relaxed);
+            atomic_store_explicit(&g_hid[i], atomic_fetch_add_explicit(&g_uid_seq, 1, memory_order_relaxed), memory_order_release);
+        }
+        g_h[i].obj = obj;
+        atomic_store_explicit(&g_h[i].type, type, memory_order_release);
+        return 0x1000u + (uint32_t)i;
+    }
     return 0;
 }
 static uint32_t h_new(int type, void *obj) {     // Caller holds G
@@ -123,10 +168,15 @@ static uint32_t h_new(int type, void *obj) {     // Caller holds G
     if (!h) die("handle table full");
     return h;
 }
+static inline int h_is_thread(uint32_t h) {
+    if (h == H_CUR_THREAD) return 0;
+    unsigned i = h - 0x1000;
+    return i > 0 && i < MAX_H && atomic_load_explicit(&g_h[i].type, memory_order_acquire) == O_THREAD;
+}
 static void *h_peek(uint32_t h, int type) {      // Lookup only, no report
     if (h == H_CUR_THREAD && type == O_THREAD) return pthread_getspecific(g_keythr);
     unsigned i = h - 0x1000;
-    if (i == 0 || i >= MAX_H || g_h[i].type != type) return NULL;
+    if (i == 0 || i >= MAX_H || atomic_load_explicit(&g_h[i].type, memory_order_acquire) != type) return NULL;
     return g_h[i].obj;
 }
 static void *h_get(uint32_t h, int type) {       // Reports if not found (a wrong handle is a real error)
@@ -153,15 +203,17 @@ void dm_thread_mark_host(void) { thr_t *t = pthread_getspecific(g_keythr); if (t
 // Holding G. wake() clears wkind before the pthread resumes; it must already count as runnable in that window, even if Mach still reports WAITING / STOPPED.
 // Explicit host GPU work and contended native codec locks do not occupy a guest core. Ordinary host dispatch delays and HLE calls do, until a guest wait / sleep / exit or a service request (dm_thread_service_request) says otherwise.
 static int thr_runnable(const thr_t *t) {
-    return !t->wkind && !t->sleeping && !t->native_wait && !t->pause_req && !(t->host_work && *t->host_work);
+    return !atomic_load_explicit(&((thr_t *)t)->wkind, memory_order_acquire) && !t->sleeping && !t->native_wait && !t->pause_req && !(t->host_work && *t->host_work);
 }
-// Holding G. Whether t was made runnable for self's current handoff (by self, or by a thread that was) and has not blocked since
+// Holding G (and t->wmu if reading after sharding). Whether t was made runnable for self's current handoff (by self, or by a thread that was) and has not blocked since
 static int thr_in_handoff(const thr_t *t, const thr_t *self) {
-    for (int i = 0; i < t->nhand; i++) if (t->hand[i].by == self && t->hand[i].epoch == self->hand_epoch) return 1;
+    int nh = atomic_load_explicit(&((thr_t *)t)->nhand, memory_order_acquire);
+    uint64_t sep = atomic_load_explicit(&((thr_t *)self)->hand_epoch, memory_order_relaxed);
+    for (int i = 0; i < nh; i++) if (t->hand[i].by == self && t->hand[i].epoch == sep) return 1;
     return 0;
 }
-// Holding G. t blocked (a guest wait, a timed sleep, YieldToAnyThread): it gave its core back, so it no longer holds the threads whose handoff made it runnable
-static void hand_leave(thr_t *t) { t->nhand = 0; t->start_by = NULL; }
+// Caller holds G or t->wmu (before blocking): t blocked (a guest wait, a timed sleep, YieldToAnyThread): it gave its core back, so it no longer holds the threads whose handoff made it runnable
+static void hand_leave(thr_t *t) { atomic_store_explicit(&t->nhand, 0, memory_order_release); t->start_by = NULL; }
 // Connecting to a service takes the caller a few round trips, and threads it started on other cores run meanwhile. Mario Tennis Fever's boot stub builds its last decoder thread's arguments on its stack
 // (main+0x97c), starts that thread and calls nn::ro::Initialize, then reuses the same stack slots for a string (main+0xa04): on Horizon the thread has read them long before. The host's Initialize
 // returned at once, and the pthread started too late and read null (main+0x1dc0, once in a dozen boots on the Mac; nxnative b6dbb851). So this waits until the threads started so far have been
@@ -238,7 +290,14 @@ int dm_yield_to_core_peers(int all) {
         int busy = 0;
         pthread_mutex_lock(&G);
         for (thr_t *t = g_all; t && !busy; t = t->all)
-            if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && thr_runnable(t) && (all || thr_in_handoff(t, self))) busy = 1;
+            if (t != self && t->started && !t->exited && !t->host_owned && t->mask == bit && t->prio < self->prio && thr_runnable(t)) {
+                if (all) busy = 1;
+                else {
+                    pthread_mutex_lock(&t->wmu);
+                    busy = thr_in_handoff(t, self);
+                    pthread_mutex_unlock(&t->wmu);
+                }
+            }
         pthread_mutex_unlock(&G);
         if (!busy) return waited;
         { struct timespec ts = {0, 50000}; nanosleep(&ts, 0); } waited = 1;
@@ -255,61 +314,59 @@ void dm_host_lock(pthread_mutex_t *m) {
     dm_thread_native_wait(0);
 }
 
-// ---------- Wait primitives (called holding G) ----------
+// ---------- Wait primitives (G for handle sync, g_wb[256] for address waits) ----------
 static void wait_unlink(thr_t *t) {
     for (thr_t **p = &g_wait; *p; p = &(*p)->next) if (*p == t) { *p = t->next; break; }
     t->next = NULL;
 }
-// Pick a waiter in kernel order: numerically lower priority first, at equal priority the earlier registered first (holding G). kind 1 matches by lock address, 2 by condition key, 3 by address
+// Pick a waiter in kernel order: numerically lower priority first, at equal priority the earlier registered first (holding G).
 static uint64_t g_wseq;
 static thr_t *pick(int kind, uint64_t a) {
     thr_t *b = NULL;
     for (thr_t *t = g_wait; t; t = t->next) {
-        if (t->wkind != kind || (kind == 2 ? t->wkey : t->waddr) != a) continue;
+        if (atomic_load_explicit(&t->wkind, memory_order_relaxed) != kind || (kind == 2 ? t->wkey : t->waddr) != a) continue;
         if (!b || t->prio < b->prio || (t->prio == b->prio && t->wseq < b->wseq)) b = t;
     }
     return b;
 }
-// Holding G. Starting a thread makes it runnable just as waking a waiter does;
-// neither operation promises that an equal-priority or other-core peer has run.
-// t joins the waker's current handoff and those the waker is part of: Metroid Dread's main thread (priority 44) waits for its movie dispatcher (30),
-// and for the worker (30) the dispatcher wakes in turn, though the dispatcher's wake of an equal-priority thread is no handoff of its own
+// Record waker's active handoff chain onto woken thread t (lock-free w.r.t. G via g_hid / g_hepoch slot tables).
 static void note_runnable(thr_t *t) {
     thr_t *self = pthread_getspecific(g_keythr);
-    t->nhand = 0;
-    if (!self || self == t || t->host_owned) return;
-    t->hand[t->nhand].by = self; t->hand[t->nhand++].epoch = self->hand_epoch;
-    for (int i = 0; i < self->nhand && t->nhand < 4; i++)
-        if (self->hand[i].by != t && self->hand[i].by->hand_epoch == self->hand[i].epoch) t->hand[t->nhand++] = self->hand[i];   // only handoffs still in progress
-    if (t->prio < self->prio && t->mask == 1ull << (self->core & 63) && !(self->mask & ~t->mask)) self->yield_pending = 1;   // a waker that can run on another core is not held (dm_yield_to_core_peers)
+    if (!self || self == t || t->host_owned) { atomic_store_explicit(&t->nhand, 0, memory_order_release); return; }
+    int n = 0;
+    uint32_t sslot = self->slot;
+    uint64_t sid = atomic_load_explicit(&g_hid[sslot], memory_order_acquire);
+    uint64_t sep = atomic_load_explicit(&self->hand_epoch, memory_order_relaxed);
+    t->hand[n].by = self; t->hand[n].slot = sslot; t->hand[n].id = sid; t->hand[n].epoch = sep; n++;
+    int snh = atomic_load_explicit(&self->nhand, memory_order_acquire);
+    for (int i = 0; i < snh && n < 4; i++) {
+        uint32_t hs = self->hand[i].slot;
+        if (self->hand[i].by != t && hs > 0 && hs < MAX_H &&
+            atomic_load_explicit(&g_hid[hs], memory_order_acquire) == self->hand[i].id &&
+            atomic_load_explicit(&g_hepoch[hs], memory_order_acquire) == self->hand[i].epoch)
+            t->hand[n++] = self->hand[i];
+    }
+    atomic_store_explicit(&t->nhand, n, memory_order_release);
+    int sp = __atomic_load_n(&self->prio, __ATOMIC_RELAXED), tp = __atomic_load_n(&t->prio, __ATOMIC_RELAXED);
+    int sc = __atomic_load_n(&self->core, __ATOMIC_RELAXED);
+    uint64_t sm = __atomic_load_n(&self->mask, __ATOMIC_RELAXED), tm = __atomic_load_n(&t->mask, __ATOMIC_RELAXED);
+    if (tp < sp && tm == 1ull << (sc & 63) && !(sm & ~tm)) self->yield_pending = 1;
 }
 static void wake(thr_t *t, int64_t res) {
-    { thr_t *self = pthread_getspecific(g_keythr); t->woke_by = self ? self->handle : 0; if (self) self->nmade++; }   // nmade: for the waker's SVC history
-    wait_unlink(t); t->wkind = 0; t->woke = 1; t->wres = res; pthread_cond_signal(&t->cv);
+    { thr_t *self = pthread_getspecific(g_keythr); t->woke_by = self ? self->handle : 0; if (self) self->nmade++; }
+    wait_unlink(t); atomic_store_explicit(&t->wkind, 0, memory_order_release); t->woke = 1; t->wres = res; pthread_cond_signal(&t->cv);
     note_runnable(t);
 }
-// A guest wait's timeout runs on the monotonic clock on Android. pthread_cond_timedwait takes its deadline on the wall clock unless the condition variable says
-// otherwise, and Android's wall clock is set while a game runs (network time, the user): set back by an hour during a 2 ms TimedWait, the wait's timeout came an
-// hour late, and a game that polls with timed waits had a thread that never woke. A thread's condition variables (cv, pcv) are made for CLOCK_MONOTONIC and their
-// deadlines are taken there. Apple has no pthread_condattr_setclock: the wall clock, as before
-#ifdef __ANDROID__
-#define WAIT_CLOCK CLOCK_MONOTONIC
-static void wait_cv_init(pthread_cond_t *cv) { pthread_condattr_t a; pthread_condattr_init(&a); pthread_condattr_setclock(&a, WAIT_CLOCK); pthread_cond_init(cv, &a); pthread_condattr_destroy(&a); }
-#else
-#define WAIT_CLOCK CLOCK_REALTIME
-static void wait_cv_init(pthread_cond_t *cv) { pthread_cond_init(cv, NULL); }
-#endif
-// Suspend until woken or timed out (ns<0 infinite, 0 immediate timeout); returns wres or R_TIMEOUT
+// Suspend until woken or timed out (ns<0 infinite, 0 immediate timeout); returns wres or R_TIMEOUT (holding G, for wkind == 4)
 static int64_t block_wait(thr_t *t, int kind, int64_t ns);
 static int64_t block(thr_t *t, int kind, int64_t ns) {
-    t->wkind = kind; t->woke = 0; t->next = g_wait; g_wait = t; t->wseq = ++g_wseq;
-    if (ns == 0) { wait_unlink(t); t->wkind = 0; return R_TIMEOUT; }
-    // The time blocked, for the [longframe] line (dm_guest_wait_take): a frame whose presenting thread stood in a guest wait names the kind and the thread that ended it
+    atomic_store_explicit(&t->wkind, kind, memory_order_release); t->woke = 0; t->next = g_wait; g_wait = t; t->wseq = ++g_wseq;
+    if (ns == 0) { wait_unlink(t); atomic_store_explicit(&t->wkind, 0, memory_order_release); return R_TIMEOUT; }
     uint64_t t0 = now_ns(); t->woke_by = 0;
-    t->w_t0 = t0; t->w_ns = ns;   // since when and with what timeout, for the state dump
+    t->w_t0 = t0; t->w_ns = ns;
     int64_t r = block_wait(t, kind, ns);
     uint64_t d = now_ns() - t0; t->gw_ns += d;
-    t->w_dur += d;   // for the thread's SVC history (svc_thread)
+    t->w_dur += d;
     if (d > t->gw_max_ns) { t->gw_max_ns = d; t->gw_max_by = t->woke ? t->woke_by : 0; t->gw_max_kind = kind; }
     return r;
 }
@@ -325,42 +382,147 @@ static int64_t block_wait(thr_t *t, int kind, int64_t ns) {
         int rc;
         if (det_wait) {
             uint64_t now = guest_ns();
-            if (now >= guest_deadline) { wait_unlink(t); t->wkind = 0; return R_TIMEOUT; }
+            if (now >= guest_deadline) { wait_unlink(t); atomic_store_explicit(&t->wkind, 0, memory_order_release); return R_TIMEOUT; }
             (void)(guest_deadline - now);
             rc = pthread_cond_wait(&t->cv, &G);
         } else rc = ns > 0 ? pthread_cond_timedwait(&t->cv, &G, &dl) : pthread_cond_wait(&t->cv, &G);
-        if (rc == ETIMEDOUT && !t->woke && (!det_wait || guest_ns() >= guest_deadline)) { wait_unlink(t); t->wkind = 0; return R_TIMEOUT; }
+        if (rc == ETIMEDOUT && !t->woke && (!det_wait || guest_ns() >= guest_deadline)) { wait_unlink(t); atomic_store_explicit(&t->wkind, 0, memory_order_release); return R_TIMEOUT; }
     }
     return t->wres;
 }
 
-// ---------- Locks ----------
+// ---------- Per-bucket wait & lock primitives (lock hierarchy: G -> g_wb[lo..hi] -> t->wmu) ----------
+static inline void wb_unlink(wait_bucket_t *wb, thr_t *t) {
+    for (thr_t **p = &wb->head; *p; p = &(*p)->next) if (*p == t) { *p = t->next; break; }
+    t->next = NULL;
+}
+static thr_t *wb_pick(wait_bucket_t *wb, int kind, uint64_t a) {
+    thr_t *b = NULL;
+    for (thr_t *t = wb->head; t; t = t->next) {
+        if (atomic_load_explicit(&t->wkind, memory_order_relaxed) != kind || (kind == 2 ? t->wkey : t->waddr) != a) continue;
+        if (!b || t->prio < b->prio || (t->prio == b->prio && t->wseq < b->wseq)) b = t;
+    }
+    return b;
+}
+static void wb_wake(wait_bucket_t *wb, thr_t *t, int64_t res) {
+    { thr_t *self = pthread_getspecific(g_keythr); t->woke_by = self ? self->handle : 0; if (self) self->nmade++; }
+    wb_unlink(wb, t);
+    pthread_mutex_lock(&t->wmu);
+    atomic_store_explicit(&t->wbucket, -1, memory_order_release);
+    atomic_store_explicit(&t->wkind, 0, memory_order_release);
+    t->woke = 1; t->wres = res;
+    note_runnable(t);
+    pthread_cond_signal(&t->wcv);
+    pthread_mutex_unlock(&t->wmu);
+}
+// Enqueue t in g_wb[b], optionally drop second bucket unlock_b2, release g_wb[b], and wait on t->wcv under t->wmu. Returns unlocked.
+static int64_t wb_block(thr_t *t, int kind, int64_t ns, int b, int unlock_b2) {
+    wait_bucket_t *wb = &g_wb[b];
+    t->woke = 0; t->wseq = ++wb->seq; t->next = wb->head; wb->head = t;
+    atomic_store_explicit(&t->wbucket, b, memory_order_release);
+    atomic_store_explicit(&t->wkind, kind, memory_order_release);
+    if (unlock_b2 >= 0 && unlock_b2 != b) pthread_mutex_unlock(&g_wb[unlock_b2].mu);
+    if (ns == 0) {
+        wb_unlink(wb, t);
+        atomic_store_explicit(&t->wbucket, -1, memory_order_release);
+        atomic_store_explicit(&t->wkind, 0, memory_order_release);
+        pthread_mutex_unlock(&wb->mu);
+        return R_TIMEOUT;
+    }
+    uint64_t t0 = now_ns(); t->woke_by = 0; t->w_t0 = t0; t->w_ns = ns;
+    struct timespec dl;
+    int det_wait = ns > 0 && dm_detclock_enabled();
+    uint64_t guest_deadline = det_wait ? guest_ns() + (uint64_t)ns : 0;
+    if (ns > 0 && !det_wait) {
+        clock_gettime(WAIT_CLOCK, &dl); dl.tv_sec += ns / 1000000000; dl.tv_nsec += ns % 1000000000;
+        if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+    }
+    pthread_mutex_lock(&t->wmu);
+    atomic_store_explicit(&t->nhand, 0, memory_order_release);
+    if (t->start_by) t->start_by = NULL;
+    pthread_mutex_unlock(&wb->mu);
+    int timed_out = 0;
+    int64_t r = 0;
+    while (!t->woke) {
+        int rc;
+        if (det_wait) {
+            if (guest_ns() >= guest_deadline) { timed_out = 1; break; }
+            rc = pthread_cond_wait(&t->wcv, &t->wmu);
+        } else {
+            rc = ns > 0 ? pthread_cond_timedwait(&t->wcv, &t->wmu, &dl) : pthread_cond_wait(&t->wcv, &t->wmu);
+        }
+        if (rc == ETIMEDOUT && !t->woke && (!det_wait || guest_ns() >= guest_deadline)) { timed_out = 1; break; }
+    }
+    if (t->woke) { r = t->wres; pthread_mutex_unlock(&t->wmu); }
+    else if (timed_out) {
+        pthread_mutex_unlock(&t->wmu);
+        for (;;) {
+            int cur_b = atomic_load_explicit(&t->wbucket, memory_order_acquire);
+            if (cur_b < 0) {
+                pthread_mutex_lock(&t->wmu);
+                r = t->woke ? t->wres : R_TIMEOUT;
+                pthread_mutex_unlock(&t->wmu);
+                break;
+            }
+            pthread_mutex_lock(&g_wb[cur_b].mu);
+            if (atomic_load_explicit(&t->wbucket, memory_order_acquire) != cur_b) {
+                pthread_mutex_unlock(&g_wb[cur_b].mu);
+                continue;
+            }
+            pthread_mutex_lock(&t->wmu);
+            if (t->woke) {
+                r = t->wres;
+                pthread_mutex_unlock(&t->wmu);
+                pthread_mutex_unlock(&g_wb[cur_b].mu);
+                break;
+            }
+            wb_unlink(&g_wb[cur_b], t);
+            atomic_store_explicit(&t->wbucket, -1, memory_order_release);
+            atomic_store_explicit(&t->wkind, 0, memory_order_release);
+            pthread_mutex_unlock(&t->wmu);
+            pthread_mutex_unlock(&g_wb[cur_b].mu);
+            r = R_TIMEOUT;
+            break;
+        }
+    } else {
+        r = t->wres;
+        pthread_mutex_unlock(&t->wmu);
+    }
+    uint64_t d = now_ns() - t0; t->gw_ns += d; t->w_dur += d;
+    if (d > t->gw_max_ns) { t->gw_max_ns = d; t->gw_max_by = t->woke ? t->woke_by : 0; t->gw_max_kind = kind; }
+    return r;
+}
+
+// ---------- Locks (sharded onto g_wb[wb_idx(addr)]) ----------
 static inline uint32_t ld32(uint64_t a) { return __atomic_load_n((uint32_t *)a, __ATOMIC_SEQ_CST); }
 static inline uint64_t ld64(uint64_t a) { return __atomic_load_n((uint64_t *)a, __ATOMIC_SEQ_CST); }
 static inline void st32(uint64_t a, uint32_t v) { __atomic_store_n((uint32_t *)a, v, __ATOMIC_SEQ_CST); }
 static inline int cas32(uint64_t a, uint32_t *exp, uint32_t v) { return __atomic_compare_exchange_n((uint32_t *)a, exp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
 
-// Release the lock at addr: hand it to the first thread waiting on it, or clear it to zero (holding G)
-static void lock_handoff(uint64_t addr) {
-    thr_t *w = pick(1, addr); int more = 0;
+// Release the lock at addr: hand it to the first thread waiting on it, or clear it to zero (holding wb->mu)
+static void lock_handoff_b(uint64_t addr, wait_bucket_t *wb) {
+    thr_t *w = wb_pick(wb, 1, addr); int more = 0;
     if (!w) { st32(addr, 0); return; }
-    for (thr_t *t = g_wait; t; t = t->next) if (t != w && t->wkind == 1 && t->waddr == addr) { more = 1; break; }
+    for (thr_t *t = wb->head; t; t = t->next) if (t != w && atomic_load_explicit(&t->wkind, memory_order_relaxed) == 1 && t->waddr == addr) { more = 1; break; }
     st32(addr, w->wtag | (more ? WAITERS_BIT : 0));
-    wake(w, 0);
+    wb_wake(wb, w, 0);
 }
-// Make t take the lock at addr: if free, it gets it directly and is woken, otherwise set the waiters bit and turn into a lock wait (holding G).
-// Returns 0, or the word before the bit was set when its owner handle names no thread: Horizon (KConditionVariable::SignalImpl) sets the bit, then waits only behind
-// the thread the old word names, and ends the wait with InvalidState when there is none. The host used to make t a lock waiter behind no thread
-static uint32_t lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
+// Make t take the lock at addr (holding bk->mu and ba->mu); migrates t from bk -> ba if contended behind a live owner.
+static uint32_t lock_acquire_for_b(thr_t *t, uint64_t addr, uint32_t tag, wait_bucket_t *bk, wait_bucket_t *ba, int ba_idx) {
     uint32_t v = ld32(addr);
     for (;;) {
-        if (v == 0) { if (cas32(addr, &v, tag)) { wake(t, 0); return 0; } continue; }
+        if (v == 0) { if (cas32(addr, &v, tag)) { wb_wake(bk, t, 0); return 0; } continue; }
         if (cas32(addr, &v, v | WAITERS_BIT)) break;
     }
-    if (!h_peek(v & ~WAITERS_BIT, O_THREAD)) { wake(t, R_BAD_STATE); return v; }   // v & ~WAITERS_BIT is never the pseudo handle, which has that bit
-    t->wkind = 1; t->waddr = addr; t->wtag = tag;      // Still in g_wait, changed to a lock wait
-    t->wseq = ++g_wseq;                                  // The kernel inserts it anew into the lock owner's wait queue: at equal priority it goes after the existing lock waiters
-    { thr_t *self = pthread_getspecific(g_keythr); if (self) self->nmade++; }   // a waiter moved to the mutex's queue counts in the signaller's SVC history too
+    if (!h_is_thread(v & ~WAITERS_BIT)) { wb_wake(bk, t, R_BAD_STATE); return v; }
+    if (bk != ba) wb_unlink(bk, t);
+    pthread_mutex_lock(&t->wmu);
+    atomic_store_explicit(&t->wbucket, ba_idx, memory_order_release);
+    atomic_store_explicit(&t->wkind, 1, memory_order_release);
+    t->waddr = addr; t->wtag = tag; t->wseq = ++ba->seq;
+    if (bk != ba) { t->next = ba->head; ba->head = t; }
+    pthread_mutex_unlock(&t->wmu);
+    { thr_t *self = pthread_getspecific(g_keythr); if (self) self->nmade++; }
     return 0;
 }
 
@@ -416,13 +578,14 @@ static void *thread_main(void *p) {
     die("guest thread entry returned");
 }
 static void thr_free(thr_t *t) {   // Holding G; unlink from the all-threads chain and free
+    if (t->slot > 0 && t->slot < MAX_H) atomic_store_explicit(&g_hid[t->slot], 0, memory_order_release);
     for (thr_t **p = &g_all; *p; p = &(*p)->all) if (*p == t) { *p = t->all; break; }
     for (thr_t *u = g_all; u; u = u->all)   // no handoff entry may point at the freed object (note_runnable reads the waker's epoch)
     {
         for (int i = 0; i < u->nhand; ) if (u->hand[i].by == t) u->hand[i] = u->hand[--u->nhand]; else i++;
         if (u->start_by == t) u->start_by = NULL;
     }
-    pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv); free(t);
+    pthread_cond_destroy(&t->cv); pthread_cond_destroy(&t->pcv); pthread_cond_destroy(&t->wcv); pthread_mutex_destroy(&t->wmu); free(t);
 }
 static void thr_put(thr_t *t) {   // Holding G; drop a reference taken with t->refs++ (a pause): the last holder of a closed, exited thread frees it
     if (!--t->refs && t->closed && t->exited) thr_free(t);
@@ -662,8 +825,18 @@ static int64_t now_mono_ns(void) { struct timespec ts; clock_gettime(CLOCK_MONOT
 void dm_guest_clock_advanced(void) {
     if (!dm_detclock_enabled()) return;
     pthread_mutex_lock(&G);
-    for (thr_t *t = g_wait; t; t = t->next) if (t->wkind) pthread_cond_signal(&t->cv);
+    for (thr_t *t = g_wait; t; t = t->next) if (atomic_load_explicit(&t->wkind, memory_order_relaxed)) pthread_cond_signal(&t->cv);
     pthread_mutex_unlock(&G);
+    wb_init();
+    for (int b = 0; b < 256; b++) {
+        pthread_mutex_lock(&g_wb[b].mu);
+        for (thr_t *t = g_wb[b].head; t; t = t->next) {
+            pthread_mutex_lock(&t->wmu);
+            pthread_cond_signal(&t->wcv);
+            pthread_mutex_unlock(&t->wmu);
+        }
+        pthread_mutex_unlock(&g_wb[b].mu);
+    }
 }
 
 // Handle thread / synchronization SVCs; returns 1 = handled
@@ -1139,7 +1312,12 @@ int svc_thread(int num, uint64_t *regs) {
         uint64_t t0 = now_ns(); int w = dm_yield_to_core_peers(g_core_preempt);
         if (w) { g_preempt_n++; g_preempt_ns += now_ns() - t0; }
     }
-    if (me) { me->yield_pending = 0; me->hand_epoch++; }   // the handoff is complete: threads this one made runnable no longer hold it
+    if (me) {
+        me->yield_pending = 0;
+        uint64_t ep = me->hand_epoch + 1;
+        atomic_store_explicit(&me->hand_epoch, ep, memory_order_relaxed);
+        if (me->slot > 0 && me->slot < MAX_H) atomic_store_explicit(&g_hepoch[me->slot], ep, memory_order_release);
+    }   // the handoff is complete: threads this one made runnable no longer hold it
     return r;
 }
 // A lock word whose owner handle names no thread, seen by ArbitrateLock or SignalProcessWideKey: what writes such a word is not known (issue #872), so the first eight are logged
@@ -1288,91 +1466,128 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 
     case 0x1A: {  // ArbitrateLock(w0 owner handle, x1 address, w2 this thread's tag)
         thr_t *t = cur(); uint64_t addr = regs[1]; uint32_t owner = (uint32_t)regs[0];
-        pthread_mutex_lock(&G);
         int64_t r = 0; int no_owner = 0;
-        if (ld32(addr) == (owner | WAITERS_BIT)) {
-            // Horizon (KConditionVariable::WaitForAddress) waits only behind the thread the owner handle names, looked up without the current-thread pseudo handle: a handle that names
-            // no thread (0, a closed handle, another object's) answers InvalidHandle at once, with no wait; what the caller does next is its own code's choice. The host used to block
-            // on the tag match alone, so a lock word with owner 0 and the waiters bit (0x40000000) held its caller until some thread released that address
-            // (Digimon Story Time Stranger's PoseWorker threads on an iPhone, issue #872)
-            thr_t *o = owner == H_CUR_THREAD ? NULL : h_peek(owner, O_THREAD);
-            if (!o) { r = R_BAD_HANDLE; no_owner = 1; }
-            else { t->waddr = addr; t->wtag = (uint32_t)regs[2];
-                // Under DM_QOS_MAP the owner runs at least at this thread's class until the lock is handed over (the Horizon kernel lends the waiter's priority the same way): a user-interactive
-                // waiter is never held up by a utility-class owner on a slow core
-                void *ov = g_qos_map && o->pt && !o->exited && t->qos > o->qos ? plat_qos_override_start(o->pt, (plat_qos_t)t->qos) : NULL;
-                r = block(t, 1, -1);
-                if (ov) plat_qos_override_end(ov); }
+        int ba = wb_idx(addr);
+        void *ov = NULL;
+        if (g_qos_map && ld32(addr) == (owner | WAITERS_BIT) && owner != H_CUR_THREAD) {
+            pthread_mutex_lock(&G);
+            thr_t *o = h_peek(owner, O_THREAD);
+            if (o && o->pt && !o->exited && t->qos > o->qos) ov = plat_qos_override_start(o->pt, (plat_qos_t)t->qos);
+            pthread_mutex_unlock(&G);
         }
-        pthread_mutex_unlock(&G);
+        pthread_mutex_lock(&g_wb[ba].mu);
+        if (ld32(addr) == (owner | WAITERS_BIT)) {
+            if (!h_is_thread(owner)) {
+                r = R_BAD_HANDLE; no_owner = 1;
+                pthread_mutex_unlock(&g_wb[ba].mu);
+            } else {
+                t->waddr = addr; t->wtag = (uint32_t)regs[2];
+                r = wb_block(t, 1, -1, ba, -1);
+            }
+        } else {
+            pthread_mutex_unlock(&g_wb[ba].mu);
+        }
+        if (ov) plat_qos_override_end(ov);
         if (no_owner) lock_owner_red("ArbitrateLock", addr, owner | WAITERS_BIT, owner, "thread", t->handle, "called from", regs[30], "InvalidHandle");
         regs[0] = (uint64_t)r; return 1;
     }
-    case 0x1B: pthread_mutex_lock(&G); lock_handoff(regs[0]); pthread_mutex_unlock(&G); regs[0] = 0; return 1;
+    case 0x1B: {
+        int ba = wb_idx(regs[0]);
+        pthread_mutex_lock(&g_wb[ba].mu);
+        lock_handoff_b(regs[0], &g_wb[ba]);
+        pthread_mutex_unlock(&g_wb[ba].mu);
+        regs[0] = 0; return 1;
+    }
     case 0x1C: {  // WaitProcessWideKeyAtomic(x0 lock address, x1 condition key, w2 tag, x3 timeout)
         thr_t *t = cur(); uint64_t addr = regs[0], key = regs[1];
-        pthread_mutex_lock(&G);
-        // The order matters: first set the condition key = 1, then release the mutex. The SDK's InternalConditionVariable::Signal first reads the condition key in user mode, and does not issue svc 0x1D if it is 0;
-        // grabbing the mutex in user mode does not go through G either. It used to do lock_handoff first and set the key after: after the release and before the key was set, another thread could grab the lock in user mode, change the condition, read key 0 and not wake anyone,
-        // and this thread would then link itself in and wait forever (under parallel load the resource table read-write lock main+0x320e5e0 deadlocked: reader count 0, lock free, writer condition key 1, writer still waiting).
-        // Linking into the wait chain happens inside block, still holding G: svc 0x1D has to take G, so it cannot land before this
+        int bk = wb_idx(key), ba = wb_idx(addr);
+        if (bk == ba) pthread_mutex_lock(&g_wb[bk].mu);
+        else if (bk < ba) { pthread_mutex_lock(&g_wb[bk].mu); pthread_mutex_lock(&g_wb[ba].mu); }
+        else { pthread_mutex_lock(&g_wb[ba].mu); pthread_mutex_lock(&g_wb[bk].mu); }
 #ifdef DM_TEST_HOOKS
-#define CV_TEST_HOOK() { extern void (*dm_test_cv_after_release)(void); if (dm_test_cv_after_release) dm_test_cv_after_release(); }   // Unit test: right after releasing the lock, before linking into the wait chain
+#define CV_TEST_HOOK() { extern void (*dm_test_cv_after_release)(void); if (dm_test_cv_after_release) dm_test_cv_after_release(); }
 #else
 #define CV_TEST_HOOK()
 #endif
 #ifndef DM_TEST_CV_OLD_ORDER
         st32(key, 1);
         t->wkey = key; t->waddr = addr; t->wtag = (uint32_t)regs[2];
-        lock_handoff(addr); CV_TEST_HOOK();
-#else   // Negative control for the unit test t_condvar only: restores the pre-fix order "release the lock first, set the key after"
-        lock_handoff(addr); CV_TEST_HOOK();
+        lock_handoff_b(addr, &g_wb[ba]); CV_TEST_HOOK();
+#else   // Negative control for t_condvar_old
+        lock_handoff_b(addr, &g_wb[ba]); CV_TEST_HOOK();
         st32(key, 1);
         t->wkey = key; t->waddr = addr; t->wtag = (uint32_t)regs[2];
 #endif
-        int64_t r = block(t, 2, poll_wait_begin((int64_t)regs[3]));   // Timeout: the lock is not re-acquired (user mode takes it itself)
-        pthread_mutex_unlock(&G);
+        int64_t r = wb_block(t, 2, poll_wait_begin((int64_t)regs[3]), bk, ba);
         poll_wait_end((int64_t)regs[3], r, regs, poll_mix(poll_mix(0x1c, regs[0]), regs[1]));
         regs[0] = (uint64_t)r; return 1;
     }
     case 0x1D: {  // SignalProcessWideKey(x0 condition key, w1 count, <=0 all)
         uint64_t key = regs[0]; int cnt = (int)regs[1], n = 0;
-        uint32_t bad = 0, bad_thread = 0; uint64_t bad_addr = 0;   // the first waiter whose lock word named no thread, for the red line after G is let go
-        pthread_mutex_lock(&G);
-        for (thr_t *w; (cnt <= 0 || n < cnt) && (w = pick(2, key)); n++) {   // In kernel order; once turned into a lock wait or woken it is no longer kind 2
-            uint64_t a = w->waddr; uint32_t v = lock_acquire_for(w, a, w->wtag);
-            if (v && !bad) { bad = v; bad_thread = w->handle; bad_addr = a; }
+        uint32_t bad = 0, bad_thread = 0; uint64_t bad_addr = 0;
+        int bk = wb_idx(key);
+        pthread_mutex_lock(&g_wb[bk].mu);
+        while (cnt <= 0 || n < cnt) {
+            thr_t *w = wb_pick(&g_wb[bk], 2, key);
+            if (!w) break;
+            uint64_t a = w->waddr; int ba = wb_idx(a);
+            if (ba == bk) {
+                uint32_t v = lock_acquire_for_b(w, a, w->wtag, &g_wb[bk], &g_wb[bk], ba);
+                if (v && !bad) { bad = v; bad_thread = w->handle; bad_addr = a; }
+                n++;
+            } else if (pthread_mutex_trylock(&g_wb[ba].mu) == 0) {
+                uint32_t v = lock_acquire_for_b(w, a, w->wtag, &g_wb[bk], &g_wb[ba], ba);
+                pthread_mutex_unlock(&g_wb[ba].mu);
+                if (v && !bad) { bad = v; bad_thread = w->handle; bad_addr = a; }
+                n++;
+            } else {
+                pthread_mutex_unlock(&g_wb[bk].mu);
+                int lo = bk < ba ? bk : ba, hi = bk < ba ? ba : bk;
+                pthread_mutex_lock(&g_wb[lo].mu);
+                pthread_mutex_lock(&g_wb[hi].mu);
+                w = wb_pick(&g_wb[bk], 2, key);
+                if (w && wb_idx(w->waddr) == ba) {
+                    uint64_t wa = w->waddr;
+                    uint32_t v = lock_acquire_for_b(w, wa, w->wtag, &g_wb[bk], &g_wb[ba], ba);
+                    if (v && !bad) { bad = v; bad_thread = w->handle; bad_addr = wa; }
+                    n++;
+                }
+                pthread_mutex_unlock(&g_wb[ba].mu);
+            }
         }
-        int left = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 2 && w->wkey == key) { left = 1; break; }
+        int left = 0; for (thr_t *w = g_wb[bk].head; w; w = w->next) if (atomic_load_explicit(&w->wkind, memory_order_relaxed) == 2 && w->wkey == key) { left = 1; break; }
         if (!left) st32(key, 0);
-        pthread_mutex_unlock(&G);
+        pthread_mutex_unlock(&g_wb[bk].mu);
         if (bad) lock_owner_red("SignalProcessWideKey", bad_addr, bad, bad & ~WAITERS_BIT, "waiter", bad_thread, "signalled from", regs[30], "InvalidState to the waiter");
         regs[0] = 0; return 1;
     }
 
-    case 0x34: {  // WaitForAddress(x0 address, w1 type, x2 value, x3 timeout): 0 wait if less than, 1 decrement if less than then wait, 2 wait if equal, 3 wait if the 64-bit value is equal
-        // (Horizon 18; SDK 19's nn::os::WaitForAddress(const long*, long) uses it, which before fell into the 32-bit less-than test)
+    case 0x34: {  // WaitForAddress(x0 address, w1 type, x2 value, x3 timeout)
         thr_t *t = cur(); uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2];
-        pthread_mutex_lock(&G);
+        int ba = wb_idx(addr);
+        pthread_mutex_lock(&g_wb[ba].mu);
         int64_t r; uint32_t v = ld32(addr);
         int ok = type == 3 ? ld64(addr) == regs[2] : type == 2 ? (int32_t)v == val : (int32_t)v < val;
         if (ok && type == 1) { while (!cas32(addr, &v, v - 1)) if (!((int32_t)v < val)) { ok = 0; break; } }
-        if (!ok) r = R_BAD_STATE;
-        else { t->waddr = addr; r = block(t, 3, poll_wait_begin((int64_t)regs[3])); }
-        pthread_mutex_unlock(&G);
+        if (!ok) {
+            r = R_BAD_STATE;
+            pthread_mutex_unlock(&g_wb[ba].mu);
+        } else {
+            t->waddr = addr;
+            r = wb_block(t, 3, poll_wait_begin((int64_t)regs[3]), ba, -1);
+        }
         if (ok) poll_wait_end((int64_t)regs[3], r, regs, poll_mix(poll_mix(poll_mix(0x34, addr), (uint64_t)type), regs[2]));
         regs[0] = (uint64_t)r; return 1;
     }
-    case 0x35: {  // SignalToAddress(x0 address, w1 type, w2 value, w3 count): 0 wake, 1 increment if equal and wake, 2 if equal modify the value by waiter count and wake
+    case 0x35: {  // SignalToAddress(x0 address, w1 type, w2 value, w3 count)
         uint64_t addr = regs[0]; int type = (int)regs[1]; int32_t val = (int32_t)regs[2]; int cnt = (int)regs[3];
-        pthread_mutex_lock(&G);
-        int nw = 0; for (thr_t *w = g_wait; w; w = w->next) if (w->wkind == 3 && w->waddr == addr) nw++;
+        int ba = wb_idx(addr);
+        pthread_mutex_lock(&g_wb[ba].mu);
+        int nw = 0; for (thr_t *w = g_wb[ba].head; w; w = w->next) if (atomic_load_explicit(&w->wkind, memory_order_relaxed) == 3 && w->waddr == addr) nw++;
         int64_t r = 0;
         if (type != 0) {
             int32_t nv = val + 1;
             if (type == 2) {
-                // Waking all (count <= 0) with waiters subtracts 2, not 1 (mesosphere KAddressArbiter::SignalAndModifyByWaitingCountIfEqual; Ryujinx and yuzu agree).
-                // It used to subtract 1: Unity's (Engage) job fences decide from this value whether jobs are done, waiters were let through early, and the particle geometry job disagreed with the main thread's counts and wrote out of bounds (indices into texture objects, writes to a null pointer).
                 if (cnt <= 0) nv = nw > 0 ? val - 2 : val + 1;
                 else nv = nw == 0 ? val + 1 : nw <= cnt ? val - 1 : val;
             }
@@ -1380,8 +1595,8 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             if (!cas32(addr, &e, (uint32_t)nv)) r = R_BAD_STATE;
         }
         if (!r) { int n = 0;
-            for (thr_t *w; (cnt <= 0 || n < cnt) && (w = pick(3, addr)); n++) wake(w, 0); }
-        pthread_mutex_unlock(&G);
+            for (thr_t *w; (cnt <= 0 || n < cnt) && (w = wb_pick(&g_wb[ba], 3, addr)); n++) wb_wake(&g_wb[ba], w, 0); }
+        pthread_mutex_unlock(&g_wb[ba].mu);
         regs[0] = (uint64_t)r; return 1;
     }
 
@@ -1438,21 +1653,22 @@ static int svc_thread_impl(int num, uint64_t *regs) {
     case 0x16: {  // CloseHandle(w0): an event is freed only when both ends are closed; after a thread handle is closed the slot is recycled, and the object is freed once the thread has also exited
         pthread_mutex_lock(&G);
         unsigned i = (uint32_t)regs[0] - 0x1000;
-        if (i > 0 && i < MAX_H && (g_h[i].type == O_EVENT_R || g_h[i].type == O_EVENT_W)) {
-            if (g_h[i].type == O_EVENT_W) se_unbind((uint32_t)regs[0]);
+        int ht = i > 0 && i < MAX_H ? atomic_load_explicit(&g_h[i].type, memory_order_relaxed) : O_FREE;
+        if (ht == O_EVENT_R || ht == O_EVENT_W) {
+            if (ht == O_EVENT_W) se_unbind((uint32_t)regs[0]);
             event_t *e = g_h[i].obj; if (--e->refs == 0) free(e);
-            g_h[i].type = O_FREE; g_h[i].obj = NULL;
-        } else if (i > 0 && i < MAX_H && g_h[i].type == O_THREAD) {
+            atomic_store_explicit(&g_h[i].type, O_FREE, memory_order_release); g_h[i].obj = NULL;
+        } else if (ht == O_THREAD) {
             thr_t *t = g_h[i].obj;
-            g_h[i].type = O_FREE; g_h[i].obj = NULL;
+            atomic_store_explicit(&g_h[i].type, O_FREE, memory_order_release); g_h[i].obj = NULL;
             t->closed = 1;
             if (!t->started) pthread_cond_broadcast(&t->cv);
             if (t->exited && !t->refs) thr_free(t);
-        } else if (i > 0 && i < MAX_H && g_h[i].type == O_READONLY_SHMEM) {
-            g_h[i].type = O_FREE; g_h[i].obj = NULL;
-        } else if (i > 0 && i < MAX_H && g_h[i].type == O_TRANSFER_MEMORY) {
+        } else if (ht == O_READONLY_SHMEM) {
+            atomic_store_explicit(&g_h[i].type, O_FREE, memory_order_release); g_h[i].obj = NULL;
+        } else if (ht == O_TRANSFER_MEMORY) {
             free(g_h[i].obj);
-            g_h[i].type = O_FREE; g_h[i].obj = NULL;
+            atomic_store_explicit(&g_h[i].type, O_FREE, memory_order_release); g_h[i].obj = NULL;
         }
         pthread_mutex_unlock(&G);
         regs[0] = 0; return 1;
