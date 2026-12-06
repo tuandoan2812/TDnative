@@ -117,6 +117,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_texown
 	$(B)/t_android_mapbudget
 	$(B)/t_android_driverpath
+	$(B)/t_android_psodump
 	$(B)/t_android_rsslog
 	$(B)/t_android_hostmem
 	$(B)/t_android_psogate
@@ -593,6 +594,10 @@ $(B)/t_android_mapbudget: t_android_mapbudget.c $(VKA)/vka_mapbudget.h | $(B)
 # Whether a custom GPU driver is what runs: the custom library's lines in /proc/self/maps against the system driver's (vka_driverpath.h; vka_driver.c vka_driver_mapped)
 $(B)/t_android_driverpath: t_android_driverpath.c $(VKA)/vka_driverpath.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_driverpath.c
+run: $(B)/t_android_psodump
+# A refused graphics pipeline create: one dump of its inputs per call and pipeline; DM_VK_PSO_DUMP=<shader key> dumps a success once (vka_psodump.h; vka_pso.c pd_after)
+$(B)/t_android_psodump: t_android_psodump.c $(VKA)/vka_psodump.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -I../../third_party/vulkan-headers/include -o $@ t_android_psodump.c
 # The `[mem] rss:` line: smaps into categories, MemAvailable, zram swap (vka_rsslog.h; vka_mem.c rss_log)
 $(B)/t_android_rsslog: t_android_rsslog.c $(VKA)/vka_rsslog.h $(VKA)/vka_mapbudget.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_rsslog.c
