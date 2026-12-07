@@ -22,8 +22,9 @@ import java.util.List;
  * the phone's storage (it has All files access), takes the first it finds, and keeps a copy in the app's private files; the user can also pick it by hand. The host reads
  * the copy (DM_LSFG_DLL) and the settings (DM_LSFG*), and takes changes made while the game runs through Native.frameGenSet.
  * Frame generation is one choice of three (FgChoice), each game's own else the main screen's: Off, Native FG (the host's own motion-vector engine, DM_FG_MENU=mv: no
- * DLL, a build with NX_LSFG) or LSFG; the LSFG options show only with LSFG. Native FG runs on a game whose profile has the fg_mv row; on any other game the host runs
+ * DLL, in every build) or LSFG; the LSFG options show only with LSFG. Native FG runs on a game whose profile has the fg_mv row; on any other game the host runs
  * LSFG with these LSFG settings (and the DLL), so the DLL's place shows with Native FG too. An env.txt DM_FG_ENGINE line wins over it (the host).
+ * A build without LSFG (-PnxLsfg=false, BuildConfig.NX_LSFG false) offers Off and Native FG only, and reads any engine saved as Native FG.
  */
 final class Lsfg {
     private Lsfg() {}
@@ -65,8 +66,8 @@ final class Lsfg {
     static boolean on(Context c) { return on(c, null); }
     static boolean on(Context c, String titleId) { return bool(c, "lsfg", titleId, false); }
     /** The engine (FgChoice.LSFG or NATIVE) and the choice (FgChoice.OFF or the engine) of a game; titleId null: the main screen's default */
-    static int engine(Context c, String titleId) { return FgChoice.engine(Prefs.store(prefs(c)), titleId); }
-    static int choice(Context c, String titleId) { return FgChoice.choice(Prefs.store(prefs(c)), titleId); }
+    static int engine(Context c, String titleId) { return BuildConfig.NX_LSFG ? FgChoice.engine(Prefs.store(prefs(c)), titleId) : FgChoice.NATIVE; }
+    static int choice(Context c, String titleId) { int ch = FgChoice.choice(Prefs.store(prefs(c)), titleId); return ch == FgChoice.OFF ? ch : engine(c, titleId); }
     static boolean nativeFg(Context c, String titleId) { return engine(c, titleId) == FgChoice.NATIVE; }
     /** The player picks Off or an engine (titleId null: the main screen's default; FgChoice.pick says what is written), in one commit */
     static void pick(Context c, String titleId, int choice) {
@@ -155,7 +156,7 @@ final class Lsfg {
 
     /** The host's switches for a run of the game (its own settings, else the main screen's; env.txt lines come after these and win) */
     static void env(Context c, List<String> env, String titleId) {
-        File dll = find(c);
+        File dll = BuildConfig.NX_LSFG ? find(c) : null;   // no DLL is looked for in a build without LSFG
         if (dll != null) env.add("DM_LSFG_DLL=" + dll.getPath());
         env.add("DM_LSFG=" + (on(c, titleId) ? 1 : 0));
         env.add("DM_FG_MENU=" + (nativeFg(c, titleId) ? "mv" : "lsfg"));
@@ -181,14 +182,14 @@ final class Lsfg {
 
     /**
      * The settings rows (the main screen's dialog: titleId null, the defaults; a game's Game settings and the in-game panel: that game's own values, each written as
-     * the game's own); apply runs after each change (in game: Native.frameGenSet). Returns the status line (null without LSFG in this build)
+     * the game's own); apply runs after each change (in game: Native.frameGenSet). Returns the status line. Without LSFG in this build: Off and Native FG, a line
+     * saying LSFG is not in this build, and the status line without the DLL's place
      */
     static TextView rows(Context c, LinearLayout box, String status, Runnable apply, String titleId) {
         TextView head = new TextView(c);
-        head.setText(Tx.s(BuildConfig.NX_LSFG ? R.string.settings_frame_generation : R.string.game_frame_generation_lossless_scaling_yo));
+        head.setText(Tx.s(R.string.settings_frame_generation));
         head.setPadding(0, 24, 0, 0);
         box.addView(head);
-        if (!BuildConfig.NX_LSFG) { TextView t = new TextView(c); t.setText(Tx.s(R.string.game_not_in_this_build_built)); box.addView(t); return null; }
         // One choice: Off, Native FG or LSFG. The options only where they apply: LSFG's only with LSFG; the frames per game frame only with a fixed rate (with a target the
         // multiplier follows the target); Native FG's help with Native FG; the status (the DLL's place) with Native FG and LSFG (Native FG falls back to LSFG on a game without it)
         LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c);
@@ -196,12 +197,18 @@ final class Lsfg {
         TextView help = new TextView(c), st = new TextView(c);
         Runnable vis = () -> { int ch = choice(c, titleId); opts.setVisibility(ch == FgChoice.LSFG ? View.VISIBLE : View.GONE); fixed.setVisibility(target(c, titleId) == 0 ? View.VISIBLE : View.GONE);
                                help.setVisibility(ch == FgChoice.NATIVE ? View.VISIBLE : View.GONE); st.setVisibility(ch != FgChoice.OFF ? View.VISIBLE : View.GONE); };
-        box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, choice(c, titleId),
-                           new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
+        if (BuildConfig.NX_LSFG)
+            box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE, FgChoice.LSFG}, choice(c, titleId),
+                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native), Tx.s(R.string.game_fg_lsfg)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
+        else {   // Native FG only (it has no GPL code); LSFG named as not in this build
+            box.addView(choice(c, new int[]{FgChoice.OFF, FgChoice.NATIVE}, choice(c, titleId),
+                               new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
+            TextView no = new TextView(c); no.setText(Tx.s(R.string.game_fg_lsfg) + ": " + Tx.s(R.string.game_not_in_this_build_built)); no.setTextSize(12); box.addView(no);
+        }
         help.setText(Tx.s(R.string.game_fg_native_help));
         help.setTextSize(12);
         box.addView(help);
-        st.setText(status);
+        st.setText(BuildConfig.NX_LSFG ? status : "");   // the DLL's place means nothing without LSFG (the in-game panel puts the host's status here)
         st.setTextSize(12);
         box.addView(st);
         TextView l0 = new TextView(c); l0.setText(Tx.s(R.string.game_frame_generation_lsfg)); l0.setPadding(0, 12, 0, 0); opts.addView(l0);   // LSFG's own options
@@ -223,7 +230,7 @@ final class Lsfg {
         TextView l4 = new TextView(c); l4.setText(Tx.s(R.string.game_lsfg_shaders)); opts.addView(l4);   // the shader set (lsfg_chain.c: performance or quality)
         opts.addView(choice(c, new int[]{0, 1}, quality(c, titleId) ? 1 : 0, new String[]{Tx.s(R.string.game_performance), Tx.s(R.string.game_lsfg_quality)},
                             v -> { prefs(c).edit().putBoolean(key("lsfg_quality", titleId), v == 1).commit(); apply.run(); }));
-        box.addView(opts);
+        if (BuildConfig.NX_LSFG) box.addView(opts);
         vis.run();
         return st;
     }
