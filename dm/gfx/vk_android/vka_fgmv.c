@@ -592,7 +592,9 @@ static void ui_pair(VkCommandBuffer cb, const fgmv_keys *K, const opset *C, cons
     ui_ts(cb, 8);
 }
 // The splat key's layout for a render size (fgmv/key.glsl; computed once per size): code shift, offset, max, index bits, index mask. Index bits max(20, bitlen(n - 1))
-// (the op refuses above 2^23 texels), the depth code the rest: up to 2^20 texels the 12-bit code
+// (the op refuses above 2^23 texels), the depth code the rest: up to 2^20 texels the 12-bit code, above it fewer bits (11 down to 9). Two texels whose depths fall in
+// the same code tie, and the larger texel index wins the splat: near-equal depths then order by position, not by depth. Tested only at 2^20 texels and below (FEFW's
+// 1280x720); a larger render (1920x1080 is above 2^20) has the coarser code and is untested
 static const uint32_t *key_lay(uint32_t w, uint32_t h) {
     static uint32_t n0, L[5];
     uint32_t n = w * h, ib = 20;

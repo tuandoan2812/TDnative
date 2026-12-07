@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPIR-V of the motion-vector frame generator compute shaders (vka_fgmv.c), made from fgmv/*.comp (with fgmv/key.glsl) by
-// glslc --target-env=vulkan1.1 -O (NDK 25.2 shader-tools). Regenerate after editing the GLSL.
+// glslc --target-env=vulkan1.1 -O (NDK 25.2 shader-tools: shaderc v2022.1 ndk-r25b) and fgmv/spvh.py. Each array is the file of its name, except three variants:
+// stws16 = stws.comp -DTS=16, ucls = utile.comp -DUCLS, opt = op.comp -DOPTAB. Regenerate after editing the GLSL (the commands are in fgmv/spvh.py).
 #pragma once
 #include <stdint.h>
 static const uint32_t vka_fgmv_op_spv[3977] = {
