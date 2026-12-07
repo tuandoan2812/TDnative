@@ -20,7 +20,7 @@ Start the game once with `DM_FG_ENGINE=mv` and look in the log for:
 - `fg mv: first op pass: render WxH, depth VkFormat ..., motion scale ..., flags ..., jitter ..., reset ...`: the engine's own read of the op. If you see `fg mv: <reason>: no motion data` instead, the op was refused and the text says why.
 
 Check, in order:
-1. **Flags.** NGX bits: 1 HDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure. The engine needs `(flags & 0xE) == 0xA`. Fire Emblem: Fortune's Weave has `0x2000000a`; Star Fox has `0x4a`, which fits as well.
+1. **Flags.** NGX bits: 1 HDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure. The engine needs `(flags & 0xE) == 0xA`. Fire Emblem: Fortune's Weave has `0x2000000a`.
 2. **Formats.** Motion vectors R16G16_SFLOAT; depth a sampled depth image (D32 here). Depth and motion with offset 0 (no atlas).
 3. **Render size.** `render WxH` at most 2^23 texels (1132x638 = 0.72 M here). With dynamic resolution, note the range: every size change repeats one pair.
 4. **Motion scale.** `raw x scale = render pixels`; here the scale is (1132, 638), the render size. An odd scale means another convention.
@@ -121,7 +121,7 @@ Record the numbers in the game's note.
 1. **Self-test and start-up:** `fg mv: atomic self-test passed`; the `[profile] fg:` line shows your keys and rules; no `[RED] fg mv` or `[RED] fg ui` line.
 2. **Reasons:** play 3 minutes (gameplay, a menu, the map, a loading screen). The `fg mv: N frame pairs: G generated, game frame shown again: ...` lines (every 900 pairs) must show most pairs generated, and every repeat cause must be explainable: menus and maps have no DLSS op, a loading screen is a cut.
 3. **Determinism:** `DM_FG_MV_REPLAY=<tag>` runs the frame pairs listed in `<DM_CTL folder>/fgmv/r<tag>/manifest.txt` through the same passes twice and prints equal hashes in `replay.txt`. The manifest format is in the comment above `mv_replay` in `vka_fgmv.c`; the pair files are raw dumps of two game frames, their depth and motion vectors and the UI layer.
-4. **Cost:** `DM_VK_FG_GPUTIME=10 DM_FG_MV_OPSYNC=1`: the `fg mv gpu:` lines give the milliseconds per pass, the `fg mv op gpu:` line the op side (valid only with `DM_FG_MV_OPSYNC`). The sum must leave room in the frame at the game's rate (here 4.6-4.7 ms for 30 to 60). Run two scenes, one with moving UI.
+4. **Cost:** `DM_VK_FG_GPUTIME=10 DM_FG_MV_OPSYNC=1` (a GPU hang was seen on XC3; cause open): the `fg mv gpu:` lines give the milliseconds per pass, the `fg mv op gpu:` line the op side (valid only with `DM_FG_MV_OPSYNC`). The sum must leave room in the frame at the game's rate (here 4.6-4.7 ms for 30 to 60). Run two scenes, one with moving UI.
 5. **Pacing:** SurfaceFlinger `--latency` of the game's layer: presents per second at the output rate (60.0) and hitches per 10 s (here 0 to 1.7).
 6. **Menus and maps:** the `fg mv ui:` counters show about 0 tiles moved in a screen-space menu.
 7. **Sizes:** one run at another Resolution (here 1280x720 with render 67 %, render 854x480), to check that nothing depends on the first game's sizes.
@@ -143,9 +143,43 @@ Record the numbers in the game's note.
 | A hard edge at the screen border on forward motion | the texture is beyond the screen: a screen-edge strip takes C (expected) | none |
 | Pairs shown again with `input changed` | frames alternate between with-UI and without-UI inputs | `DM_FG_UI_T2T_LOG` |
 
-## 10. Candidate games
-What to expect from Switch 2 games that have DLSS. None runs on Android here unless said; the notes come from public reports, not from runs.
-- **Cyberpunk 2077:** DLSS on in every mode, dynamic resolution 720 to 1080p, 30 fps quality. Sections 1 and 3 decide: a 1080p render fits the 2^23 limit, dynamic resolution repeats a pair at each size change, and the UI is probably drawn after the op at output size, so a layer composite may or may not exist. Best fit by frame rate.
-- **Street Fighter 6:** fixed 540p to 1080p, 60 fps in battle. A poor fit (no free refresh at 60 on a 60 Hz panel, latency); only its 30 fps World Tour modes could benefit.
-- **Fast Fusion:** the profile exists for the Mac only (no `dlss_standin`); 60 fps in most modes. The same objection as Street Fighter 6 on a 60 Hz panel; its HUD at 4K over the 3D suggests a clean layer boundary.
-- **Star Fox** (`0400E88025B1A000`) already has `dlss_standin 1` and flags `0x4a`, which the op check accepts; dynamic resolution and GPU cost are its problems (its note: 19.5 to 20.5 ms a frame at 768x432).
+## 10. Worked example: a second game, Xenoblade Chronicles 3
+Xenoblade Chronicles 3 (XC3, `040074F013262001`) is the second game that ran Native FG, on a OnePlus Pad 3 (Adreno 830, Turnip). It shows what a game can need beyond profile rows.
+
+**XC3 does not run with this version alone.** The engine here refuses it: the DLSS flags are `0x3` (forward depth, not reversed Z), the motion vectors are RGBA16F, and the game draws its UI into the window picture, so no pass keys exist. XC3 ran in a build with engine changes that are not yet in this PR; a later PR brings them. They are: forward depth (a depth flip before the op pass, chosen by a row `fg_depth`), RGBA16F motion vectors, a UI layer found by difference from the upscaler's output (a row `fg_ui_src` with the value `ndsr`), and a fractional UI alpha that removes a glow halo around the HUD (a row `fg_ui_alpha`). These rows are not yet in this PR; `game.py` here refuses them as unknown keys, so do not add them to a `game.tsv` before that later PR. Xenoblade Chronicles 2 needs the same four changes.
+
+Apart from those, XC3 uses `fg_mv on` and the core defaults: no `fg_feature` and no `fg_tune` row ([the defaults table](../reference/frame-generation.md#defaults-a-second-game-starts-from)).
+
+Steps, in order:
+1. The DLSS stand-in runs on the game, and the upscaler writes the right rectangle of the window. Native FG reads both.
+2. Put the frame generation code in the game's build and start it with Native FG.
+3. First run: the op was refused (flags `0x3`), and with a 60 fps cap the Pad 3 stayed at 60 Hz, so no refresh was free and nothing was generated.
+4. Desk study of what differs from the first game: forward depth, RGBA16F vectors, the UI in the window picture, the UI flow's display limit, and the rate (30 game frames shown at 60 on a 60 Hz panel).
+5. Engine changes, the rows, and a 30 fps cap in the launcher.
+6. Device checks (the table below), one rule at a time as in section 6. No rule gave a measurable gain.
+7. A glow halo around the HUD: the difference layer marked the glow as opaque. The fractional UI alpha removes it at no measured cost.
+8. With FSR 4 and Native FG, many pairs were lost: the op and the snapshot were matched to the wrong game frame. A fix matches them by the frame of the replayed submission; it is not in this PR.
+9. Game speed at the 30 fps cap: the host's frame limiter lost game ticks (game clock 0.63 to 0.69 of real time, with frame generation too). The game's own present interval of 2 at 30 fps keeps the clock at 1.000.
+
+Pitfalls:
+- `DM_VK_FG_GPUTIME=10`: a GPU hang was seen on XC3; cause open. It hung in 2 of 2 runs (`GPU hang: vkWaitSemaphores -4`). So the GPU time of the generation itself is not measured on XC3; the table gives the game frame's GPU time instead.
+- Depth: XC3 uses forward Z (compare ops LESS and LEQUAL). The op pass wants reversed Z, so the depth is flipped first.
+- Motion vectors: RGBA16F, not RG16F.
+- UI: no pre-UI pass and no layer draw exist. The difference layer first showed a glow halo around the HUD.
+- The fractional UI alpha needs the upscaler's replacement rectangle to write alpha 0.
+- The window crop is 3072x1728 in the console mode, over the UI flow's limit of 1920x1088.
+- On a 60 Hz panel a 60 fps cap leaves no free refresh: use a 30 fps cap. The Pad 3 refused the 120 Hz mode.
+- FSR 4 with Native FG: in one early build, free memory (MemAvailable) fell to about 1 GB, near the point where Android stops the game.
+
+What was measured (OnePlus Pad 3, Turnip, console mode: window crop 3072x1728, render 1024x576, FSR 3.1 unless said otherwise):
+
+| Case | Result |
+|---|---|
+| Frame generation off, 60 fps cap | 42.3 fps median, GPU p50 15.1 ms |
+| Native FG on, 30 fps cap | 30.0 game frames, 60.0 shown; 4,571 of 5,400 pairs generated (the rest: loading and menus); UI layer coverage median 10.3 % (p95 under 15 %); MemAvailable 1.51 to 1.54 GB |
+| Cost | Game frame GPU p50 14.4 ms with Native FG, 14.1 ms without |
+| Handheld (crop 1920x1080, render 1280x720) | 30 and 60, GPU p50 10.2 ms, 4,541 of 5,400 pairs generated, MemAvailable 1.8 to 2.0 GB |
+| The game's own 30 fps interval with Native FG | 29.94 fps, game clock 1.000, 4,624 of 5,400 pairs generated, 6 of 3,000 frames dropped |
+| FSR 4 with Native FG, 30 fps cap, after the frame-matching fix | 3,707 of 4,500 pairs generated |
+
+Not tested on XC3: LSFG as the engine, another phone than the Pad 3, and Native FG at a render size over 2^20 texels (the 1080p Native mode).

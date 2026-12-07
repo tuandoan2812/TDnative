@@ -29,7 +29,7 @@ Per game frame the host records one **op-side pass** where the game's DLSS call 
 
 At start-up, before anything runs, a self-test of 32768 image atomics decides whether the device can run the engine at all.
 
-Total per generated frame in this version: **4.61 ms in Dagsion walking and turning, 4.69 ms in the battle map with the cursor panning** (op side 0.58 / 0.51 included). Battle, per pass: cut guard 0.25, splat 0.68, fill 0.60, UI flow 0.73, static 0.73, resolve with UI 1.18. All rules off cost about 3.4 ms in the version before the speed-ups. Frames are paced by the existing frame-generation pacing (hold, refresh cap, frame limit) through a four-function seam in `vka_framegen.c`.
+Total per generated frame in this version: **4.61 ms in Dagsion walking and turning, 4.69 ms in the battle map with the cursor panning** (op side 0.58 / 0.51 included). Battle, per pass: cut guard 0.25, splat 0.68, fill 0.60, UI flow 0.73, static 0.73, resolve with UI 1.18. All rules off cost about 3.4 ms in the version before the speed-ups. Frames are paced by Native FG's own frame function in `vka_framegen.c` (hold, refresh cap, frame limit) with its own pacer (`vka_fgnpace.h`), the same in every build.
 
 ## Rules in the resolve
 1. **Field.** For each display pixel the nearest (by depth) of the 2x2 render texels around it gives the source texel and its vector `v`.
@@ -83,7 +83,8 @@ A game with a profile never needs the DLL. `DM_FG_ENGINE=mv` forces the engine o
 - **Character shadows and UI icons judder at 30 Hz in places**: the static weight's rim flickers from frame to frame, and an icon that neither the search nor the vectors move correctly stays at C.
 - **A screen-fixed cursor over a depth edge** (a wall or a rock) still loses its diamond in generated frames: `stfix` needs both full-vector samples unoccluded.
 - **Cost depends on the content** (fill 0.47-0.80, UI flow 0.58-0.80).
-- **GPL build only** ("Licence").
+- **Open: an upscaler change while Native FG runs.** Seen on Fire Emblem: Fortune's Weave on the OnePlus Pad 3: after the upscaler is changed in the in-game panel (FSR 3.1 to SGSR, or back) while Native FG is on, the frame time in battle stays unstable until the game restarts. To reproduce: start a battle with Native FG on, change the Upscaler in the in-game panel's Performance tab, and watch the frame time. Known: it was seen again on a later build of the same code, and a restart clears it. Not known: the cause (not investigated yet), and how large the instability is (no frame-time numbers were recorded). As a stopgap, the in-game menu shows "Restart the game for the best frame generation stability." when the upscaler mode changes while Native FG is live; the note stays until the game restarts. On Xenoblade Chronicles 3 (XC3, in a build with engine changes that are not in this version, see the guide's section 10): a live switch between FSR 3.1 and FSR 4 with frame generation off works within one frame. With Native FG on there is one short session only (about 13 s on FSR 4): one stall of 350 ms at the switch frame, then 30 game frames and 60 shown again, with no frame-time distribution. That neither confirms nor clears the issue.
+- **A build without LSFG** (`-PnxLsfg=false`) has Native FG, but on a game without the `fg_mv` row it has no frame generation: the fallback is LSFG, which is not in that build ("Licence").
 
 ### The battle cursor vanishes or doubles in generated frames
 
@@ -143,6 +144,30 @@ The first game's rows set every rule but `dither` (mask `0x7fdf`). The costs are
 | `cut_corr` | `DM_FG_CUT_CORR` | 0.5 | 0 to 1 | Cut guard: median tile correlation under which a large residual is a cut |
 | `cut_mv` | `DM_FG_CUT_MV` | 0.220848056537 | 0 to 4 | Cut guard: mean motion over which a pair is a cut. **The row is a fraction of the render width; the switch is render pixels** |
 
+### Defaults a second game starts from
+Fire Emblem: Fortune's Weave is the only game measured with this version. Its rules and tuning numbers were chosen on that game only, so they are not defaults for another game. A second game starts from the core defaults in `vka_fgprof.c`: no UI keys, every rule off, the tuning numbers below. Turn on a rule or change a number only when a scene of the new game shows the need ([the guide](../guides/native-frame-generation-new-game.md), section 6). The XC3 column is the guide's worked example (section 10). XC3 ran Native FG in a build with engine changes that are not in this version; this version alone refuses XC3.
+
+| Key | Core default | Fire Emblem: Fortune's Weave (where it differs, and why) | XC3 (worked example) |
+|---|---|---|---|
+| `fg_mv` | off | `on`: the engine was validated on the game | `on` |
+| `fg_ui_pre`, `fg_ui_layer` | none | The tonemap pass and the composite draw ("Requirements for a game") | None: the game draws its UI into the window picture, so there is no pass to name (the guide's section 10) |
+| `fg_feature` | no rule | 14 rules, all but `dither` (mask `0x7fdf`): world-anchored labels and unit icons (`uiflow` and its gate rules, `uicap` for the world map's many place names, `uisplit` for a place name touching the minimap), the character's shadow (`static`, `staticz`), the battle cursor (`stfix`), gaps beside a running character (`bothfar`, `bothu`, `onespill`), scene cuts (`cut`) | No rule. The static candidate with its rules and the both-occluded rules together were within noise; the cut guard changed nothing visible (menus and the map already show the game frame again); the UI flow was not used |
+| `ratio` | 0.05 | Same | Same; 0.10 and 0.03 looked worse |
+| `tol` | 40 | Same | Same |
+| `edge` | 1.15 | Same | Same; 1.3 looked worse |
+| `fill` | 6 | Same | Same |
+| `soft` | 1 | Same (no row) | Same; 0 looked worse |
+| `uisr` | 12 | Same | Not used (no UI flow) |
+| `uissupr` | 1 | 2: battle unit icons near the screen edge on vertical camera pans, whose speed grows down the screen | Not used (no `uisplit`) |
+| `uisinteg` | 0 | Same (on, it held icons near the right edge back) | Not used |
+| `uispass` | 1 | 3: the same icons | Not used |
+| `uisguard` | 1 | 2: the same icons | Not used |
+| `cut_res` | 12 | Same | Not used (no `cut`) |
+| `cut_corr` | 0.5 | Same | Not used |
+| `cut_mv` | 0.220848056537 | Same: 250 render px at a render width of 1132 | Not used |
+
+Fire Emblem: Fortune's Weave's rows also write out most core defaults ("Same"); only the rows that differ need to be written.
+
 ## Which value wins
 1. The core default, compiled in `vka_fgprof.c`: no UI keys, every rule off, the tuning above.
 2. The game's `fg_*` rows (one host per game, so the macros are constants).
@@ -161,7 +186,7 @@ All in [docs/env_switches.tsv](../env_switches.tsv) (the meaning there is the fu
 | Rules and tuning | the rules and numbers above |
 | Diagnostics | `DM_FG_MV_DEBUG`, `DM_FG_MV_OPSYNC`, `DM_FG_MV_REPLAY`, `DM_FG_MV_REPLAY_DUMP`, `DM_VK_FG_GPUTIME` and `DM_VK_FG_GPUTIME_SPLIT` |
 
-`DM_FG_MV_DEBUG` shows in the generated frames: 1 state (red A only, green C only, blue blend, dim blue the two disagree), 2 vectors, 3 C's depth-edge distance, 4 the frame without its UI layer, 5 the UI layer the composite uses (6 reaches the replay's static-weight dump only). `DM_VK_FG_GPUTIME=<s>` logs per-pass times every s seconds (`fg gpu:`, `fg mv gpu:` with the cut guard, splat, fill, UI flow, static and resolve apart; `fg mv op gpu:` is valid only with `DM_FG_MV_OPSYNC=1`); with `DM_VK_FG_GPUTIME_SPLIT=1` also the input copy, the shared passes and, for the engine, the UI flow's sub-passes (`fg mv ui gpu:`: coverage, tiles, labels, candidate SADs, pick, refine, final, big pass, paste lists).
+`DM_FG_MV_DEBUG` shows in the generated frames: 1 state (red A only, green C only, blue blend, dim blue the two disagree), 2 vectors, 3 C's depth-edge distance, 4 the frame without its UI layer, 5 the UI layer the composite uses (6 reaches the replay's static-weight dump only). `DM_VK_FG_GPUTIME=<s>` (a GPU hang was seen on XC3; cause open) logs per-pass times every s seconds (`fg gpu:`, `fg mv gpu:` with the cut guard, splat, fill, UI flow, static and resolve apart; `fg mv op gpu:` is valid only with `DM_FG_MV_OPSYNC=1`); with `DM_VK_FG_GPUTIME_SPLIT=1` also the input copy, the shared passes and, for the engine, the UI flow's sub-passes (`fg mv ui gpu:`: coverage, tiles, labels, candidate SADs, pick, refine, final, big pass, paste lists).
 
 The UI flow's counters are logged every 10 s whenever it runs: `fg mv ui: N pairs, M with tiles moved, tiles moved sum S max X, moving groups sum G, overflow O, vetoed gate V cons C, repicked R, small Z[, pick_over P] (work cap W; big groups left B; rules R)`. In a screen-space menu "tiles moved" must be about 0; `vetoed cons` near 0 means the consistency rule rarely overrules the search; `rules` is the bit set of the gate's rules in force (1 gate, 2 pick, 4 cons, 8 small).
 
@@ -171,10 +196,11 @@ The UI flow's counters are logged every 10 s whenever it runs: `fg mv ui: N pair
 | `dm/gfx/vk_android/vka_fgprof.c` | profile defaults, `DM_GAME_FG_*`, engine choice, fallback |
 | `dm/gfx/vk_android/vka_fgmv.c`, `fgmv/*.comp`, `vka_fgmv_spv.h` | the engine: op pass, splat, fill, UI flow, static, resolve, self-test, replay, debug views, timing |
 | `dm/gfx/vk_android/vka_fgui.c`, `fgui/*.comp`, `vka_fgui_spv.h` | snapshots, window pairing, cut guard |
-| `dm/gfx/vk_android/vka_framegen.c` | engine selection, input ring, pacing seam, hand-over to the present (the LSFG chain is below it) |
+| `dm/gfx/vk_android/vka_framegen.c` | engine selection (`vka_fg_frame`); Native FG's frame function (`mv_frame`: input ring, pacing, hand-over to the present), in every build; LSFG's (`lsfg_frame`), only with `NX_LSFG` |
+| `dm/gfx/vk_android/vka_fgnpace.h` | Native FG's pacer: when a frame is generated, how long each image is held (host test `t_android_fgnpace`) |
 | `dm/gfx/vk_android/vka_exec.c` (`dlss_eval`) | the op hook (`vka_fgmv_op`) and the cut guard's vector copy |
 | `dm/games/game.py`, `dm/games/README.md`, `<id>/game.tsv` | the `fg_*` rows |
-| `android/app/.../Lsfg.java`, `nxlaunch.c` | the Off / Native FG / LSFG choice, `nxhost_framegen_engine` |
+| `android/app/.../Lsfg.java`, `nxlaunch.c` | the Off / Native FG / LSFG choice (Off / Native FG in a build without LSFG), `nxhost_framegen_engine` |
 
 ## Licence
-The engine's own files carry an `SPDX-License-Identifier: MIT` header, the generated `*_spv.h` included. The engine is reached only through `vka_fg_frame` in `vka_framegen.c`, which is built with the LSFG support (`NX_LSFG`, GPL-3.0-or-later), and its pacing goes through a four-function seam in that file onto the LSFG pacer (`lsfg/lsfg_pacer.c`). An APK that has it is therefore GPL-3.0-or-later as a whole, as every APK that carries the on-device packer already is ([android/NOTICE.md](../../android/NOTICE.md)). A build with `-PnxLsfg=false` has no Native FG. The algorithm and shaders are this project's own design; Catmull-Rom resampling and forward splatting are public techniques.
+The engine's own files carry an `SPDX-License-Identifier: MIT` header, the generated `*_spv.h` included. Its pacer `vka_fgnpace.h` is MIT too, written for Native FG and independent of LSFG's pacer. The engine is reached through `vka_fg_frame` in `vka_framegen.c`, whose Native FG part is in every build and uses neither the LSFG folder (`lsfg/`, GPL-3.0-or-later) nor `vka_fg_pace.h`; LSFG's part is built only with `NX_LSFG`. A build with `-PnxLsfg=false` therefore has Native FG without LSFG's code. As before, an APK built with LSFG (the default) is GPL-3.0-or-later as a whole, and so is any APK that carries the on-device packer ([android/NOTICE.md](../../android/NOTICE.md)). The algorithm and shaders are this project's own design; Catmull-Rom resampling and forward splatting are public techniques.
