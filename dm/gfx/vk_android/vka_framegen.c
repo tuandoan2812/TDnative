@@ -8,6 +8,7 @@
 // nxhost_framegen_set (the launcher's in-game settings); DM_LSFG_QUALITY=1 the quality shader set instead of performance (nxhost_framegen_quality)
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_fgpost.h"
 #include "vka_fg_pace.h"
 #include "vk_android.h"
 #include <stdio.h>
@@ -530,7 +531,9 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     // DM_FG_UI=layer: the chain reads this frame's picture without UI (vka_fgui.c), when its frame has one of the chain's size
     vka_fgui_frame u; int ugot = vka_fgui_take(serial, &u, k);   // (pinned until this slot's fence)
     VkImage in_c = lsfg_chain_input(F.chain, count);   // the input this frame is copied into
-    int use_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
+    // ... only while C's UI layer can be put over the generated frames after them (vka_fgpost.h): else the picture with UI
+    int want_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
+    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, lsfg_chain_input(F.chain, count + 1), in_c));
     if (use_pre) {
         VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {u.w, u.h, 1}};   // the snapshot's size, checked equal to the chain's (e) above: the crop is larger when the chain is fitted
         vk.vkCmdCopyImage(cb, u.pre, VK_IMAGE_LAYOUT_GENERAL, in_c, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -564,10 +567,14 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
     vka_crumb_present(cb, CRP_STAGE, "frame generation passes");
     if (timed) T.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, T.qp, 2 * k + 1);
-    F.fr[k].timed = timed; F.fr[k].serial = in_order; F.fr[k].ng = ng; F.fr[k].flow = F.flow; F.fr[k].cgen = F.cgen;
     vka_barrier(cb);   // the outputs for the presents after this
-    // C's UI layer over the generated frames, and frame C again across a scene cut (DM_FG_CUT=repeat) or a change between pre-UI and post-UI input. Off: nothing recorded
-    if (ng && (use_pre || cutg || force)) vka_fgui_post(cb, k, lsfg_chain_input(F.chain, count + 1), lsfg_chain_input(F.chain, count), F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
+    // C's UI layer over the generated frames, and frame C again across a scene cut (DM_FG_CUT=repeat) or a change between pre-UI and post-UI input. Off: nothing recorded.
+    // Failed for the UI layer or a repeat: the generated frames are not shown (vka_fgpost.h; the chain's work is recorded, its outputs are not presented)
+    if (fgpost_needs_post(ng, use_pre, cutg, force)) {
+        int ok = vka_fgui_post(cb, k, lsfg_chain_input(F.chain, count + 1), lsfg_chain_input(F.chain, count), F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
+        if (!fgpost_keep(ng, use_pre, cutg, force, ok)) { ng = 0; F.pacer.issued = 0; }   // (as a still picture: the pacer counts nothing generated)
+    }
+    F.fr[k].timed = timed; F.fr[k].serial = in_order; F.fr[k].ng = ng; F.fr[k].flow = F.flow; F.fr[k].cgen = F.cgen;
     if (warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
         VkExtent2D pe; VkImage pimg = lsfg_chain_probe(F.chain, &pe);
         VkBufferImageCopy pc = {(VkDeviceSize)k * F.probe_stride, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {pe.width, pe.height, 1}};

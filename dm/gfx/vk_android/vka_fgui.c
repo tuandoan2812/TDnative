@@ -264,10 +264,11 @@ void vka_fgui_nopre(const vka_fgui_frame *u, uint32_t w, uint32_t h, char *b, si
 enum { OFF_TILE = 259328, OFF_RES = 264704, BUF_SIZE = 264768 };   // thumbnails 2 x 240 x 135 floats, tiles 144 x 9, result 6 (256-aligned)
 static struct {
     int state, mv_ok; VkDescriptorSetLayout dsl; VkPipelineLayout lay; VkPipeline p[4];   // thumb, tile, decide, out
-    struct { VkBuffer b, hb; VkDeviceMemory m, hm; float *map; int used, flags, ts; uint64_t count; } k[NK];   // b: device local (the passes), hb: the result for the CPU
+    struct { VkBuffer b, hb; VkDeviceMemory m, hm; float *map; int used, flags, ts, fill; uint64_t count; } k[NK];   // b: device local (the passes), hb: the result for the CPU; fill: its first clear not yet recorded
     PFN_vkCmdWriteTimestamp wr; PFN_vkCmdResetQueryPool rs; PFN_vkGetQueryPoolResults get; VkQueryPool qp; int tq; double tick, tsum[4], tt0; uint32_t tn;   // DM_VK_FG_GPUTIME: the passes' GPU time
     struct { VkImage img; VkImageView v; } iv[4]; unsigned ivn;
-    oimg dmv; uint64_t n, cuts, forced, logged;
+    oimg dmv; int dmv_new; uint64_t n, cuts, forced, logged;   // dmv_new: the stand-in's first layout not yet recorded
+    int failed;   // a composite or its readiness check failed: no picture without UI for LSFG until the chain is made again (vka_fgui_post_reset)
     VkDescriptorSetLayout tdsl; VkPipelineLayout tlay; VkPipeline tp; VkSampler ls;   // thumb2.comp (16 bilinear taps a thumb pixel)
     int th_ok, th_k; uint64_t th_count; uint32_t th_w, th_h;   // C's thumbnail of the last cut check: the next pair's A (slot th_k, count th_count, picture size)
 } P;
@@ -331,13 +332,18 @@ static int buf_new(VkDeviceSize size, VkMemoryPropertyFlags want, VkBufferUsageF
     return 1;
 }
 // The passes' buffer in device memory (with a host-visible one the cut guard took 3.6 ms a frame on the test tablet), the result copied into a small host-visible one for the log
-static int buf_ready(unsigned k, VkCommandBuffer cb) {
+// Made without recording (vka_fgui_post_can before the input is chosen); its first clear is recorded at its first use (buf_ready)
+static int buf_alloc(unsigned k) {
     if (P.k[k].map) return 1;
     void *p = NULL;
     if (!P.k[k].b && !buf_new(BUF_SIZE, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &P.k[k].b, &P.k[k].m, NULL)) return 0;
     if (!buf_new(256, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &P.k[k].hb, &P.k[k].hm, &p)) return 0;
-    memset(p, 0, 256); P.k[k].map = p;
-    vk.vkCmdFillBuffer(cb, P.k[k].b, 0, BUF_SIZE, 0); vka_barrier(cb);
+    memset(p, 0, 256); P.k[k].map = p; P.k[k].fill = 1;
+    return 1;
+}
+static int buf_ready(unsigned k, VkCommandBuffer cb) {
+    if (!buf_alloc(k)) return 0;
+    if (P.k[k].fill) { P.k[k].fill = 0; vk.vkCmdFillBuffer(cb, P.k[k].b, 0, BUF_SIZE, 0); vka_barrier(cb); }
     return 1;
 }
 static int ts_ready(void) {   // the queue's timestamp bits, once
@@ -370,7 +376,7 @@ void vka_fgui_post_reset(void) {
     pthread_mutex_lock(&g_mu); unsigned n = fgp_unpin_all(&g_pin); atomic_store(&g_npin, 0u); pthread_mutex_unlock(&g_mu);
     if (n) VRED("fg ui: %u snapshot pin(s) still held when frame generation stopped: released", n);
     for (unsigned i = 0; i < P.ivn; i++) vk.vkDestroyImageView(V.dev, P.iv[i].v, NULL);
-    P.ivn = 0; P.th_ok = 0;
+    P.ivn = 0; P.th_ok = 0; P.failed = 0;
 }
 VkImageView vka_fgui_view(VkImage img) { return img ? view_of(img) : VK_NULL_HANDLE; }   // a view of an input (storage and sampled; vka_fgmv.c)
 
@@ -425,7 +431,8 @@ static int prep(VkCommandBuffer cb, const fgui_keys *K, const vka_fgui_frame *u,
     if (K->cut && !P.mv_ok) { VRED_ONCE("fg cut: no RG16F storage image: the cut guard is off"); }
     *mvv = have_mv ? u->mv_v : VK_NULL_HANDLE;
     if (*cut && !have_mv) {   // a 1x1 stand-in (not read without the flag)
-        if (!P.dmv.im) { if (!oimg_new(&P.dmv, 1, 1, VK_FORMAT_R16G16_SFLOAT, 0xF6400000ull)) return 0; general(cb, P.dmv.im->img); }
+        if (!P.dmv.im) { if (!oimg_new(&P.dmv, 1, 1, VK_FORMAT_R16G16_SFLOAT, 0xF6400000ull)) return 0; P.dmv_new = 1; }
+        if (P.dmv_new) { P.dmv_new = 0; general(cb, P.dmv.im->img); }
         *mvv = P.dmv.v;
     }
     const vka_fgprof *FP = vka_fgprof_get(); double cmv = VKA_ENVF("DM_FG_CUT_MV", -1);   // DM_FG_CUT_MV in render px; else the profile's fraction of the render width
@@ -437,14 +444,30 @@ static int prep(VkCommandBuffer cb, const fgui_keys *K, const vka_fgui_frame *u,
 
 // After the generated frames are written (and a barrier): the cut guard on A / C and the UI layer of C over each generated frame. a / c: the chain's inputs of the
 // two game frames; layer: put C's UI layer over them; force: repeat C (the input changed between pre-UI and post-UI); dlss_change: DLSS ran in one of A, C only
+// A composite or its readiness check failed: LSFG's input is the picture with UI until the chain is made again (vka_fgui_post_reset); one line a chain
+static int post_failed(const char *why) {
+    if (!P.failed) VRED("fg ui: %s: the generated frames that need C's UI layer or a repeat of C are not shown, and LSFG reads the picture with UI until the chain is made again", why);
+    P.failed = 1; return 0;
+}
+// Before LSFG's input is chosen (vka_framegen.c): everything vka_fgui_post can fail on, made now with nothing recorded: the pipelines, slot k's buffers, the views of the
+// chain's inputs a / c and the cut guard's stand-in. 0 (also after a failure, until the chain is made again): the composite cannot run, LSFG reads the picture with UI
+int vka_fgui_post_can(unsigned k, VkImage a, VkImage c) {
+    if (P.failed) return 0;
+    if (!post_ready()) return post_failed("the composite's pipelines are missing");
+    if (!buf_alloc(k % NK)) return post_failed("the composite's buffers could not be made");
+    if (!view_of(a) || !view_of(c)) return post_failed("views of the chain's inputs could not be made");
+    if (keys()->cut && P.mv_ok && !P.dmv.im) { if (!oimg_new(&P.dmv, 1, 1, VK_FORMAT_R16G16_SFLOAT, 0xF6400000ull)) return post_failed("the cut guard's stand-in image could not be made"); P.dmv_new = 1; }
+    return 1;
+}
 int vka_fgui_post(VkCommandBuffer cb, unsigned k, VkImage a, VkImage c, const VkImageView *gen, size_t ng, uint32_t w, uint32_t h, const vka_fgui_frame *u, int layer, int force, int dlss_change, uint64_t count) {
     const fgui_keys *K = keys();
-    if (!ng || !post_ready()) return 0;
-    k %= NK; if (!buf_ready(k, cb)) return 0;
+    if (!ng) return 0;
+    if (!post_ready()) return post_failed("the composite's pipelines are missing");
+    k %= NK; if (!buf_ready(k, cb)) return post_failed("the composite's buffers could not be made");
     VkImageView av = view_of(a), cv = view_of(c);
-    if (!av || !cv) { VRED_ONCE("fg ui: views of the chain's inputs: off"); return 0; }
+    if (!av || !cv) return post_failed("views of the chain's inputs could not be made");
     int lay = layer && u && u->has_ui, cut; VkImageView mvv; pcon pc;
-    if (!prep(cb, K, u, w, h, lay, force, dlss_change, &cut, &mvv, &pc)) return 0;
+    if (!prep(cb, K, u, w, h, lay, force, dlss_change, &cut, &mvv, &pc)) return post_failed("the cut guard's stand-in image could not be made");
     VkImageView lv = lay ? u->layer_v : cv;
     if (!cut) mvv = lv;
     P.k[k].ts = VKA_ENVF("DM_VK_FG_GPUTIME", 0) > 0 && ts_ready();
