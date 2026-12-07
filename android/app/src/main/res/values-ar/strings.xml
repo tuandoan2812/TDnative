@@ -272,6 +272,7 @@
     <string name="game_fg_native">Native FG</string>
     <string name="game_fg_lsfg">LSFG</string>
     <string name="game_fg_native_help">توليد إطارات مدمج للألعاب التي توفّر متجهات الحركة والعمق، بجودة صورة عالية. الألعاب غير المدعومة تستخدم LSFG كالمعتاد.</string>
+    <string name="game_fg_native_help_no_lsfg">توليد إطارات مدمج للألعاب التي توفّر متجهات الحركة والعمق، بجودة صورة عالية. الألعاب غير المدعومة بلا توليد إطارات: هذا الإصدار لا يتضمن LSFG.</string>
     <string name="game_frames_per_game_frame">إطارات لكل إطار من اللعبة</string>
     <string name="game_full">" (كامل)"</string>
     <string name="game_full_game_speed">سرعة اللعبة الكاملة</string>

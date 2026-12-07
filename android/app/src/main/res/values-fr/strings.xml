@@ -269,6 +269,7 @@
     <string name="game_fg_native">Native FG</string>
     <string name="game_fg_lsfg">LSFG</string>
     <string name="game_fg_native_help">Génération d\'images intégrée pour les jeux qui fournissent vecteurs de mouvement et profondeur, avec une grande qualité d\'image. Les jeux non pris en charge utilisent toujours LSFG.</string>
+    <string name="game_fg_native_help_no_lsfg">Génération d\'images intégrée pour les jeux qui fournissent vecteurs de mouvement et profondeur, avec une grande qualité d\'image. Les jeux non pris en charge n\'ont pas de génération d\'images : cette version compilée n\'inclut pas LSFG.</string>
     <string name="game_frames_per_game_frame">Images par image du jeu</string>
     <string name="game_full">" (complet)"</string>
     <string name="game_full_game_speed">Vitesse de jeu complète</string>

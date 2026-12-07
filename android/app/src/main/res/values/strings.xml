@@ -285,6 +285,7 @@
     <string name="game_fg_native">Native FG</string>
     <string name="game_fg_lsfg">LSFG</string>
     <string name="game_fg_native_help">Built-in frame generation for games that provide motion vectors and depth, for high image quality. Games without support still use LSFG.</string>
+    <string name="game_fg_native_help_no_lsfg">Built-in frame generation for games that provide motion vectors and depth, for high image quality. Games without support have no frame generation: this build has no LSFG.</string>
     <string name="game_frames_per_game_frame">Frames per game frame</string>
     <string name="game_full">" (full)"</string>
     <string name="game_full_game_speed">Full game speed</string>

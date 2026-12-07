@@ -191,7 +191,7 @@ final class Lsfg {
         head.setPadding(0, 24, 0, 0);
         box.addView(head);
         // One choice: Off, Native FG or LSFG. The options only where they apply: LSFG's only with LSFG; the frames per game frame only with a fixed rate (with a target the
-        // multiplier follows the target); Native FG's help with Native FG; the status (the DLL's place) with Native FG and LSFG (Native FG falls back to LSFG on a game without it)
+        // multiplier follows the target); Native FG's help with Native FG; the status (the DLL's place) with Native FG and LSFG (Native FG falls back to LSFG on a game without it, where the build has LSFG)
         LinearLayout opts = new LinearLayout(c), fixed = new LinearLayout(c);
         opts.setOrientation(LinearLayout.VERTICAL); fixed.setOrientation(LinearLayout.VERTICAL);
         TextView help = new TextView(c), st = new TextView(c);
@@ -205,7 +205,7 @@ final class Lsfg {
                                new String[]{Tx.s(R.string.game_off), Tx.s(R.string.game_fg_native)}, v -> { pick(c, titleId, v); vis.run(); apply.run(); }));
             TextView no = new TextView(c); no.setText(Tx.s(R.string.game_fg_lsfg) + ": " + Tx.s(R.string.game_not_in_this_build_built)); no.setTextSize(12); box.addView(no);
         }
-        help.setText(Tx.s(R.string.game_fg_native_help));
+        help.setText(Tx.s(BuildConfig.NX_LSFG ? R.string.game_fg_native_help : R.string.game_fg_native_help_no_lsfg));   // without LSFG a game without support has none
         help.setTextSize(12);
         box.addView(help);
         st.setText(BuildConfig.NX_LSFG ? status : "");   // the DLL's place means nothing without LSFG (the in-game panel puts the host's status here)

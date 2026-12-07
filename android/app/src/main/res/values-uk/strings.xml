@@ -270,6 +270,7 @@
     <string name="game_fg_native">Native FG</string>
     <string name="game_fg_lsfg">LSFG</string>
     <string name="game_fg_native_help">Вбудована генерація кадрів для ігор, що надають вектори руху та глибину, з високою якістю зображення. Ігри без підтримки й надалі використовують LSFG.</string>
+    <string name="game_fg_native_help_no_lsfg">Вбудована генерація кадрів для ігор, що надають вектори руху та глибину, з високою якістю зображення. Ігри без підтримки не мають генерації кадрів: ця збірка не містить LSFG.</string>
     <string name="game_frames_per_game_frame">Кадрів на один ігровий кадр</string>
     <string name="game_full">" (повний)"</string>
     <string name="game_full_game_speed">Повна швидкість гри</string>
