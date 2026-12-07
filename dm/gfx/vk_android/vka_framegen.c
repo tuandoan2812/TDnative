@@ -899,7 +899,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
         return 0;
     }
     // DM_FG_ENGINE=mv (or Native FG on a game with the fg_mv row): our own motion-vector generator (vka_fgmv.c) in LSFG's place, without the DLL; its self-test failing
-    // keeps LSFG. The other engine's slots are drained first
+    // keeps LSFG where the build has LSFG (without it: "not in this build" below, frame generation off). The other engine's slots are drained first
     int mv = vka_fgmv_engine();
     vka_fgmv_replay_poll();
     if (mv) { lsfg_release(); return mv_frame(serial, crop, period, fence, format, gen, hold, out_period, game_t, acquire_wait, game_wait); }

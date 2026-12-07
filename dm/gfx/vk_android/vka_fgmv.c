@@ -12,7 +12,7 @@
 // cause is a status reason (nxhost_framegen_status) and a log line. The pacer is LSFG's (vka_framegen.c, through its pacing seam).
 // The op record's conventions the engine was validated on (NGX flags): depth inverted (8), low-resolution motion vectors (2), not jittered (4); any other combination,
 // texture offsets (an atlas) or another motion format: no motion data for that frame (a status reason).
-// At its first use a self-test runs 32768 image atomics and checks them; when it fails the frame generation stays with LSFG (logged).
+// At its first use a self-test runs 32768 image atomics and checks them; when it fails the frame generation stays with LSFG where the build has LSFG, else it is off (logged).
 // Switches (all live): DM_FG_ENGINE=mv|lsfg; DM_FG_MV_DEBUG=1 (state: red A only, green C only, blue blend, dim blue disagree) | 2 (vectors) | 3 (C's edge distance) |
 // 4 (no UI layer) | 5 (the UI layer the composite uses) | 6 (the replay's static weight dump holds the depth gate); the profile's tuning: DM_FG_MV_SOFT, DM_FG_MV_RATIO,
 // DM_FG_MV_TOL, DM_FG_MV_EDGE_THR, DM_FG_MV_FILL (at most 6), DM_FG_MV_UISR; its rules: DM_FG_MV_DITHER (the screen-door dither rule, fgmv/op.comp,
@@ -283,7 +283,11 @@ static int atom_test(void) {
     }
     vka_queue_idle(); once_free(&o); buf_free(&b, &m); img_free(&im);
     if (ok) VLOG("fg mv: atomic self-test passed (32768 image atomic max into 4096 texels, %.1f ms)", (now_ns() - t0) / 1e6);
+#ifdef NX_LSFG   // (the log line only: what vka_fg_frame does after a failed self-test depends on the build)
     else VRED("fg mv: atomic self-test FAILED (%d of 4096 texels wrong): the frame generation stays with LSFG (or the game frames only without Lossless.dll)", bad);
+#else
+    else VRED("fg mv: atomic self-test FAILED (%d of 4096 texels wrong): the game frames only (LSFG is not in this build)", bad);
+#endif
     return ok;
 }
 static int ready(void) {   // the present thread (the self-test waits on the queue)

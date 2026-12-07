@@ -11,7 +11,7 @@ Why it can look better than LSFG on a game that supports it: the motion is exact
 
 What it does not do: work without the game's DLSS data; estimate motion for things the game gives no vector for (a shadow decal gets a rule of its own, see "Rules in the resolve"); make more than one frame per game frame.
 
-In the launcher, **Frame generation** is Off, Native FG or LSFG (Game settings and the in-game panel). A game whose profile has no `fg_mv on` row uses LSFG under that choice ("Choosing the engine").
+In the launcher, **Frame generation** is Off, Native FG or LSFG (Game settings and the in-game panel). A game whose profile has no `fg_mv on` row uses LSFG under that choice ("Choosing the engine"). A build without LSFG (`-PnxLsfg=false`) offers Off and Native FG, and such a game has no frame generation there.
 
 ## Pipeline
 Per game frame the host records one **op-side pass** where the game's DLSS call is replayed. In the present thread it then records the generation passes for the pair (A, C). Everything is compute; the images are the engine's own.
@@ -98,7 +98,7 @@ One value a row; `game.py` validates them (`fg_rows`) and writes `DM_GAME_FG_*` 
 
 | Row | Values | Default (no row) | Effect | Env override |
 |---|---|---|---|---|
-| `fg_mv` | `on` / `off`; `on` needs `dlss_standin 1` | off | The engine was validated on this game: Native FG runs on it, any other game falls back to LSFG | `DM_FG_ENGINE=mv` forces the engine |
+| `fg_mv` | `on` / `off`; `on` needs `dlss_standin 1` | off | The engine was validated on this game: Native FG runs on it, any other game falls back to LSFG (in a build without LSFG: no frame generation) | `DM_FG_ENGINE=mv` forces the engine |
 | `fg_ui_pre` | one fragment shader key, 16 lowercase hex digits | none | The pass whose colour target 0, at the pass's end, is the picture without UI | `DM_FG_UI_PRE` |
 | `fg_ui_layer` | one fragment shader key (16 hex) | none | The full-screen draw that puts the UI layer over the picture; the layer is the **last texture it samples** (no binding choice) | `DM_FG_UI_COMP` |
 | `fg_feature <rule>` | one rule a row, from the table below | all off | Turns a rule on | the rule's switch |
