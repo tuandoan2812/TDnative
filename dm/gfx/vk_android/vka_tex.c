@@ -32,6 +32,7 @@
 #endif
 #include "vka_texown.h"
 #include "vka_wbfollow.h"
+#include "vka_twbtgt.h"   // the profile's write-back target (twb_tgt_kind)
 #include "vka_block_linear_spv.h"   // the block-linear write-back shader (tiled_wb_record)
 #include "../nvn/nvn_tex.h"
 
@@ -2623,6 +2624,38 @@ static int tiled_wb_kind(const vka_img *im) {
         && !sparse && !(pf & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL));
 }
 
+// The profile's write-back target (game.tsv tiled_wb_target; vka_twbtgt.h): DM_VK_TILED_WB_TARGET (live) 0 off, 1 on (the default with the row); without the row nothing
+// matches, nothing is read and nothing is logged. Logged at the first GPU write of a target-sized texture and on a change
+#ifndef DM_GAME_TWB_TARGET_W
+#define DM_GAME_TWB_TARGET_W 0
+#define DM_GAME_TWB_TARGET_H 0
+#define DM_GAME_TWB_TARGET_FORMAT 0
+#define DM_GAME_TWB_TARGET_FLAGS 0
+#endif
+static const vka_twb_tgt g_twb_tgt = {DM_GAME_TWB_TARGET_W, DM_GAME_TWB_TARGET_H, DM_GAME_TWB_TARGET_FORMAT, DM_GAME_TWB_TARGET_FLAGS};
+static int twb_tgt_on(void) {
+    static _Atomic int told = -1;
+    int m = VKA_ENV("DM_VK_TILED_WB_TARGET", g_twb_tgt.w ? 1 : 0) > 0;
+    if (atomic_load_explicit(&told, memory_order_relaxed) != m && atomic_exchange(&told, m) != m)
+        VLOG("twb: thumbnail target write-back %s (%ux%u fmt %#x, texture flags %#x, untracked render targets in pools the CPU can read; the profile's tiled_wb_target, "
+             "DM_VK_TILED_WB_TARGET=%d)", m ? "on" : "off", g_twb_tgt.w, g_twb_tgt.h, g_twb_tgt.format, g_twb_tgt.flags, m);
+    return m;
+}
+// im is the profile's target and a render into its level color_level may be written back (also checked again when the write-back is recorded, with level 0). The size and
+// format first: any other texture costs two compares, and a profile without the row one
+static int twb_tgt_kind(const vka_img *im, int color_level) {
+    if (!g_twb_tgt.w || im->w != g_twb_tgt.w || im->h != g_twb_tgt.h || (uint32_t)im->d.format != g_twb_tgt.format) return 0;
+    if (!vka_twb_tgt_shape(&g_twb_tgt, twb_tgt_on(), im->w, im->h, (uint32_t)im->d.format, im->d.flags)) return 0;
+    unsigned flags = im->d.flags, pf = 0;
+    int sparse = 0, live = im->pgen && nvn_pool_live(im->pool, &pf, &sparse) == im->pgen;
+    const vka_twb_tgt_in in = {V.push_desc != 0, color_level, im->par != NULL, im->track != 0, im->mem != NULL, im->samples, im->layers,
+        im->d.target == NVN_TEXTURE_TARGET_2D, im->w == im->d.width && im->h == im->d.height,
+        im->f.kind < 3 && im->f.bw == 1 && im->f.bh == 1 && im->f.bpb && !(im->f.bpb & (im->f.bpb - 1)),
+        (flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, (flags & NVN_TEXTURE_FLAGS_SPARSE) != 0,
+        live, live && sparse, live && (pf & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS), live && (pf & NVN_MEMORY_POOL_FLAGS_VIRTUAL)};
+    return vka_twb_tgt_hit(&in);
+}
+
 static VkPipeline g_tiled_wb_pipe;
 static VkPipelineLayout g_tiled_wb_layout;
 static int tiled_wb_pipeline(void) {
@@ -2668,7 +2701,8 @@ static int tiled_wb_pipeline(void) {
 }
 
 static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
-    if (!tiled_wb_kind(im) || !tiled_wb_pipeline()) return 0;
+    int tgt = twb_tgt_kind(im, 0);   // the profile's target (any DM_VK_TILED_WB mode)
+    if (!(tiled_wb_kind(im) || tgt) || !tiled_wb_pipeline()) return 0;
     VkDeviceSize align = V.props.limits.minStorageBufferOffsetAlignment;
     VkDeviceSize dst_off;
     VkBuffer dst;
@@ -2727,6 +2761,13 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
         vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
     }
+    if (tgt) {   // the profile's target: its first write-back and every 256th logged
+        static _Atomic unsigned total;
+        unsigned t = atomic_fetch_add(&total, 1) + 1;
+        if (t == 1 || !(t & 255))
+            VLOG("twb target: %s write-back%s: serial %llu %ux%u fmt %#x texture flags %#x mips %#x, %llu bytes at %p, frame %llu", t == 1 ? "first" : "a", t == 1 ? "" : " (every 256th)",
+                 (unsigned long long)im->serial, im->w, im->h, im->d.format, im->d.flags, levels, (unsigned long long)im->L.size, im->mem, (unsigned long long)vka_frame());
+    }
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 16 || !(n & 255))
@@ -2763,7 +2804,8 @@ void vka_img_written_lv_at(vka_img *im, uint32_t lv, int color_level, const char
         if (!im->wb_pending) { wb_queue_locked(im); if (im->wb_pending) im->wb_gob = wbk == 2; }
     }
     else if (color_level >= 0 && color_level < 32 && V.push_desc
-             && VKA_ENV("DM_VK_TILED_WB", 2) == 1 && tiled_wb_kind(im)) {   // off by default until the compute pass's GPU cost per submission is measured (DM_VK_TILED_WB=1 on)
+             && ((VKA_ENV("DM_VK_TILED_WB", 2) == 1 && tiled_wb_kind(im))   // off by default until the compute pass's GPU cost per submission is measured (DM_VK_TILED_WB=1 on)
+                 || twb_tgt_kind(im, color_level))) {                  // the profile's target (tiled_wb_target, DM_VK_TILED_WB_TARGET), whatever DM_VK_TILED_WB is
         wb_queue_locked(im);
         if (im->wb_pending) im->tiled_wb_levels |= UINT32_C(1) << color_level;
     }

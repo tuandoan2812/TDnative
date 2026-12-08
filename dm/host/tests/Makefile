@@ -134,6 +134,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_nvn_dlssrange
 	$(B)/t_window_table
 	$(B)/t_docked_sr
+	$(B)/t_android_tiledwb
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
 	$(B)/t_android_pworder
@@ -635,6 +636,10 @@ run: $(B)/t_window_table
 $(B)/t_docked_sr: t_docked_sr.c ../docked_sr.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_docked_sr.c -lm
 run: $(B)/t_docked_sr
+# The profile's block-linear write-back target: its exact shape, DM_VK_TILED_WB_TARGET and the rest of the rule (vka_twbtgt.h; vka_tex.c twb_tgt_kind)
+$(B)/t_android_tiledwb: t_android_tiledwb.c $(VKA)/vka_twbtgt.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_tiledwb.c
+run: $(B)/t_android_tiledwb
 run: nvn-replay-storage
 .PHONY: nvn-replay-storage
 nvn-replay-storage: $(B)/t_nvn_cmdarena $(B)/t_android_texcontent
