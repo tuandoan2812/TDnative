@@ -319,16 +319,25 @@ static int post_ready(void) {
     VLOG("fg ui: UI layer / cut guard pipelines ready%s", P.mv_ok ? "" : " (RG16F is no storage image here: the cut guard runs without motion vectors)");
     P.state = 1; return 1;
 }
+// All or nothing: the buffer is made in locals and given to the caller only when it is bound (and mapped). After a failure, what was made is destroyed and the
+// caller's handles stay as they were (null), so a later try starts again from the start and no pass records against an unbound buffer
 static int buf_new(VkDeviceSize size, VkMemoryPropertyFlags want, VkBufferUsageFlags use, VkBuffer *b, VkDeviceMemory *m, void **map) {
+    VkBuffer nb = VK_NULL_HANDLE; VkDeviceMemory nm = VK_NULL_HANDLE; void *p = NULL; int made_b = 0, made_m = 0;
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = use};
-    VkResult r = vk.vkCreateBuffer(V.dev, &bi, NULL, b);
-    VkMemoryRequirements mr = {0}; if (!r) vk.vkGetBufferMemoryRequirements(V.dev, *b, &mr);
+    VkResult r = vk.vkCreateBuffer(V.dev, &bi, NULL, &nb); made_b = !r;
+    VkMemoryRequirements mr = {0}; if (!r) vk.vkGetBufferMemoryRequirements(V.dev, nb, &mr);
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = vka_mem_type(mr.memoryTypeBits, want, 0)};
     if (!r && ai.memoryTypeIndex == UINT32_MAX) r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    if (!r) r = vk.vkAllocateMemory(V.dev, &ai, NULL, m);
-    if (!r) r = vk.vkBindBufferMemory(V.dev, *b, *m, 0);
-    if (!r && map) r = vk.vkMapMemory(V.dev, *m, 0, VK_WHOLE_SIZE, 0, map);
-    if (r) { VRED_ONCE("fg ui: buffer: %d", r); return 0; }
+    if (!r) { r = vk.vkAllocateMemory(V.dev, &ai, NULL, &nm); made_m = !r; }
+    if (!r) r = vk.vkBindBufferMemory(V.dev, nb, nm, 0);
+    if (!r && map) r = vk.vkMapMemory(V.dev, nm, 0, VK_WHOLE_SIZE, 0, &p);
+    if (r) {   // (nothing was recorded against these yet)
+        VRED_ONCE("fg ui: buffer: %d", r);
+        if (made_b) vk.vkDestroyBuffer(V.dev, nb, NULL);
+        if (made_m) vk.vkFreeMemory(V.dev, nm, NULL);
+        return 0;
+    }
+    *b = nb; *m = nm; if (map) *map = p;
     return 1;
 }
 // The passes' buffer in device memory (with a host-visible one the cut guard took 3.6 ms a frame on the test tablet), the result copied into a small host-visible one for the log
