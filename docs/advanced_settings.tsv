@@ -595,6 +595,7 @@ DM_VK_FOUT_RETYPE	developer	Graphics			text			both
 DM_VK_FRAME_RATE	developer	Memory			text			both							
 DM_VK_FRAME_RATE_HOLD	developer	Memory			text			both							
 DM_VK_FSR	developer	Graphics			text			both							
+DM_VK_FSR3_DEPTH	developer	Diagnostics			text			both							
 DM_VK_FSR3_JX	developer	Diagnostics			text			both							
 DM_VK_FSR3_JY	developer	Diagnostics			text			both							
 DM_VK_FSR3_MX	developer	Diagnostics			text			both							

@@ -155,6 +155,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_gbar
 	$(B)/t_android_memu
 	$(B)/t_android_quad_ind
+	$(B)/t_android_updepth
 	TMPDIR="$(abspath $(B))" $(B)/t_android_layerreq
 	$(B)/t_server_environment
 run: $(B)/t_nro
@@ -759,6 +760,11 @@ $(B)/t_android_memu: t_android_memu.c $(VKA)/vka_memu_spv.c $(VKA)/vka_memu_spv.
 # Non-indexed indirect QUADS -> VkDrawIndexedIndirect compute header and host math
 $(B)/t_android_quad_ind: t_android_quad_ind.c $(VKA)/vka_quad_indirect_spv.h | $(B)
 	$(CLANG) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I$(VKA) -o $@ t_android_quad_ind.c
+# The depth convention FSR 3.1 takes a DLSS call's depth in (vka_updepth.h; vka_fsr3.c P_ZFLIP): the call's flags, DM_VK_FSR3_DEPTH, the flip shader built in or not, and
+# a pipeline or image that could not be made
+run: $(B)/t_android_updepth
+$(B)/t_android_updepth: t_android_updepth.c $(VKA)/vka_updepth.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_updepth.c
 
 # The replay's SPIR-V rewrite of integer-fed vertex inputs (vka_spvpatch.c): the selftest's vertex shader, validated by spirv-val when it is on the PATH; DM_VK_SPV_DIR=<.spv folder> adds those modules
 $(B)/t_android_spvpatch: t_android_spvpatch.c $(VKA)/vka_spvpatch.c $(VKA)/vka_spvpatch.h $(VKA)/vka_selftest_spv.h | $(B)

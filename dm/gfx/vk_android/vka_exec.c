@@ -13,6 +13,7 @@
 #include "vka_t2tpath.h"
 #include "vka_qsched.h"
 #include "vka_skipwarn.h"
+#include "vka_updepth.h"
 #include <math.h>
 #include <sys/prctl.h>
 #include <stdlib.h>
@@ -1543,17 +1544,23 @@ static void dlss_eval(const p_dlss *o) {
     if (!vka_fmt_of(ot->d.format, &of)) of = d->f;
     const VkFormat sfmt = cf.vk == s->f.vk ? cf.view : VK_FORMAT_UNDEFINED;   // the texture's view format over its image (a format of its own: the image's view)
     const int in_srgb = sfmt != VK_FORMAT_UNDEFINED ? cf.srgb : s->f.srgb, enc = of.vk == d->f.vk ? of.srgb : d->f.srgb;
-    {   // once per change: what the game hands DLSS (NGX's feature flags: 1 IsHDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure)
-        static uint64_t last; uint64_t sig = (uint64_t)ct->d.format << 48 | (uint64_t)ot->d.format << 32 | o->flags;
-        if (sig != last) { last = sig;
-            VLOG("DLSS stand-in: colour NVN format %#x (VkFormat %d, %s), output NVN format %#x (VkFormat %d, %s), flags %#x (%s, auto exposure %s), pre-exposure %.3f",
+    {   // once per change: what the game hands DLSS (NGX's feature flags: 1 IsHDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure), with
+        // the depth convention FSR 3.1 takes from them and DM_VK_FSR3_DEPTH's override (vka_updepth.h; read only with FSR 3.1 picked)
+        char de[16] = ""; if (mode == 4) vka_env_str("DM_VK_FSR3_DEPTH", de, sizeof de);
+        int bad, fwd = upd_forward(o->flags), flip = upd_flip(de, fwd, &bad);
+        static uint64_t last; static char lastde[16]; uint64_t sig = (uint64_t)ct->d.format << 48 | (uint64_t)ot->d.format << 32 | o->flags;
+        if (sig != last || strcmp(de, lastde)) { last = sig; memcpy(lastde, de, sizeof de);
+            VLOG("DLSS stand-in: colour NVN format %#x (VkFormat %d, %s), output NVN format %#x (VkFormat %d, %s), flags %#x (%s, auto exposure %s, depth %s Z), pre-exposure %.3f; "
+                 "FSR 3.1 takes the depth %s (DM_VK_FSR3_DEPTH=%s%s)",
                  ct->d.format, s->f.vk, in_srgb ? "sRGB: read decoded" : "linear", ot->d.format, d->f.vk, enc ? "sRGB: written encoded" : "linear", o->flags,
-                 o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", o->pre_exposure); }
+                 o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", fwd ? "forward" : "reversed", o->pre_exposure, flip ? "flipped (1 - z)" : "as it is",
+                 de[0] ? de : "auto", bad ? ": not auto, forward or reversed" : ""); }
     }
     if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; FSR 1 / bilinear when it cannot run
         p_dlss_t2t f = {0};
         f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){sx, sy, 0, iw, ih, 1}; f.c.dr = (NVNcopyRegion){dx, dy, 0, ow, oh, 1};
         f.depth = o->tex[DLSS_DEPTH]; f.motion = o->tex[DLSS_MOTION]; memcpy(f.jitter, o->jitter, sizeof f.jitter); memcpy(f.mv, o->mv, sizeof f.mv); f.reset = o->reset;
+        f.depth_forward = (uint32_t)upd_forward(o->flags);   // per call: FSR 3.1 flips a forward-Z depth (vka_updepth.h)
         vka_img *z = f.depth ? vka_tex_get(f.depth, g_cb) : NULL, *m = f.motion ? vka_tex_get(f.motion, g_cb) : NULL;
         if (!o->base[DLSS_DEPTH][0] && !o->base[DLSS_DEPTH][1] && !o->base[DLSS_MOTION][0] && !o->base[DLSS_MOTION][1] && vka_dlss_fsr3(g_cb, s, sfmt, d, enc, z, m, &f)) { vka_img_written(d); g_stat_ops++; return; }
         mode = 2;
