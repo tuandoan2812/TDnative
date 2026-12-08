@@ -357,6 +357,10 @@ def header_one(g):
     if dlr and (len(dlr) != 2 or not all(x.isdigit() for x in dlr) or not 1 <= int(dlr[1]) <= int(dlr[0]) <= 16):
         sys.exit(f'{g.id}: dlss_input_range takes <lower divisor> <upper divisor>, whole numbers with 1 <= upper <= lower <= 16: {" ".join(dlr)}')
     dlo, dhi = (int(dlr[0]), int(dlr[1])) if dlr else (0, 0)
+    # Android: a replaced NDSR upscaler writes only its dispatch's output rectangle (push constants) from 0,0 of its output image, for a game whose upscaler fills only that
+    # part of a larger image (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect; taken only from 0,0 for the whole input and with the input's shape, else the whole image and a line): on / off
+    ndc = g.get('ndsr_dst_crop', 'off')
+    if ndc not in ('on', 'off'): sys.exit(f'{g.id}: ndsr_dst_crop must be on or off: {ndc}')
     pm = g.get('perf_mode', 'follow')   # the performance mode reported (hle_oe.c): follow = the operation mode's (Boost docked, Normal handheld), boost = Boost always
     if pm not in ('follow', 'boost'): sys.exit(f'{g.id}: perf_mode must be follow or boost: {pm}')
     dmo = g.get('depth_mode', 'gl')   # the NVN depth mode the game sets, for the pipeline archive made offline (dm/gfx/tools/pso_offline.py; the host follows the game at run time): gl / zero
@@ -608,6 +612,7 @@ def header_one(g):
          f'#define DM_GAME_PERF_BOOST {int(pm == "boost")}',
          f'#define DM_GAME_LANGUAGES {q(" ".join(langs))}',
          *([f'#define DM_GAME_DLSS_INPUT_LOWER_DIV {dlo}', f'#define DM_GAME_DLSS_INPUT_UPPER_DIV {dhi}'] if dlr else []),   # without the key no lines (hle_nvn.c: 0 0, the optimal size alone)
+         *([f'#define DM_GAME_NDSR_DST_CROP {int(ndc == "on")}'] if g.get('ndsr_dst_crop', '') else []),   # without the key no line (vka_draw.c: off)
          f'#define DM_GAME_TEX_FLUSH_UPLOAD {int(tfu == "on")}',
          f'#define DM_GAME_TEX_COPY_STAGING_BUILD {q(tcm[1] if tcm else "")}',
          f'#define DM_GAME_TEX_COPY_STAGING_PC {tcm[2] if tcm else 0}',

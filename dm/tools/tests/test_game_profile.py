@@ -462,6 +462,27 @@ class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dl
             self.assertIn('dlss_input_range takes', out, rows)
 
 
+class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect): on / off; no line when unset (the host's default, off)
+    def test_rows(self):
+        for key, mac in (('ndsr_dst_crop', 'DM_GAME_NDSR_DST_CROP'),):
+            for rows, want in (('', None), (key + '\toff\n', '0'), (key + '\ton\n', '1')):
+                with tempfile.TemporaryDirectory() as d:
+                    Path(d, ID).mkdir()
+                    (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                    r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    h = (Path(d, ID) / 'game.h').read_text()
+                    if want is None: self.assertNotIn(mac, h, key)   # no key, no line: other games' headers unchanged
+                    else: self.assertIn('#define ' + mac + ' ' + want + '\n', h, rows)
+
+    def test_rejected(self):
+        for key in ('ndsr_dst_crop',):
+            for rows in (key + '\t1\n', key + '\tyes\n'):
+                rc, out = header(rows)
+                self.assertNotEqual(rc, 0, rows)
+                self.assertIn(key + ' must be', out, rows)
+
+
 class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:

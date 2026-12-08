@@ -997,17 +997,28 @@ static int present_one(const pq_item *it) {
         else VRED_ONCE("FSR: swapchain image %u has no attachment view: blitted", idx);
         fsr = 0;
     }
+    int how = 0;   // the scaler that draws this picture, for the line below: 1 the one-pass scaler, 2 FSR 1, 3 the rotated copy, 0 the blit (or black)
     if (fsr && one >= 0 && scale_copy(cb, k, idx, im, one, cx, cy, cw, ch, dx, dy, dw, dh)) {
-        blit = -1;
+        blit = -1; how = 1;
     } else if (fsr && one < 0 && fsr_ready(g_swap_fmt) && fsr_mid(k, (uint32_t)dw, (uint32_t)dh) && fsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
-        blit = -1;
+        blit = -1; how = 2;
     } else if (rot_rotates(g_pre) || vka_swap_rb() || (ownfmt && g_sview[idx])) {
         int ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && g_sview[idx];
         if (ok) vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
         else if (im) VRED_ONCE("window texture serial %llu (format %#x) cannot be sampled for the rotated copy: presented black", (unsigned long long)im->serial, im->d.format);
         rot_copy(cb, k, idx, im, ok, cx, cy, cw, ch, dx, dy, dw, dh, !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT));
-        blit = -1;
+        blit = -1; how = 3;
     } else vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (!it->src || it->own) {   // Which scaler took the window's crop to the screen, logged at each change of scaler or size (the settings' lines above say what was asked
+        // for); the game's own frames only (a generated frame has its own image and no crop)
+        static int lv[6] = {-1}; int v[6] = {how ? how : blit > 0 ? 4 : 5, cw, ch, dw, dh, how == 1 ? one : 0};
+        if (memcmp(v, lv, sizeof v)) {
+            memcpy(lv, v, sizeof v);
+            int lin = !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+            VLOG("present scaler: %s, window crop %dx%d at %d,%d -> %dx%d on the screen", how == 1 ? (one == PS_SGSR1 ? "SGSR 1 (one pass)" : "bicubic (one pass)") : how == 2 ? "FSR 1 (EASU + RCAS)"
+                 : how == 3 ? (lin ? "the rotated copy, bilinear" : "the rotated copy, nearest") : blit > 0 ? (lin && !nearest_wanted() ? "a blit, linear" : "a blit, nearest") : "none (black)", cw, ch, cx, cy, dw, dh);
+        }
+    }
     if (blit < 0) {}
     else if (!blit || dw < ew || dh < eh) {   // the bars: dx or dy is 0 for a picture against an edge
         VkClearColorValue black = {{0, 0, 0, 1}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};

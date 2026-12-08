@@ -218,6 +218,8 @@ SWITCH_BINDING = [
      'why': "a console gives a game a language of its control data (NACP), which a .nup does not carry: the list comes from the package's own data when the control data can be read (a phone's Thai reached a game that has none)"}),
     ('dlss_input_range', '', {'what': 'an input range from the DLSS optimal settings instead of the optimal size alone', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
      'why': "the real NVN2 driver's range is not known: a game whose render size differs from the optimal one (Xenoblade Chronicles 3 evaluates only inside the range) needs one; a range for every DLSS game once the others are checked for reading the bounds"}),
+    ('ndsr_dst_crop', '', {'what': "a replaced NDSR upscaler writes its dispatch's output rectangle (push constants) instead of its whole output image", 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
+     'why': "the rectangle is read from the network's push constants only for a game known to fill part of a larger image; once other games' networks are checked to push the same layout, every game could take it"}),
     ('perf_mode', '', {'what': 'Boost whatever the operation mode', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': 'a combination a Switch 1 never reports: a choice per game'}),
     ('window_fn', '', {'what': "the window size's two getter functions, set at load (DM_WINDOW_SIZE, the Android launcher's Game resolution)", 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
      'why': "the game's own constant window size, at fixed offsets per main build; a function fingerprint (two leaf functions returning the size, found from their callers) could carry it over the game's updates"}),
