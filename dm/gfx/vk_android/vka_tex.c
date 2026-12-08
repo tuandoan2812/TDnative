@@ -2552,23 +2552,27 @@ void mtl_tex_release(tex_t *t) {
 // the scene's brightness into 1x1 block-linear render targets (written by compute stores, flags IMAGE | COMPRESSIBLE) and reads them on the CPU to set the exposure, which
 // read zeros (a dark scene: the highest exposure, the picture blown out to white). The render-written mips below (tiled_wb_kind) take neither stores nor those flags, and
 // are off by default; a block-linear texture whose one level fits one GOB (64 bytes by 8 rows) is copied back after any GPU write as a linear one is, which costs as little
-// (img_wb_tiled). DM_VK_TILED_WB=0 (live) leaves those out too
+// (img_wb_gob). DM_VK_TILED_WB=0 (live) leaves those out too: read when a write queues the copy-back, whose kind (im->wb_gob) the copy then keeps, so a switch
+// while one is queued never sends a block-linear texture through the linear copy
 static vka_img **g_wb; static int g_nwb, g_wbcap;
 // A block-linear colour texture whose only level fits one GOB: its layout (nvn_deswizzle_geom: row bytes, block rows, the level's start, the tile height and depth), else 0.
 // 2D, one layer, single-sample, plain texels whose size divides 16 bytes (each 16-byte piece of a GOB is contiguous in memory, in either GOB order: nvn_bl_offset).
 // Not in a pool the CPU cannot access (CPU_NO_ACCESS): the CPU never reads it, so nothing is copied back (Ocarina of Time's 1x1 RGBA32F targets)
-static int img_wb_tiled(const vka_img *im, uint32_t *row_bytes, uint32_t *rows, uint64_t *base, unsigned *th, unsigned *td) {
-    if (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) || im->d.target != NVN_TEXTURE_TARGET_2D || (im->d.levels ? im->d.levels : 1) != 1 || im->layers > 1) return 0;
+static int img_wb_linear(const vka_img *im) { return (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0; }
+static int img_wb_gob(const vka_img *im, uint32_t *row_bytes, uint32_t *rows, uint64_t *base, unsigned *th, unsigned *td) {
+    if (img_wb_linear(im) || im->d.target != NVN_TEXTURE_TARGET_2D || (im->d.levels ? im->d.levels : 1) != 1 || im->layers > 1) return 0;
     if (im->pool && (pool_flags(im->pool) & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS)) return 0;
     uint32_t slices, bpb;
     if (nvn_deswizzle_geom(&im->d, 0, 0, row_bytes, rows, &slices, base, th, td, &bpb) || slices != 1 || !bpb || 16 % bpb || bpb != im->f.bpb) return 0;
-    return *row_bytes <= 64 && *rows <= 8 && VKA_ENV("DM_VK_TILED_WB", 2) != 0;
+    return *row_bytes <= 64 && *rows <= 8;
 }
-// A texture whose GPU writes are copied back into its storage (vka_tex_writeback): a linear one, or a block-linear one of one GOB; single-sample colour of plain texels
+// A texture whose GPU writes are copied back into its storage (vka_tex_writeback), single-sample colour of plain texels: 1 a linear one, 2 a block-linear one of one GOB
+// (unless DM_VK_TILED_WB=0), else 0
 static int img_wb_kind(const vka_img *im) {
     uint32_t rb, rows; uint64_t base; unsigned th, td;
-    return ((im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || img_wb_tiled(im, &rb, &rows, &base, &th, &td))
-           && im->mem && im->samples == 1 && im->f.kind < 3 && im->f.bw == 1;
+    if (!im->mem || im->samples != 1 || im->f.kind >= 3 || im->f.bw != 1) return 0;
+    if (img_wb_linear(im)) return 1;
+    return VKA_ENV("DM_VK_TILED_WB", 2) != 0 && img_wb_gob(im, &rb, &rows, &base, &th, &td) ? 2 : 0;
 }
 // Render-written mips of storage-backed 2D block-linear textures, copied back into their storage (tiled_wb_record). Packing on the GPU keeps
 // the pool bytes in queue order and makes them visible to guest CPU fence waiters.
@@ -2598,6 +2602,7 @@ static int wb_cancel_locked(vka_img *im) {   // the queue's reference, which vka
     }
     im->wb_pending = 0;
     im->tiled_wb_levels = 0;
+    im->wb_gob = 0;
     return n;
 }
 
@@ -2746,10 +2751,13 @@ void vka_img_written_lv_at(vka_img *im, uint32_t lv, int color_level, const char
     { uint64_t f = vka_frame(); if (im->wr_frame != f) { im->wr_prev = im->wr_frame; im->wr_frame = f; } }   // (vka_draw.c pass_redrawn)
     touch_fence_locked(im);
     bc_sync_queue_locked(im);
-    if (img_wb_kind(im)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back texture takes (the copy-back covers the whole image)
-        VLOG("%s texture serial %llu %ux%u format %#x pool flags %#x: GPU write at frame %llu (%s:%d)%s", im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) ? "linear" : "block-linear",
+    int wbk = img_wb_kind(im);
+    if (wbk) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back texture takes (the copy-back covers the whole image)
+        VLOG("%s texture serial %llu %ux%u format %#x pool flags %#x: GPU write at frame %llu (%s:%d)%s", wbk == 1 ? "linear" : "block-linear",
              (unsigned long long)im->serial, im->w, im->h, im->d.format, im->pool ? pool_flags(im->pool) : 0, (unsigned long long)vka_frame(), file, line, im->wb_pending ? ", a copy-back already queued" : ""); }
-    if (img_wb_kind(im)) wb_queue_locked(im);   // a linear copy-back, or below the render-written mips of a block-linear texture
+    if (wbk) {   // a whole-image copy-back of the kind found now (im->wb_gob), or below the render-written mips of a block-linear texture
+        if (!im->wb_pending) { wb_queue_locked(im); if (im->wb_pending) im->wb_gob = wbk == 2; }
+    }
     else if (color_level >= 0 && color_level < 32 && V.push_desc
              && VKA_ENV("DM_VK_TILED_WB", 2) == 1 && tiled_wb_kind(im)) {   // off by default until the compute pass's GPU cost per submission is measured (DM_VK_TILED_WB=1 on)
         wb_queue_locked(im);
@@ -2769,13 +2777,18 @@ void vka_tex_writeback(VkCommandBuffer cb) {
             else VRED_ONCE("block-linear texture serial %llu %ux%u format %#x: rendered mips %#x not written back into its storage: the CPU reads what it held",
                            (unsigned long long)im->serial, im->w, im->h, im->d.format, im->tiled_wb_levels);
             im->tiled_wb_levels = 0;
+            im->wb_gob = 0;
             unref_locked(im);
             continue;
         }
         uint32_t bpb = im->f.bpb, h = im->h; size_t row = im->d.stride ? im->d.stride : (size_t)im->w * bpb;
         VkBuffer b; VkDeviceSize o;
         uint32_t trb, trows; uint64_t tbase; unsigned th, td;
-        if (img_wb_tiled(im, &trb, &trows, &tbase, &th, &td)) {   // block-linear, one GOB: each 16-byte piece of each block row to its place (nvn_bl_offset, the texture's GOB order)
+        int gob = im->wb_gob; im->wb_gob = 0;   // the kind decided when the copy-back was queued, whatever DM_VK_TILED_WB says now
+        if (gob || !img_wb_linear(im)) {   // block-linear, one GOB: each 16-byte piece of each block row to its place (nvn_bl_offset, the texture's GOB order). Never the linear copy
+            if (!gob || !img_wb_gob(im, &trb, &trows, &tbase, &th, &td)) {
+                VRED_ONCE("block-linear texture serial %llu %ux%u format %#x queued for a copy-back of no known kind: not copied, the CPU reads what its storage held", (unsigned long long)im->serial, im->w, im->h, im->d.format);
+                unref_locked(im); continue; }
             if ((im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || !vka_addr((uint64_t)(uintptr_t)im->mem, tbase + 512, &b, &o, NULL) || o % 16) {
                 VRED_ONCE("block-linear texture serial %llu (format %#x, pool flags %#x) cannot be copied back into its storage: the CPU reads what it held", (unsigned long long)im->serial, im->d.format,
                           im->pool ? pool_flags(im->pool) : 0); unref_locked(im); continue; }

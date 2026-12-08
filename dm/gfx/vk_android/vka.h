@@ -326,6 +326,7 @@ typedef struct vka_img {
     // stamp = the dirty-page generation taken before the last upload, span = the tracked pool range that holds the storage
     int track, wb_pending; uint64_t stamp; const void *span;
     uint32_t tiled_wb_levels;   // render-written mips pending block-linear write-back
+    int wb_gob;              // the queued copy-back is a block-linear one of one GOB (decided when it was queued, img_wb_kind: vka_tex_writeback copies it so even if DM_VK_TILED_WB changed since)
     uint64_t wb_fence;       // the fence of the submission that holds the last copy of its GPU content back into its storage (vka_tex_writeback; 0: none): vka_wbfollow.h
     int wbf_waiting;         // the prepare's last scan found it waiting for that copy-back; a scan that only runs for waiting images visits just these (wbf_visit)
     int wt;                  // the game writes it through WriteTexels (vka_tex.c mtl_tex_write_region): never tracked again
