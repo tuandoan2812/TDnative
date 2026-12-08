@@ -479,13 +479,17 @@ int vka_fgmv_setup(uint32_t w, uint32_t h) {
                            &M.ub, &M.um, NULL)) goto fail;
     if (!M.hb && !buf_new((VkDeviceSize)NKS * (UI_NCNT + UI_NX17) * 4, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &M.hb, &M.hm, (void **)&M.hmap)) goto fail;
     M.w = w; M.h = h;
-    { once o = {0}; if (once_begin(&o)) {   // layouts and the zero result
+    { once o = {0}; int rec = once_begin(&o);
+      if (rec) {   // layouts and the zero result
           for (int i = 0; i < 2; i++) to_general(o.cb, M.in[i].im->img);
           for (int i = 0; i < 3; i++) to_general(o.cb, M.uil[i].im->img);
           for (int i = 0; i < NG; i++) to_general(o.cb, M.out[i]->img);
           to_general(o.cb, M.swh.im->img); to_general(o.cb, M.swq.im->img); to_general(o.cb, M.s1.im->img);
           vk.vkCmdFillBuffer(o.cb, M.zb, 0, 256, 0); vk.vkCmdFillBuffer(o.cb, M.ub, 0, VK_WHOLE_SIZE, 0);
-          once_end(&o); } once_free(&o); }
+          once_end(&o); }
+      once_free(&o);
+      // Without them the images are still UNDEFINED and the result buffers not cleared: not ready (the images are freed, and the next frame tries again)
+      if (!rec) { VRED_ONCE("fg mv: the present side's first layouts could not be recorded: not ready"); goto fail; } }
     VLOG("fg mv: present side ready at %ux%u", w, h);
     return 1;
 fail:
