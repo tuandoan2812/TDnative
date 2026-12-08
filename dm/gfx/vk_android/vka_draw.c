@@ -3250,15 +3250,28 @@ static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay) {
 // (Qualcomm's driver: no B10G11R11 storage). sq: the input holds sqrt(colour) (agl's light upscaler): the passes run on it and the last one squares. kernel: 0 EASU (with RCAS),
 // 1 a bilinear sample, 2 the nearest texel. 0 = not done (no push descriptors, another output format, no view): the caller blits or lets the network run
 #include "vka_ndsr_fsr.h"
+#include "vka_ndsr_sgsr.h"
+// The passes' interface (fsr/ndsr_out.h NDSR_ABI), which ndsr_spv.py writes into the generated headers: 2, the network's rectangles (ndsr_rects) and RGBA8 outputs, push
+// constants of NF_PC words; 1 (headers made before it, which have no VKA_NDSR_ABI), whole textures and B10G11R11 outputs only, 72 bytes. The host code takes the
+// headers' interface, so the rectangles and RGBA8 come on together with the passes that read them once the headers are regenerated
+#ifndef VKA_NDSR_ABI
+#define VKA_NDSR_ABI 1
+#endif
+#if VKA_NDSR_ABI >= 2
+#define NDSR_RECTS 1
+#else
+#define NDSR_RECTS 0
+#endif
 enum { NF_EASU, NF_EASU_MID, NF_EASU_PACKED, NF_RCAS, NF_RCAS_PACKED, NF_EASU_RGBA8, NF_RCAS_RGBA8, NF_N };
-// The passes' push constants, 22 words: EASU / RCAS: con0..con3 (16), the size of the output rectangle (2), its origin in the output (2), the input rectangle's origin in
-// input pixels (2, floats: the bilinear and nearest kernels); SGSR: ViewportInfo (4), size (2), origin (2), the input rectangle (4, floats: origin and size)
-#define NF_PC 22
+// The passes' push constants, 24 words: EASU / RCAS: con0..con3 (16), the size of the output rectangle (2), its origin in the output (2), the input rectangle (4, floats:
+// origin and size in input texels, inside which every tap stays: fsr/ndsr_crop.h); SGSR: ViewportInfo (4), size (2), origin (2), the input rectangle (4). Interface 1: 18 words
+#define NF_PC 24
+#define NF_PC_BYTES (NDSR_RECTS ? NF_PC * 4 : 72)
 // How the output is stored (ndsr_out.h): floats into B10G11R11, its packed words through an R32_UINT view, or RGBA8; -1: an output no pass can store
 enum { NS_FLOAT, NS_PACKED, NS_RGBA8 };
 static int ns_store(VkFormat fb) {
     static int st_ok = -1;
-    if (fb == VK_FORMAT_R8G8B8A8_UNORM) return NS_RGBA8;   // (storage use is required of RGBA8 by Vulkan)
+    if (fb == VK_FORMAT_R8G8B8A8_UNORM) return NDSR_RECTS ? NS_RGBA8 : -1;   // (storage use is required of RGBA8 by Vulkan; the passes of interface 2)
     if (fb != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return -1;
     if (st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
                      VLOG("NDSR FSR: B10G11R11 %s", st_ok ? "has storage use here: stored as floats" : "has no storage use here: stored as packed words through an R32_UINT view"); }
@@ -3271,7 +3284,7 @@ static void ndsr_rects(const vka_dstate *d, const vka_img *a, const vka_img *b, 
     int32_t w[8]; memcpy(w, d->b.push[1], sizeof w);
     int ok = w[0] >= 0 && w[1] >= 0 && w[0] <= w[2] && w[1] <= w[3] && (uint32_t)w[2] < a->w && (uint32_t)w[3] < a->h
           && w[4] >= 0 && w[5] >= 0 && w[4] <= w[6] && w[5] <= w[7] && (uint32_t)w[6] < b->w && (uint32_t)w[7] < b->h;
-    if (ok && VKA_ENV("DM_VK_NDSR_RECT", 1)) { r[0] = w[0]; r[1] = w[1]; r[2] = w[2] - w[0] + 1; r[3] = w[3] - w[1] + 1; r[4] = w[4]; r[5] = w[5]; r[6] = w[6] - w[4] + 1; r[7] = w[7] - w[5] + 1; }
+    if (NDSR_RECTS && ok && VKA_ENV("DM_VK_NDSR_RECT", 1)) { r[0] = w[0]; r[1] = w[1]; r[2] = w[2] - w[0] + 1; r[3] = w[3] - w[1] + 1; r[4] = w[4]; r[5] = w[5]; r[6] = w[6] - w[4] + 1; r[7] = w[7] - w[5] + 1; }
     else { r[0] = r[1] = r[4] = r[5] = 0; r[2] = (int)a->w; r[3] = (int)a->h; r[6] = (int)b->w; r[7] = (int)b->h; }
 }
 static struct { int state; VkDescriptorSetLayout dsl; VkPipelineLayout lay; VkSampler samp; VkPipeline p[NF_N][2][3]; signed char bad[NF_N][2][3];
@@ -3283,7 +3296,7 @@ static int nf_ready(void) {
     if (!V.push_desc) { VRED("NDSR FSR: no push descriptors: the stretch instead"); return 0; }
     VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}, {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}};
     VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR, .bindingCount = 2, .pBindings = b};
-    VkPushConstantRange pc = {VK_SHADER_STAGE_COMPUTE_BIT, 0, NF_PC * 4};
+    VkPushConstantRange pc = {VK_SHADER_STAGE_COMPUTE_BIT, 0, NF_PC_BYTES};
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
                               .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
     VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &g_nf.dsl);
@@ -3296,8 +3309,14 @@ static int nf_ready(void) {
 static VkPipeline nf_pipe(int which, int sq, int kernel) {   // made at first use, by module, input encoding and kernel (specialization constants 0 and 1)
     VkPipeline *out = &g_nf.p[which][sq][kernel];
     if (*out || g_nf.bad[which][sq][kernel]) return *out;
+#if NDSR_RECTS
     static const uint32_t *const code[NF_N] = {vka_ndsr_easu, vka_ndsr_easu_mid, vka_ndsr_easu_packed, vka_ndsr_rcas, vka_ndsr_rcas_packed, vka_ndsr_easu_rgba8, vka_ndsr_rcas_rgba8};
     static const size_t size[NF_N] = {sizeof vka_ndsr_easu, sizeof vka_ndsr_easu_mid, sizeof vka_ndsr_easu_packed, sizeof vka_ndsr_rcas, sizeof vka_ndsr_rcas_packed, sizeof vka_ndsr_easu_rgba8, sizeof vka_ndsr_rcas_rgba8};
+#else   // (no RGBA8 modules: ns_store never picks them)
+    static const uint32_t *const code[NF_N] = {vka_ndsr_easu, vka_ndsr_easu_mid, vka_ndsr_easu_packed, vka_ndsr_rcas, vka_ndsr_rcas_packed, NULL, NULL};
+    static const size_t size[NF_N] = {sizeof vka_ndsr_easu, sizeof vka_ndsr_easu_mid, sizeof vka_ndsr_easu_packed, sizeof vka_ndsr_rcas, sizeof vka_ndsr_rcas_packed, 0, 0};
+    if (!code[which]) { g_nf.bad[which][sq][kernel] = 1; return VK_NULL_HANDLE; }
+#endif
     VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[which], .pCode = code[which]}; VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
     uint32_t sv[2] = {(uint32_t)sq, (uint32_t)kernel}; VkSpecializationMapEntry se[2] = {{0, 0, 4}, {1, 4, 4}};   // (RCAS has no constant 1: an entry for an absent ID is allowed)
@@ -3336,7 +3355,7 @@ static void nf_pass(VkPipeline pipe, VkImageView src, VkImageLayout ls, VkImageV
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_nf.lay, 0, 2, wr);
     vka_compute_push_invalidate();   // the dispatches' last push is no longer bound (another layout disturbs set 0): the next dispatch pushes again (push_same, DM_VK_PUSH_DEDUP)
-    vk.vkCmdPushConstants(g_cb, g_nf.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, NF_PC * 4, pc);
+    vk.vkCmdPushConstants(g_cb, g_nf.lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, NF_PC_BYTES, pc);
     vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, 1);
 }
 static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int kernel, const int rc[8]) {   // fb: the output texture's format (vka_tex_id_vkfmt); rc: ndsr_rects
@@ -3357,7 +3376,8 @@ static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int 
     // AMD's FsrEasuConOffset: the input rectangle (its size the viewport, its origin the offset) of the input texture onto the output rectangle
     float easu[16] = {sx, sy, 0.5f * sx - 0.5f + rc[0], 0.5f * sy - 0.5f + rc[1], rw, rh, rw, -rh, -rw, 2 * rh, rw, 2 * rh, 0, 4 * rh, 0, 0};
     uint32_t pc[NF_PC] = {0}; for (int i = 0; i < 16; i++) pc[i] = nf_bits(easu[i]);
-    pc[16] = ow; pc[17] = oh; pc[18] = rcas ? 0 : (uint32_t)rc[4]; pc[19] = rcas ? 0 : (uint32_t)rc[5]; pc[20] = nf_bits((float)rc[0]); pc[21] = nf_bits((float)rc[1]);
+    pc[16] = ow; pc[17] = oh; pc[18] = rcas ? 0 : (uint32_t)rc[4]; pc[19] = rcas ? 0 : (uint32_t)rc[5];
+    for (int i = 0; i < 4; i++) pc[20 + i] = nf_bits((float)rc[i]);   // the input rectangle: the bilinear and nearest kernels' origin, and every kernel's taps (ndsr_crop.h)
     vka_barrier(g_cb);
     nf_pass(p1, va, la, rcas ? g_nf.mv : vb, rcas ? VK_IMAGE_LAYOUT_GENERAL : lb, pc, ow, oh);
     if (rcas) {
@@ -3403,7 +3423,6 @@ static int ndsr_iface(const vka_shader *s) {
 // Qualcomm's Snapdragon Game Super Resolution 1 (vka_ndsr_sgsr.h, dm/gfx/vk_android/sgsr/ndsr_sgsr.comp, BSD-3-Clause): a 12-tap Lanczos-like scale with edge-adaptive
 // sharpening in one compute pass, made for Adreno. The same contract as FSR's passes (ndsr_fsr): the layouts, sampler and pass of nf_ready / nf_pass, the stores of
 // fsr/ndsr_out.h (B10G11R11 as floats where it has storage use, else packed words through an R32_UINT view), sq squares at the end. 0 = not done: the caller runs FSR 1
-#include "vka_ndsr_sgsr.h"
 static struct { VkPipeline p[3][2]; signed char bad[3][2]; } g_sg;   // [store (ns_store)][sq]
 static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, const int rc[8]) {   // fb: the output texture's format (vka_tex_id_vkfmt); rc: ndsr_rects
     int ns = ns_store(fb);
@@ -3411,8 +3430,13 @@ static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int
     int packed = ns == NS_PACKED;
     VkPipeline *pp = &g_sg.p[ns][sq];
     if (!*pp && !g_sg.bad[ns][sq]) {   // made at first use, by store and input encoding (specialization constant 0)
+#if NDSR_RECTS
         static const uint32_t *const code[3] = {vka_ndsr_sgsr, vka_ndsr_sgsr_packed, vka_ndsr_sgsr_rgba8};
         static const size_t size[3] = {sizeof vka_ndsr_sgsr, sizeof vka_ndsr_sgsr_packed, sizeof vka_ndsr_sgsr_rgba8};
+#else   // (no RGBA8 module: ns_store never picks it)
+        static const uint32_t *const code[3] = {vka_ndsr_sgsr, vka_ndsr_sgsr_packed, NULL};
+        static const size_t size[3] = {sizeof vka_ndsr_sgsr, sizeof vka_ndsr_sgsr_packed, 0};
+#endif
         VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[ns], .pCode = code[ns]};
         VkShaderModule m = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
         uint32_t sv = (uint32_t)sq; VkSpecializationMapEntry se = {0, 0, 4}; VkSpecializationInfo spi = {1, &se, sizeof sv, &sv};
@@ -3670,7 +3694,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (a) sq = fa == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || known ? 0 : fa == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ? 1 : -1;
         if (vka_env_str("DM_VK_NDSR_INPUT", iv, sizeof iv) > 0 && iv[0]) sq = !strcmp(iv, "sqrt") ? 1 : !strcmp(iv, "linear") ? 0 : sq;
         int fits = a && b && sq >= 0 && a->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && a->samples <= 1 && b->samples <= 1
-                   && (known || fb == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || fb == VK_FORMAT_R8G8B8A8_UNORM);   // (RGBA8: Xenoblade Chronicles X: Definitive Edition's network writes its window texture)
+                   && (known || fb == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (NDSR_RECTS && fb == VK_FORMAT_R8G8B8A8_UNORM));   // (RGBA8: Xenoblade Chronicles X: Definitive Edition's network writes its window texture)
         int rc[8] = {0}; if (fits) ndsr_rects(d, a, b, rc);
         if (fits) atomic_store_explicit(&g_ndsr_fits, 1, memory_order_relaxed);
         if (!on) goto ndsr_net;   // DM_VK_NDSR=0: the network itself
@@ -3684,7 +3708,9 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         }
         if (fits && mode == 4 && (ndsr_sgsr(tin, tout, a, b, fb, sq, rc) || ndsr_fsr(tin, tout, a, b, fb, sq, 0, rc))) { g_dispatches++; return; }   // SGSR 1, else FSR 1
         // FSR 1, or for sqrt(colour) every mode (a blit cannot square), as compute passes; then the blit; else the network
-        if (fits && (mode == 2 || sq) && ndsr_fsr(tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1, rc)) { g_dispatches++; return; }
+        // A linear blit of part of the input samples the texels beside it (a blit clamps at the image's edges only): the bilinear pass, whose taps stay inside the rectangle
+        int crop_in = rc[0] || rc[1] || (uint32_t)rc[2] != (a ? a->w : 0) || (uint32_t)rc[3] != (a ? a->h : 0);
+        if (fits && (mode == 2 || sq || (crop_in && mode != 3)) && ndsr_fsr(tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1, rc)) { g_dispatches++; return; }
         if (fits && !sq && fmt_ok > 0 && a->f.vk == fa && b->f.vk == fb &&   // (a blit copies the images' own formats: only where they are the textures')
              (a->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (b->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
           VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;

@@ -3,6 +3,9 @@
 // image (NDSR_PACKED), or into an RGBA8 (UNORM) output (NDSR_RGBA8: Xenoblade Chronicles X: Definitive Edition's network writes its window texture). SQ (specialization constant 0): the colour is squared on the way out: agl's light upscaler (agl_ndsr_vr_light) gets sqrt(colour) as its input
 // (its pre-pass a335c1db6270c355 packs it as RGB9E5) and writes the colour, so the passes work on the sqrt values, the space FSR expects (close to gamma 2), and square at the end
 layout(constant_id = 0) const bool SQ = false;
+// The passes' interface: their push constants (vka_draw.c NF_PC) and stores. ndsr_spv.py writes it into vka_ndsr_fsr.h and vka_ndsr_sgsr.h as VKA_NDSR_ABI, and vka_draw.c
+// takes the network's rectangles and RGBA8 outputs only from headers of 2 (1: 72 bytes, whole textures, B10G11R11 only). Change it with the push constants
+#define NDSR_ABI 2
 #if defined(NDSR_PACKED)
 layout(set = 0, binding = 1, r32ui) uniform writeonly uimage2D dst;
 // B10G11R11_UFLOAT from a half's bits: the same exponent bias (15), the mantissa rounded to 6 (5) bits; a carry into the exponent is the right rounding; clamped below infinity

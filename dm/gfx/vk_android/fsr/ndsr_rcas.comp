@@ -9,7 +9,7 @@
 // limiter there is large and finite and the clamp of the lobe to [-limit, 0] takes it as AMD's code does elsewhere (no sharpening at the extremes)
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D tex;
-layout(push_constant) uniform P { uvec4 con0, con1, con2, con3; uvec2 size; uvec2 off; vec2 inoff; } pc;   // off: the output rectangle's origin (the intermediate starts at 0)
+layout(push_constant) uniform P { uvec4 con0, con1, con2, con3; uvec2 size; uvec2 off; vec4 inrect; } pc;   // off: the output rectangle's origin (the intermediate, its input, is the rectangle's size)
 #include "ndsr_out.h"
 const float RCAS_LIMIT = 0.25 - 1.0 / 16.0;   // FSR_RCAS_LIMIT
 const float TINY = 1.0 / 1048576.0;
