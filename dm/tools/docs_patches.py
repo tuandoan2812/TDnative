@@ -159,6 +159,8 @@ SWITCH_BINDING = [
      'why': "a game that makes and finalizes shader-code pools all the time reads each back from flash at its placement (DRAGON BALL FighterZ: 10-34 ms frames); a host that kept short-lived pools anonymous by their lifetime would need no key"}),
     ('pool_giveback', '', {'what': "finalized pools given back on a worker thread", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "what the game's thread should not wait for (DRAGON BALL FighterZ: 8-19 ms per give-back on its render thread); off by default until more games are checked with it"}),
+    ('acquire_wait', '', {'what': "the window acquire waits for its slot itself, its sync standing for the image's own present", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+     'why': "the host's acquire before #642, for a game that waits only on the GPU (Xenoblade Chronicles X: the deferred wait let its thread run a frame ahead, and the next present's fence that closes the race this opened cost it 2-7 fps); a host that bounded such a game's run-ahead without the next present's fence would need no key"}),
     ('mem_map_limit', '', {'what': 'MapPhysicalMemory limited to the application pool', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
      'why': "Horizon's limit, on for every game; `off` only for a profile whose pool is too small (Switch 1 games, not supported)"}),
     ('alloc_big_align', '', {'what': "StandardAllocator blocks of 64 KB and more aligned to 64 KB", 'now': 'game', 'goal': 'host', 'purpose': 'memory',
