@@ -151,7 +151,7 @@ int main(void) {
             CHECK(!strcmp(got, S[v].want), "slots %ux%u factor %d:\n  got  %s\n  want %s", S[v].dw, S[v].dh, S[v].fok, got, S[v].want);
         }
     }
-    {   // the checks of a render-factor start (wtab_factor_crop): the index and pct only
+    {   // the host's checks of a render-factor start (loader.c window_table_sr): the index and pct only
         unsigned cw, ch; dsr_fpick_t fp;
         CHECK(wtab_factor_crop(&XQ, 7, 100, 0, 1280, 720, 4, &cw, &ch, &fp) == WTAB_SR_FHAND, "handheld");
         CHECK(wtab_factor_crop(&XQ, 7, 50, 1, 1280, 720, 4, &cw, &ch, &fp) == WTAB_SR_FPCT && wtab_factor_crop(&XQ, 7, 101, 1, 1280, 720, 4, &cw, &ch, &fp) == WTAB_SR_FPCT, "pct 51..100");

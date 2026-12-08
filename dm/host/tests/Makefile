@@ -132,6 +132,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_nvn_levelof
 	$(B)/t_nvn_dlssrange
 	$(B)/t_window_table
+	$(B)/t_docked_sr
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
 	$(B)/t_android_pworder
@@ -627,6 +628,11 @@ run: $(B)/t_nvn_dlssrange
 $(B)/t_window_table: t_window_table.c ../window_table.h ../docked_sr.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_window_table.c -lm
 run: $(B)/t_window_table
+# The docked spatial-ratio index (docked_sr.h; loader.c docked_sr_apply): the env parse, the word check, the new words and table, the sizes by the game's ceil and DRS level;
+# the render factor's words and DM_DOCKED_RENDER_PCT
+$(B)/t_docked_sr: t_docked_sr.c ../docked_sr.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_docked_sr.c -lm
+run: $(B)/t_docked_sr
 run: nvn-replay-storage
 .PHONY: nvn-replay-storage
 nvn-replay-storage: $(B)/t_nvn_cmdarena $(B)/t_android_texcontent

@@ -977,7 +977,13 @@ static void window_apply(module_t *m) {
 #define DM_GAME_WINDOW_TABLE {{"", 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0}}, 0, {0}, 0, 0, {{0, 0, 0, {0}}}}}
 #define DM_GAME_NWINDOW_TABLE 0
 #endif
-static int g_wtab_written, g_wtab_lever, g_wtab_on;   // g_wtab_on: this main build matched an enabled row (window_table_apply sets it before it reads the mode)
+static int g_wtab_written, g_wtab_lever, g_wtab_veto;   // veto: the quality rows refused this start's setting, so docked_sr_apply writes no index either
+static int g_wtab_on;                   // this main build matched an enabled row (window_table_apply sets it before it reads the mode)
+static unsigned g_wtab_cw, g_wtab_ch;   // the crop written (docked_sr_apply's line)
+static int g_wtab_idx = -2;             // the docked index the quality rows started with (docked_sr_apply writes it instead of reading DM_DOCKED_SR_IDX again); -2 none
+static uint32_t g_wtab_fbits;           // a render-factor start (render_factor_apply writes it): the factor's bits, its pct and level 0's render; 0 none
+static unsigned g_wtab_fpct, g_wtab_fw, g_wtab_fh, g_wtab_th;
+static int g_rf_said;                   // the render factor's start line was logged (refused, or not applied)
 #ifndef DM_GAME_DLSS_INPUT_LOWER_DIV
 #define DM_GAME_DLSS_INPUT_LOWER_DIV 0
 #define DM_GAME_DLSS_INPUT_UPPER_DIV 0
@@ -1060,7 +1066,7 @@ static void window_table_apply(module_t *m) {
         __builtin___clear_cache((char *)m->base + w->dpad, (char *)m->base + w->dpad + 28);
         __builtin___clear_cache((char *)m->base + w->dfn + WTAB_SPLIT, (char *)m->base + w->dfn + WTAB_SPLIT + 4);
     }
-    g_wtab_written = 1; g_wtab_lever = lever;
+    g_wtab_written = 1; g_wtab_lever = lever; g_wtab_cw = p.cw; g_wtab_ch = p.ch;
     LOG("[res] window table: %s, display %ux%u, crop %ux%u written into entries %u and %u (main+%#llx; the game's own %ux%u and %ux%u)%s", q ? "Quality (console, Boost)" : "Performance (handheld, Normal)",
         dw, dh, p.cw, p.ch, w->kq, w->kp, (unsigned long long)w->off, w->w[w->kq], w->h[w->kq], w->w[w->kp], w->h[w->kp],
         p.raised ? "; the Resolution is larger than the display: the crop is the Resolution and the present scales it down" : "");
@@ -1070,37 +1076,169 @@ static void window_table_apply(module_t *m) {
     else LOG("[res] window table: no DLSS lever in the profile: the DLSS output is the crop times the game's own ratio");
 }
 
-// The quality rows (window_table.h wtab_sr_*): Resolution = the DLSS output T (DM_WINDOW_SIZE; unset or original: the game's own sizes, nothing written), the crop = T / the
-// ratio of the row the start takes, written into the started family's entry: console (Quality) the row of the game's own docked index 7, handheld (Performance) the row of the
-// family's own ratio. The other rows and the render-factor slots are checked and kept for the launcher; nothing here writes a docked index or a render factor. Any other pair is
-// one [RED] [res] line and the game's own sizes
+// The quality rows (window_table.h wtab_sr_*): Resolution = the DLSS output T (DM_WINDOW_SIZE; unset or original: the game's own sizes, nothing written), Upscaling quality = the
+// docked ratio index (DM_DOCKED_SR_IDX, unset 7; docked_sr_apply writes it), the crop = T / ratio into the started family's entry (console: Quality, handheld: Performance, whose
+// own ratio fixes the row). Any pair a check refuses is one [RED] [res] line, the game's own sizes and no index
+static const char *rf_words(module_t *m, uint32_t **wp);
 static void window_table_sr(module_t *m, const wtab_row_t *w) {
     int console = dm_opmode() != 0;
-    const char *re = getenv("DM_WINDOW_SIZE"), *de = getenv("DM_WINDOW_DISPLAY");
+    const char *re = getenv("DM_WINDOW_SIZE"), *ie = getenv("DM_DOCKED_SR_IDX"), *de = getenv("DM_WINDOW_DISPLAY"), *pe = getenv("DM_DOCKED_RENDER_PCT");
     unsigned tw = w->w[w->top], th = w->h[w->top], rw = 0, rh = 0, dw = 0, dh = 0, cw = 0, ch = 0;
     if (wtab_display(de, tw, th, &dw, &dh) < 0) dw = dh = 0;   // no display-matched T without it
     int rs = wtab_resolution(re, console ? w->oqw : w->opw, console ? w->oqh : w->oph, tw, th, &rw, &rh);
     if (rs == 1) { LOG("[res] window table: Resolution Original: the game's own sizes (%s), nothing written", console ? "console, Quality" : "handheld, Performance"); return; }
-    int qi = console ? wtab_q_of_idx(w, DSR_GAME_IDX) : wtab_q_handheld(w);
-    int e = rs < 0 ? WTAB_SR_FORM : wtab_sr_offered(w, qi, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch);
-    if (e != WTAB_SR_OK) { LOG("[RED] [res] window table: Resolution %s, %s: %s: the game's own sizes", re, console ? "console, docked index 7" : "handheld", wtab_sr_why(e)); return; }
+    int idx = console ? dsr_parse_idx(ie) : -1;
+    if (idx == -1 && console) idx = DSR_GAME_IDX;
+    int qi = console ? (idx >= 0 ? wtab_q_of_idx(w, (unsigned)idx) : -1) : wtab_q_handheld(w);
+    // The render factor (DM_DOCKED_RENDER_PCT=<pct>; unset: nothing of it, the rows as before): the factor words are checked first (a read), then the candidate. A refused
+    // factor (the words, handheld, the kill switch 0, an index or pct the rows do not take at T) runs its fallback row: the offered row of slot pct, else the index's own
+    int pct = dsr_parse_pct(pe), fstart = 0; dsr_fpick_t fp = {0}; const char *fwhy = NULL; char fwbuf[96];
+    if (pct != -1) {
+        int fe = WTAB_SR_OK; uint32_t *wp = NULL;
+        if (pct == -2) fwhy = "DM_DOCKED_RENDER_PCT must be 0 to 100";
+        else if (!pct) fwhy = "DM_DOCKED_RENDER_PCT=0, off";
+        else if (!console) fwhy = wtab_sr_why(WTAB_SR_FHAND);
+        else if (rs < 0 || !wtab_t_listed(w, dw, dh, rh)) fwhy = wtab_sr_why(rs < 0 ? WTAB_SR_FORM : WTAB_SR_LIST);
+        else if (idx < 0) fwhy = "DM_DOCKED_SR_IDX is not 0 to 9";
+        else if ((fwhy = rf_words(m, &wp)) == NULL && (fe = wtab_factor_crop(w, (unsigned)idx, (unsigned)pct, console, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch, &fp)) != WTAB_SR_OK)
+            { snprintf(fwbuf, sizeof fwbuf, "%s", wtab_sr_why(fe)); fwhy = fwbuf; }
+        if (!fwhy) fstart = 1;
+        else if (console && idx >= 0 && pct > 0) qi = wtab_factor_fallback(w, (unsigned)idx, (unsigned)pct, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV);
+    }
+    int e = fstart ? WTAB_SR_OK : rs < 0 ? WTAB_SR_FORM : wtab_sr_offered(w, qi, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch);
+    if (fwhy && e == WTAB_SR_OK && qi >= 0) {
+        g_rf_said = 1;
+        LOG("[res] render factor refused (%s): %s %% at %ux%u runs as the %s row idx %u / crop %ux%u (the game's own %#x)", fwhy, pe, rw, rh,
+            console ? "1/3" : "handheld", w->q[qi].idx, cw, ch, DSR_F_GAME);
+    } else if (fwhy) g_rf_said = 1;
+    if (e != WTAB_SR_OK) {
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: Resolution %s, %s: %s: the game's own sizes, no docked index", re, console ? (ie && *ie ? ie : "index 7") : "handheld", wtab_sr_why(e));
+        if (fwhy) LOG("[res] render factor refused (%s): %s %% at %ux%u: no fallback row, the game's own sizes", fwhy, pe, rw, rh);
+        return;
+    }
     if (w->off < m->ro_off || w->off + 8ull * w->n > m->data_off || (w->off & 3)) {
-        LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes", (unsigned long long)w->off); return; }
+        g_wtab_veto = 1; LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes, no docked index", (unsigned long long)w->off); return; }
     uint32_t *t = (uint32_t *)(m->base + w->off);
     for (unsigned i = 0; i < w->n; i++) if (t[2 * i] != w->w[i] || t[2 * i + 1] != w->h[i]) {
-        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes, no docked index", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
         return;
     }
-    if (console && (w->q[qi].num != dsr_num(w->q[qi].idx) || w->q[qi].den != dsr_den(w->q[qi].idx))) {
-        LOG("[RED] [res] window table: quality row idx %u is %u/%u, the game's index answers %u/%u: the game's own sizes", w->q[qi].idx, w->q[qi].num, w->q[qi].den, dsr_num(w->q[qi].idx), dsr_den(w->q[qi].idx));
+    unsigned num = fstart ? dsr_num((unsigned)idx) : w->q[qi].num, den = fstart ? dsr_den((unsigned)idx) : w->q[qi].den;
+    if (!fstart && console && (w->q[qi].num != dsr_num(w->q[qi].idx) || w->q[qi].den != dsr_den(w->q[qi].idx))) {
+        g_wtab_veto = 1;
+        LOG("[RED] [res] window table: quality row idx %u is %u/%u, the game's index answers %u/%u: the game's own sizes, no docked index", w->q[qi].idx, w->q[qi].num, w->q[qi].den, dsr_num(w->q[qi].idx), dsr_den(w->q[qi].idx));
         return;
     }
+    if (!fstart && console) idx = (int)w->q[qi].idx;   // (a refused factor's fallback may be another index: docked_sr_apply writes this one)
     unsigned k = console ? w->kq : w->kp;
     t[2 * k] = cw; t[2 * k + 1] = ch;
-    g_wtab_written = 1;
-    LOG("[res] window table: %s, Resolution %ux%u (temporal) at ratio %u/%u (%s) -> crop %ux%u written into entry %u (main+%#llx; the game's own %ux%u)%s%s",
-        console ? "console (Quality graphics)" : "handheld (Performance graphics)", rw, rh, w->q[qi].num, w->q[qi].den, console ? "docked index 7, the game's own" : "the handheld family's own",
+    g_wtab_written = 1; g_wtab_cw = cw; g_wtab_ch = ch;
+    if (console) g_wtab_idx = idx;
+    if (fstart) { g_wtab_fbits = fp.bits; g_wtab_fpct = (unsigned)pct; g_wtab_fw = fp.w; g_wtab_fh = fp.h; g_wtab_th = rh; }
+    char fac[48] = "";
+    if (fstart) snprintf(fac, sizeof fac, ", render factor %d %%", pct);
+    LOG("[res] window table: %s, Resolution %ux%u (temporal) at ratio %u/%u (%s%s) -> crop %ux%u written into entry %u (main+%#llx; the game's own %ux%u)%s%s",
+        console ? "console (Quality graphics)" : "handheld (Performance graphics)", rw, rh, num, den,
+        console ? (fstart ? (idx == DSR_GAME_IDX ? "docked index 7" : "docked index, DM_DOCKED_SR_IDX") : idx == DSR_GAME_IDX ? "docked index 7, the game's own" : "docked index, DM_DOCKED_SR_IDX") : "the handheld family's own", fac,
         cw, ch, k, (unsigned long long)w->off, w->w[k], w->h[k], (cw & 1) || (ch & 1) ? "; an odd side: untested" : "", rh == wtab_disp_th(dw, dh) ? "; display-matched" : "");
+}
+
+// The docked spatial-ratio index (docked_sr.h): DM_DOCKED_SR_IDX=0..9 moves the docked chain's fixed ratio index 7 (DLSS output crop / 2, spatial x2) to another one of
+// the game's own (0: 10/12, DLSS output crop x 5/6, spatial x1.2), at every consumer together. Unset or 7: nothing written. Console mode only: a handheld start writes nothing. Every word is checked first; a mismatch is one [RED] [res] line and no write at all
+#include "docked_sr.h"
+static int g_dsr_idx = -1;
+int dm_docked_sr_idx(void) { return g_dsr_idx; }   // the index written this run, -1 none (vka_draw.c: the NDSR lines)
+static void docked_sr_apply(module_t *m) {
+    if (strcmp(m->name, "main") || m->nro) return;
+    const char *e = getenv("DM_DOCKED_SR_IDX");
+    int n = dsr_parse_idx(e);
+    if (g_wtab_idx >= 0) n = g_wtab_idx == DSR_GAME_IDX ? -1 : g_wtab_idx;   // the quality rows' index (a refused render factor may have changed it)
+    if (n == -1) return;   // the game's own
+    if (g_wtab_veto) { LOG("[res] docked SR idx: not written, the window table refused this start's setting (its [RED] line)"); return; }
+    if (n == -2) { LOG("[RED] [res] DM_DOCKED_SR_IDX=%s: must be 0 to 9 (7 the game's own): the game's own docked index", e); return; }
+    static const dsr_row_t rows[] = DSR_ROWS;
+    const dsr_row_t *r = NULL;
+    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) if (!strcmp(rows[i].build, m->build_id)) r = &rows[i];
+    if (!r) { LOG("[RED] [res] DM_DOCKED_SR_IDX=%d: no docked index sites for main build %s: the game's own", n, m->build_id); return; }
+    if (dm_opmode() == 0) { LOG("[res] docked SR idx %d: handheld start (operation mode 0): nothing written, the game's own indices", n); return; }
+    for (int i = 0; i < 3; i++) if (r->site[i] + 4 > m->text_end || (r->site[i] & 3)) { LOG("[RED] [res] docked SR idx: main+%#llx is outside main's text: nothing written", (unsigned long long)r->site[i]); return; }
+    if (r->table < m->ro_off || r->table + 4ull * DSR_NTAB > m->data_off || (r->table & 3)) { LOG("[RED] [res] docked SR idx: main+%#llx is outside main's read-only data: nothing written", (unsigned long long)r->table); return; }
+    uint32_t *s[3], *t = (uint32_t *)(m->base + r->table), sw[3];
+    for (int i = 0; i < 3; i++) { s[i] = (uint32_t *)(m->base + r->site[i]); sw[i] = *s[i]; }
+    int bad = dsr_check(sw, t);
+    if (bad) {
+        if (bad <= 3) LOG("[RED] [res] docked SR idx %d: main+%#llx is %08x, not mov w8, #7 (%08x): nothing written", n, (unsigned long long)r->site[bad - 1], sw[bad - 1], DSR_MOV_W8);
+        else LOG("[RED] [res] docked SR idx %d: the DRS table at main+%#llx holds %u at entry %d, not %u: nothing written", n, (unsigned long long)r->table, t[bad - 4], bad - 4, dsr_table_own((unsigned)bad - 4));
+        return;
+    }
+    uint32_t nt[DSR_NTAB]; dsr_table((unsigned)n, nt);
+    for (unsigned i = 0; i < DSR_NTAB; i++) t[i] = nt[i];
+    for (int i = 0; i < 3; i++) { *s[i] = dsr_mov(DSR_MOV_W8, (unsigned)n); __builtin___clear_cache((char *)s[i], (char *)s[i] + 4); }
+    g_dsr_idx = n;
+    // the crop this run starts at: the window table's when it wrote one, else the game's own Boost entry by graphics scale (DM_GRAPHICS_SCALE, else 1)
+    unsigned cw = 0, ch = 0; const char *ge = getenv("DM_GRAPHICS_SCALE");
+    int scale = ge && ge[0] >= '0' && ge[0] <= '2' && !ge[1] ? ge[0] - '0' : 1;
+    if (g_wtab_written) { cw = g_wtab_cw; ch = g_wtab_ch; } else dsr_boost_crop(scale, &cw, &ch);
+    unsigned num = dsr_num((unsigned)n), den = dsr_den((unsigned)n), ow = dsr_ceil(cw, num, den), oh = dsr_ceil(ch, num, den);
+    LOG("[res] docked SR idx %d (%u/%u) at crop %ux%u -> temporal %ux%u, spatial x%.3f (%s; main+%#llx, +%#llx, +%#llx; DRS table main+%#llx = {%u, %u, %u, %u, %u, %u})%s",
+        n, num, den, cw, ch, ow, oh, (double)den / num, g_wtab_written ? "the window table's crop" : ge && ge[0] >= '0' && ge[0] <= '2' && !ge[1] ? "the game's own crop, DM_GRAPHICS_SCALE" : "the game's own crop, graphics scale 1",
+        (unsigned long long)r->site[0], (unsigned long long)r->site[1], (unsigned long long)r->site[2], (unsigned long long)r->table, nt[0], nt[1], nt[2], nt[3], nt[4], nt[5],
+        (ow & 1) || (oh & 1) ? "; an odd side: the game's own ceil, untested" : "");
+    if (ow > 3840 || oh > 2160) LOG("[RED] [res] docked SR idx %d: temporal %ux%u is larger than 3840x2160", n, ow, oh);
+    if (g_wtab_fbits) return;   // a render-factor start: render_factor_apply gives the render by DRS level
+    // the DLSS input by DRS level against the host's DLSS range (dlss_input_range; DM_NVN_DLSS_LOWER_DIV): below out / lower_div the game skips the DLSS evaluation
+    int ld = DM_GAME_DLSS_INPUT_LOWER_DIV; const char *le = getenv("DM_NVN_DLSS_LOWER_DIV");
+    if (ld && le && *le && atoi(le) >= DM_GAME_DLSS_INPUT_UPPER_DIV && atoi(le) <= 16) ld = atoi(le);
+    unsigned lw = dsr_dlss_lower(ow, ld), lh = dsr_dlss_lower(oh, ld); char lv[5][48]; int below = 0;
+    for (unsigned l = 0; l < 5; l++) {
+        unsigned rw = dsr_level_render(cw, l), rh = dsr_level_render(ch, l); int lo = ld && (rw < lw || rh < lh); below |= lo << l;
+        snprintf(lv[l], sizeof lv[l], "%ux%u (out/%.2f)%s", rw, rh, rw ? (double)ow / rw : 0.0, lo ? " BELOW" : "");
+    }
+    LOG("[res] docked SR idx %d: DLSS input by DRS level 0..4 (crop / 3 .. / 4, the game's own) %s, %s, %s, %s, %s; the host's DLSS range starts at %ux%u (out / %d)",
+        n, lv[0], lv[1], lv[2], lv[3], lv[4], lw, lh, ld);
+    if (below) LOG("[RED] [res] docked SR idx %d: DRS levels mask %#x render below the DLSS range's smallest input %ux%u (out / %d): the game skips DLSS there; DM_NVN_DLSS_LOWER_DIV=4 widens it", n, below, lw, lh, ld);
+}
+
+// The render factor (docked_sr.h dsr_factor_*; DM_DOCKED_RENDER_PCT): a render-factor start of the quality rows (window_table_sr: an r token's index at pct % of T) writes the
+// factor's halves into the two words before the game's store of 1/3 (main+0x108c538, +0x53c), console only. Every word is checked first; the window table's own checks and
+// its veto hold. Unset: nothing written, and no line
+// The factor words of this main build: NULL and *wp when they are the game's, else why not
+static const char *rf_words(module_t *m, uint32_t **wp) {
+    static const dsr_row_t rows[] = DSR_ROWS; static char why[128];
+    const dsr_row_t *r = NULL;
+    for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) if (!strcmp(rows[i].build, m->build_id)) r = &rows[i];
+    if (!r || !r->factor) { snprintf(why, sizeof why, "no render factor site for main build %.8s", m->build_id); return why; }
+    if (r->factor + 8 > m->text_end || (r->factor & 3)) { snprintf(why, sizeof why, "main+%#llx is outside main's text", (unsigned long long)r->factor); return why; }
+    uint32_t *p = (uint32_t *)(m->base + r->factor); int bad = dsr_factor_check(p[0], p[1]);
+    if (bad) { snprintf(why, sizeof why, "main+%#llx is %08x, not %08x", (unsigned long long)(r->factor + 4 * (bad - 1)), p[bad - 1], bad == 1 ? DSR_F_MOVZ : DSR_F_MOVK); return why; }
+    *wp = p; return NULL;
+}
+static void render_factor_apply(module_t *m) {
+    if (strcmp(m->name, "main") || m->nro) return;
+    const char *pe = getenv("DM_DOCKED_RENDER_PCT");
+    if (!g_wtab_fbits) {
+        if (pe && *pe && !g_rf_said) LOG("[res] render factor: DM_DOCKED_RENDER_PCT=%s not applied: no quality-row start this run (Resolution Original, the window table off, or not this game's main)", pe);
+        return;
+    }
+    uint32_t *p = NULL; const char *why = g_wtab_veto ? "the window table refused this start's setting" : dm_opmode() == 0 ? "a handheld start" : rf_words(m, &p);
+    if (why) { LOG("[RED] [res] render factor: %s: nothing written, the game's own factor %#x at the window table's crop %ux%u", why, DSR_F_GAME, g_wtab_cw, g_wtab_ch); return; }
+    uint32_t wd[2]; dsr_factor_words(g_wtab_fbits, wd);
+    p[0] = wd[0]; p[1] = wd[1]; __builtin___clear_cache((char *)p, (char *)p + 8);
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE; unsigned slot = 0;
+    for (unsigned i = 0; DM_GAME_NWINDOW_TABLE && i < rows[0].nf && i < WTAB_NF; i++) if (rows[0].fr[i].pct == g_wtab_fpct) for (unsigned j = 0; j < rows[0].fr[i].n && j < WTAB_NFC; j++) if ((int)rows[0].fr[i].idx[j] == g_wtab_idx) slot = rows[0].fr[i].slot;
+    unsigned tw = wtab_tw(g_wtab_th);
+    char sl[24]; if (slot) snprintf(sl, sizeof sl, "slot %u", slot); else snprintf(sl, sizeof sl, "no slot (a test value)");
+    LOG("[res] render factor: %s, %u %% of %ux%u at DRS level 0 -> f %#x (%.9f; main+%#llx/%#llx = %08x %08x; the game's own %#x)", sl, g_wtab_fpct, tw, g_wtab_th, g_wtab_fbits, (double)dsr_bits_f(g_wtab_fbits),
+        (unsigned long long)((uint8_t *)p - m->base), (unsigned long long)((uint8_t *)p - m->base + 4), wd[0], wd[1], DSR_F_GAME);
+    char lv[4][40];
+    for (unsigned l = 1; l < 5; l++) {
+        unsigned a0, a1, b0, b1; dsr_level_sizes(g_wtab_cw, dsr_bits_f(g_wtab_fbits), l, &a0, &a1); dsr_level_sizes(g_wtab_ch, dsr_bits_f(g_wtab_fbits), l, &b0, &b1);
+        if (a0 == a1 && b0 == b1) snprintf(lv[l - 1], sizeof lv[l - 1], "%ux%u", a0, b0); else snprintf(lv[l - 1], sizeof lv[l - 1], "%u..%ux%u..%u", a0, a1, b0, b1);
+    }
+    LOG("[res] render factor: predicted render at crop %ux%u: level 0 %ux%u (every rounding), levels 1-4 %s, %s, %s, %s (a range: the smallest and largest over the roundings)",
+        g_wtab_cw, g_wtab_ch, g_wtab_fw, g_wtab_fh, lv[0], lv[1], lv[2], lv[3]);
 }
 
 // The render target pool (profile key rt_pool, rt_pool.h): a game that makes its render target pool from one movz in its text gets the size the setting the run starts with
@@ -1335,7 +1473,7 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); window_table_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        free(raw); install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
         dm_bcat_prepare_local_gifts(m);
 #endif
@@ -1349,7 +1487,7 @@ static void map_image(module_t *m, const char *dir) {
     m->size = (sz + 0x3FFF) & ~0x3FFFull;
     m->base = module_mmap(m->name, m->size, m->nro);   // the module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); window_table_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
     dm_bcat_prepare_local_gifts(m);
 #endif
