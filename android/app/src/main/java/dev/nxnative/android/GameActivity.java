@@ -699,7 +699,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (prof != null) env.addAll(prof.resolutionEnv(Prefs.startWindow(this, id)));   // a Resolution preset's window, else Game resolution's (Prefs.startWindow, ResPresets)
         // Resolution, Upscaling quality and Graphics quality (a render_cfg row: Profile.renderCfg), kept as the setting this run starts with: the loader sizes the render target
         // pool for it, and the in-game panel compares a pick with it (Profile.renderRestartNote)
-        if (prof != null && prof.renderCfg()) { startRender = Prefs.render(this, prof, id); env.addAll(Profile.renderEnv(startRender)); }
+        android.graphics.Rect wb = getWindowManager().getMaximumWindowMetrics().getBounds();
+        if (prof != null && prof.wtQuality()) prof.wtDisplay(wb.width(), wb.height());   // the display-matched Resolution (Profile.wtHeights)
+        if (prof != null && prof.renderCfg()) { startRender = Prefs.render(this, prof, id); env.addAll(prof.wtQuality() ? prof.wtEnv(startRender) : Profile.renderEnv(startRender)); }
+        if (prof != null && prof.windowTable()) {   // the display's 16:9 area for the window table (loader.c window_table_apply)
+            String d = prof.windowDisplay(wb.width(), wb.height());
+            if (d != null) env.add(d);
+        }
         {   // Time of day (the launcher's System › Time of day): the host's DM_TIME, so a game with a day/night cycle can be started at a chosen time
             String tod = Prefs.timeOverride(this);
             if (!tod.isEmpty()) env.add("DM_TIME=" + tod);

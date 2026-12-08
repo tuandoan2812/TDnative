@@ -739,6 +739,7 @@ final class GameSettings {
      */
     private static void renderRows(MainActivity a, Game g, Profile p, Section s, Runnable again) {
         String id = g.titleId;
+        if (p.wtQuality()) { android.graphics.Rect b = a.getWindowManager().getMaximumWindowMetrics().getBounds(); p.wtDisplay(b.width(), b.height()); wtRows(a, g, p, s, again); return; }
         Profile.Render cur = Prefs.render(a, p, id);
         RenderLabels l = new RenderLabels(a);
         String[] outs = p.renderOutputs(), outLabels = new String[outs.length], pctLabels = new String[Profile.RENDER_PCTS.length];
@@ -752,11 +753,35 @@ final class GameSettings {
         s.add(new Ui.Setting(a, "🖼️", l.resTitle, v -> radio(a, l.resTitle + " · " + g.name, outLabels, Arrays.asList(outs).indexOf(cur.out),
                 w -> pick.accept(new Profile.Render(outs[w], cur.pct, cur.quality)))).value(l.out(p, cur.out)).chevron(a));
         int pi = Math.max(0, indexOfPct(cur.pct));
-        s.add(new Ui.Setting(a, "🔍", l.upscaleTitle, v -> radio(a, l.upscaleTitle + " · " + g.name, pctLabels, pi,
+        if (!p.windowTable()) s.add(new Ui.Setting(a, "🔍", l.upscaleTitle, v -> radio(a, l.upscaleTitle + " · " + g.name, pctLabels, pi,
                 w -> pick.accept(new Profile.Render(cur.out, Profile.RENDER_PCTS[w], cur.quality)))).value(pctLabels[pi]).chevron(a));
         s.add(new Ui.Setting(a, "✨", l.gfxTitle, v -> radio(a, l.gfxTitle + " · " + g.name, l.gfx, cur.quality ? 0 : 1,
                 w -> pick.accept(new Profile.Render(cur.out, cur.pct, w == 0)))).value(l.gfx[cur.quality ? 0 : 1]).chevron(a));
         if (id.equals(renderNoteFor)) { s.info = s.info == null ? l.restartNote : l.restartNote + " " + s.info; renderNoteFor = null; }   // first in the line under the card
+    }
+    /**
+     * The three rows of a window_table game with quality rows (Profile.wtQuality): the same forms and strings. Resolution lists the family's heights; Upscaling quality only
+     * the qualities valid for the Resolution (a Resolution pick snaps the quality: Profile.wtNormal), fixed at the handheld family's own with Graphics quality Performance
+     */
+    private static void wtRows(MainActivity a, Game g, Profile p, Section s, Runnable again) {
+        String id = g.titleId;
+        Profile.Render cur = Prefs.render(a, p, id);
+        RenderLabels l = new RenderLabels(a);
+        String[] outs = p.wtOutputs(cur.quality), outLabels = new String[outs.length];
+        for (int i = 0; i < outs.length; i++) outLabels[i] = p.wtOutLabel(outs[i], cur, l.height, l.original, l.heavy);
+        java.util.function.Consumer<Profile.Render> pick = r -> { Prefs.render(a, id, r); again.run(); };   // start-only, and no game runs here: no restart line
+        s.add(new Ui.Setting(a, "🖼️", l.resTitle, v -> radio(a, l.resTitle + " · " + g.name, outLabels, Arrays.asList(outs).indexOf(cur.out),
+                w -> pick.accept(p.wtNormal(outs[w], cur.pct, cur.quality)))).value(p.wtOutLabel(cur.out, cur, l.height, l.original, l.heavy)).chevron(a));
+        int[] pcts = cur.quality ? (cur.out.equals("original") ? new int[] {cur.pct} : p.wtPcts(Integer.parseInt(cur.out.substring(cur.out.indexOf('x') + 1)), true)) : p.wtPcts(0, false);
+        String[] pctLabels = new String[pcts.length]; int pi = 0;
+        for (int i = 0; i < pcts.length; i++) { pctLabels[i] = p.wtPctLabel(pcts[i], cur, l.upscale, l.heavy); if (pcts[i] == cur.pct) pi = i; }
+        String pv = cur.quality ? p.wtPctLabel(cur.pct, cur, l.upscale, l.heavy) : pctLabels.length > 0 ? pctLabels[0] : "";
+        int checked = pi;
+        if (pcts.length > 1) s.add(new Ui.Setting(a, "🔍", l.upscaleTitle, v -> radio(a, l.upscaleTitle + " · " + g.name, pctLabels, checked,
+                w -> pick.accept(new Profile.Render(cur.out, pcts[w], cur.quality)))).value(pv).chevron(a));
+        else s.add(new Ui.Setting(a, "🔍", l.upscaleTitle, null).value(pv));   // one valid quality (Original, a height valid at one ratio, or handheld): shown, fixed
+        s.add(new Ui.Setting(a, "✨", l.gfxTitle, v -> radio(a, l.gfxTitle + " · " + g.name, l.gfx, cur.quality ? 0 : 1,
+                w -> pick.accept(p.wtNormal(cur.out, cur.pct, w == 0)))).value(l.gfx[cur.quality ? 0 : 1]).chevron(a));
     }
     static int indexOfPct(int pct) { for (int i = 0; i < Profile.RENDER_PCTS.length; i++) if (Profile.RENDER_PCTS[i] == pct) return i; return -1; }
     /** "As in Settings: x" while the game has no value of its own, else the value */

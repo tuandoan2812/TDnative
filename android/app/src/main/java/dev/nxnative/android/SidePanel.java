@@ -760,7 +760,7 @@ final class SidePanel extends FrameLayout {
             }
         }
         Profile rp = Profile.of(game());
-        if (rp != null && rp.renderCfg()) renderQuality(rp);   // a render_cfg game: Upscaling quality and Graphics quality under the Upscaler (Resolution is on Display)
+        if (rp != null && rp.renderCfg() && (!rp.windowTable() || rp.wtQuality())) renderQuality(rp);   // a render_cfg game: Upscaling quality and Graphics quality under the Upscaler (Resolution is on Display)
         if (Prefs.drsGame(game()) && !simple) {
             TextView drsHead = head(Tx.s(R.string.common_dynamic_resolution));   // the render size's range (Prefs.DRS), applied at each step; the heading shows it
             box.addView(DrsSlider.view(act, Prefs.drs(act, game()), drsHead::setText, i -> { Prefs.drs(act, game(), i); Native.drsSet(Prefs.DRS[i][0], Prefs.DRS[i][1]); }));
@@ -935,6 +935,7 @@ final class SidePanel extends FrameLayout {
      */
     private void resolutionRow() {
         Profile p = Profile.of(game());
+        if (p != null && p.windowTable() && !p.wtQuality()) return;   // a window_table game without quality rows: start-only rows in Game settings only
         if (p != null && p.renderCfg()) { renderResolution(p); return; }
         if (p == null || !p.hasResolution()) return;
         head(Tx.s(R.string.render_res_title));
@@ -1014,7 +1015,8 @@ final class SidePanel extends FrameLayout {
     private java.util.function.BiConsumer<Profile.Render, Integer> renderPick(Profile p, Profile.Render cur) {
         boolean now = act instanceof GameActivity;
         return (r, focus) -> {
-            Prefs.render(act, game(), r);
+            Prefs.render(act, game(), p.wtQuality() ? p.wtNormal(r.out, r.pct, r.quality) : r);
+            if (p.wtQuality()) { restyle(focus); return; }   // start-only (the host's window table): stored for the next start, the restart line says so
             int[] live = p.renderLive(cur, r);
             if (now && live != null && !Native.renderSet(live[0], live[1], live[2])) Native.note("Resolution: this host cannot change it live; it applies at the next start");
             restyle(focus);
@@ -1025,13 +1027,14 @@ final class SidePanel extends FrameLayout {
         if (start != null && p.renderRestartNote(cur, start, null, Prefs.lowRam(act))) note(l.restartNote);
     }
     private void renderResolution(Profile p) {
+        if (p.wtQuality()) { android.graphics.Rect b = act.getWindowManager().getMaximumWindowMetrics().getBounds(); p.wtDisplay(b.width(), b.height()); }
         Profile.Render cur = Prefs.render(act, p, game());
         RenderLabels l = new RenderLabels(act);
-        String[] outs = p.renderOutputs();
+        String[] outs = p.wtQuality() ? p.wtOutputs(cur.quality) : p.renderOutputs();
         java.util.function.BiConsumer<Profile.Render, Integer> pick = renderPick(p, cur);
         head(l.resTitle);
         RadioGroup ro = new RadioGroup(act);
-        for (int i = 0; i < outs.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 1 + i); b.setText(l.out(p, outs[i])); ro.addView(b); }
+        for (int i = 0; i < outs.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 1 + i); b.setText(p.wtQuality() ? p.wtOutLabel(outs[i], cur, l.height, l.original, l.heavy) : l.out(p, outs[i])); ro.addView(b); }
         ro.check(ID_RES + 1 + Math.max(0, java.util.Arrays.asList(outs).indexOf(cur.out)));
         ro.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(outs[id - ID_RES - 1], cur.pct, cur.quality), id));
         box.addView(ro);
@@ -1043,9 +1046,26 @@ final class SidePanel extends FrameLayout {
         java.util.function.BiConsumer<Profile.Render, Integer> pick = renderPick(p, cur);
         head(l.upscaleTitle);
         RadioGroup ru = new RadioGroup(act);
-        for (int i = 0; i < Profile.RENDER_PCTS.length; i++) { RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(l.pct(Profile.RENDER_PCTS[i])); ru.addView(b); }
-        ru.check(ID_RES + 20 + Math.max(0, GameSettings.indexOfPct(cur.pct)));
+        // quality rows: only the qualities valid for the Resolution, a single one shown fixed (Original, one valid ratio, handheld); others: every choice
+        int[] wq = !p.wtQuality() ? null : cur.quality ? (cur.out.equals("original") ? new int[] {cur.pct} : p.wtPcts(Integer.parseInt(cur.out.substring(cur.out.indexOf('x') + 1)), true)) : p.wtPcts(0, false);
+        if (wq != null) {   // quality rows: the slots (Profile.wtSlots, the launcher's list), checked by slot position (an older stored value reads as its slot)
+            int[] slots = p.wtSlots();
+            for (int i = 0; i < slots.length; i++) {
+                int k = slots[i]; boolean in = false; for (int v : wq) in |= v == k;
+                if (!in) continue;
+                RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(p.wtPctLabel(k, cur, l.upscale, l.heavy)); b.setEnabled(wq.length > 1); ru.addView(b);
+            }
+            ru.check(ID_RES + 20 + Math.max(0, Profile.wtSlotIndex(!cur.quality && wq.length > 0 ? wq[0] : cur.pct)));   // handheld: its own, fixed
+            ru.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(cur.out, slots[id - ID_RES - 20], cur.quality), id));
+        } else {
+        for (int i = 0; i < Profile.RENDER_PCTS.length; i++) {
+            int k = Profile.RENDER_PCTS[i]; boolean in = wq == null; if (wq != null) for (int v : wq) in |= v == k;
+            if (!in) continue;
+            RadioButton b = new RadioButton(act); b.setId(ID_RES + 20 + i); b.setText(wq == null ? l.pct(k) : p.wtPctLabel(k, cur, l.upscale, l.heavy)); b.setEnabled(wq == null || wq.length > 1); ru.addView(b);
+        }
+        ru.check(ID_RES + 20 + Math.max(0, GameSettings.indexOfPct(wq != null && !cur.quality && wq.length > 0 ? wq[0] : cur.pct)));   // handheld: its own, fixed
         ru.setOnCheckedChangeListener((gr, id) -> pick.accept(new Profile.Render(cur.out, Profile.RENDER_PCTS[id - ID_RES - 20], cur.quality), id));
+        }
         box.addView(ru);
         head(l.gfxTitle);
         RadioGroup rg = new RadioGroup(act);

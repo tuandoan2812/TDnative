@@ -529,7 +529,15 @@ final class Prefs {
      * Profile.renderSetting (the lazy migration of an older Game resolution value); a pick writes all three
      */
     static Profile.Render render(Context c, Profile p, String titleId) {
-        return p.renderSetting(gameWindow(c, titleId), of(c).getInt(gameKey("render_pct", titleId), -1), of(c).getInt(gameKey("gfx_quality", titleId), -1));
+        if (p.wtQuality()) p.wtDevice(!p.dlss || GameUpscaler.dlssMode(c, titleId) == DlssTune.MODE_FSR3);   // Native and Quality: FSR 3.1 only (every device)
+        if (p.wtQuality() && !of(c).getBoolean(gameKey("render_wt", titleId), false)) {   // once: an older Game resolution value is not carried over (Profile.wtReset)
+            boolean unset = !ownWindow(c, titleId) && !of(c).contains(gameKey("render_pct", titleId));   // nothing of the game's own (a fresh install): the default, 1080p Performance
+            render(c, titleId, unset ? p.wtDefault() : p.wtReset());
+            of(c).edit().putBoolean(gameKey("render_wt", titleId), true).commit();
+        }
+        // quality rows: a Resolution not stored for the game is unset (Profile.wtDefault), not the main screen's window or the profile's android_window
+        String w = p.wtQuality() && !ownWindow(c, titleId) ? null : gameWindow(c, titleId);
+        return p.renderSetting(w, of(c).getInt(gameKey("render_pct", titleId), -1), of(c).getInt(gameKey("gfx_quality", titleId), -1));
     }
     static void render(Context c, String titleId, Profile.Render r) {
         of(c).edit().putString(gameKey("window", titleId), r.out).putInt(gameKey("render_pct", titleId), r.pct).putInt(gameKey("gfx_quality", titleId), r.quality ? 1 : 0).commit();

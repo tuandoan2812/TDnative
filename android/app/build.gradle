@@ -132,7 +132,21 @@ def renderOf = { String game ->
     def pool = rp.isEmpty() ? '::' : rp[0][5] + ':' + rp[0].drop(6).findAll { it ==~ /\d+=\d+x\d+/ }.join('/') + ':' + (rp[0].find { it.startsWith('out_h=') }?.substring(6) ?: '0')
     "render:${kv['min'] ?: '720'}:${kv['original'] ?: ''}:${kv['max_render'] ?: ''}:${pool}"
 }
-def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
+// A window_table game (dm/games/README.md window_table): the same three rows, "render:<min>:<the Quality family's own DLSS output>:<the top entry>:::0:wt" (Profile.windowTable)
+def windowTableOf = { String game ->
+    def wt = tsvRows(game, 'window_table'); if (wt.isEmpty()) return ''
+    def c = wt[0].collect { it.trim() }
+    def kv = c.drop(4).findAll { it.contains('=') }.collectEntries { def p = it.split('=', 2); [(p[0]): p[1]] }
+    def sizes = c[3].split(','), top = sizes[kv['top'] as int], orig = kv['quality'].split(':', 2)[1]
+    if (!kv.containsKey('res')) return "render:720:${orig}:${top}:::0:wt"
+    // with quality rows (Resolution primary): ":<res heights, '/'>:<idx=num/den[@slot], ','>:<the handheld family's own DLSS output>:<its crop entry>:<d with disp=on>:<the DLSS range's
+    // lower div>", then with render-factor tokens ":<slot=idx,…[%pct], ';'>" (Profile.wtFrs, wtPick)
+    def qs = c.drop(4).findAll { it ==~ /q\d=\d+\/\d+(@\d+)?/ }.collect { it.substring(1) }.join(',')
+    def rs = c.drop(4).findAll { it ==~ /r\d+=\d(,\d)*(%\d+)?/ }.collect { it.substring(1) }.join(';')
+    def perf = kv['performance'].split(':', 2), dr = tsvRows(game, 'dlss_input_range')
+    "render:720:${orig}:${top}:::0:wt:${kv['res'].replace(',', '/')}:${qs}:${perf[1]}:${sizes[perf[0] as int]}:${kv['disp'] == 'on' ? 'd' : ''}:${dr.isEmpty() ? '0' : dr[0][1].trim()}${rs ? ":${rs}" : ''}"
+}
+def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' : tsvRows(game, 'graphics_scale').with { rs -> rs.isEmpty() ? '' : 'scale:' + rs.collect { c -> "${c[1].trim()}=${c[2].trim()}/${c[3].trim()}" }.join(',') } }
 // The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
 def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
 // The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission, the host's default when it has no row): Game settings › GPU timing names it as "Game default"

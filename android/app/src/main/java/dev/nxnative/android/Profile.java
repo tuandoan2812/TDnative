@@ -387,6 +387,11 @@ final class Profile {
 
     /** Whether the profile has a render_cfg row: the three rows are shown only then */
     boolean renderCfg() { return resolution.startsWith("render:"); }
+    /**
+     * Whether the rows come from a window_table row (build.gradle windowTableOf; the host's loader.c window_table_apply): start-only, so the in-game panel does not show them; no
+     * render lever, so Upscaling quality is not shown; the Resolution list adds the game's largest window (the row's top entry)
+     */
+    boolean windowTable() { return renderCfg() && renderField(7).equals("wt"); }
     private String renderField(int i) { String[] f = resolution.split(":", -1); return f.length > i ? f[i] : ""; }
     private int renderMin() { try { return Integer.parseInt(renderField(1)); } catch (NumberFormatException e) { return 720; } }
     private int[] renderOriginal() { int[] s = size(renderField(2)); return s != null ? s : new int[] {1920, 1080}; }
@@ -398,7 +403,9 @@ final class Profile {
         int oh = renderOriginal()[1];
         List<String> l = new ArrayList<>();
         boolean orig = false;
-        for (String w : SIZES) {
+        List<String> sizes = new ArrayList<>(java.util.Arrays.asList(SIZES));
+        if (windowTable()) { int[] t = renderCap(); String top = t[0] + "x" + t[1]; if (!sizes.contains(top) && t[1] > size(sizes.get(0))[1]) sizes.add(0, top); }
+        for (String w : sizes) {
             int[] s = size(w);
             if (s[1] < renderMin()) continue;
             if (!orig && s[1] <= oh) { l.add("original"); orig = true; }
@@ -433,6 +440,7 @@ final class Profile {
      * unset quality Performance
      */
     Render renderSetting(String window, int pct, int quality) {
+        if (wtQuality()) { Render d = wtDefault(); return wtNormal(window == null || window.isEmpty() ? d.out : window, pct < 0 ? d.pct : pct, quality != 0); }   // (quality rows: wtNormal; unset: wtDefault)
         List<String> outs = java.util.Arrays.asList(renderOutputs());
         String o = window == null ? "" : window;
         int[] orig = renderOriginal(), s = size(o);
@@ -442,8 +450,301 @@ final class Profile {
         else if (!outs.contains(o)) o = outs.contains(this.window) ? this.window : "1920x1080";
         int p = RENDER_PCT_DEFAULT;
         for (int k : RENDER_PCTS) if (k == pct) p = pct;
-        boolean q = quality < 0 ? docked && pct < 0 : quality == 1;
+        boolean q = quality < 0 ? (docked || (windowTable() && o.equals("original"))) && pct < 0 : quality == 1;   // (a window_table game without a stored value: Original, Quality, as the game starts)
         return new Render(o, p, q);
+    }
+
+    /**
+     * A window_table game's display line (loader.c window_table_apply): the display's 16:9 area, landscape, the width rounded down to a multiple of 32 and at most the row's top
+     * entry, the height width * 9 / 16 (3392x1908 on a 3392x2400 panel). Null when the display is too small for a 16:9 area of 640x360
+     */
+    String windowDisplay(int w, int h) {
+        int lw = Math.max(w, h), lh = Math.min(w, h), t = renderCap()[0];
+        long fit = Math.min((long) lw, (long) lh * 16 / 9);
+        int dw = (int) Math.min(fit, t) / 32 * 32;
+        return dw < 640 ? null : "DM_WINDOW_DISPLAY=" + dw + "x" + dw * 9 / 16;
+    }
+
+    // ---- A window_table game with quality rows (build.gradle windowTableOf: "…:wt:<res heights>:<idx=num/den[@slot],…>:<handheld own WxH>:<handheld crop WxH>:<d>:<DLSS lower div>
+    // [:<slot=idx,…[%pct]>;…]"; the host's window_table.h wtab_*, whose checks these mirror one for one; LauncherJvmTest.wtQuality and t_window_table.c hold the same
+    // vectors). Resolution = the DLSS output T is the primary row. Upscaling quality is a slot (WT_SLOTS: the render in percent of T, one per render_upscale entry: Native 100,
+    // Quality 75, Balanced 67, Performance 50, Ultra performance 40), offered where the slot's quality row or one of its render-factor candidates is valid for T (wtPick);
+    // Graphics quality Performance = handheld, whose own ratio fixes the Upscaling quality. The quality is stored as its slot; a stored render_cfg percentage reads as a slot
+    // (wtSlotIndex: 59 as 67, 33 as 40) and is rewritten only when the player picks ----
+
+    /** Whether the window_table row has quality rows */
+    boolean wtQuality() { return windowTable() && !renderField(8).isEmpty(); }
+    private int display16x9H;   // the display's 16:9 height (windowDisplay's), 0 unknown: no display-matched Resolution
+    /** Sets the display the lists are made for (the launcher's window; the host takes the same from DM_WINDOW_DISPLAY) */
+    void wtDisplay(int w, int h) { String d = windowDisplay(w, h); display16x9H = d == null ? 0 : Integer.parseInt(d.substring(d.indexOf('x') + 1)); }
+    /** The Upscaling quality slots, best first: the render in percent of T, one per R.array.render_upscale entry */
+    static final int[] WT_SLOTS = {100, 75, 67, 50, 40};
+    /** The slot of Resolution Original (the game's own sizes and its own docked index 7, the Balanced row) */
+    static final int WT_ORIGINAL = 67;
+    /** The slots the Upscaling quality rows list (Game settings, the in-game panel) */
+    int[] wtSlots() { return WT_SLOTS.clone(); }
+    /** A stored quality's slot position, -1 none: 59 (render_cfg's Balanced, no slot here) reads as 67, 33 (render_cfg's Ultra performance) as 40 */
+    static int wtSlotIndex(int pct) {
+        int p = pct == 59 ? 67 : pct == 33 ? 40 : pct;
+        for (int i = 0; i < WT_SLOTS.length; i++) if (WT_SLOTS[i] == p) return i;
+        return -1;
+    }
+    private boolean devFsr3 = true;   // the Upscaler filter (wtDevice); unset: every row
+    /**
+     * Sets the Upscaler the lists are made for (Prefs.render): a render-factor row above 67 % (Native, Quality) is offered only with FSR 3.1 as the Upscaler, on every device
+     * whatever its RAM. These rows give the temporal upscaler more input pixels to reduce FSR 3.1's shimmer and ghosting at thin moving edges, and they were checked on a
+     * device with FSR 3.1 only; with the other upscalers they are not tested, so they are not offered there. Balanced and below are offered with every upscaler
+     */
+    void wtDevice(boolean fsr3) { devFsr3 = fsr3; }
+    /** The quality rows: {docked index, num, den, slot (0 none)} */
+    private int[][] wtQs() {
+        String[] f = renderField(9).split(",");
+        int[][] q = new int[f.length][];
+        for (int i = 0; i < f.length; i++) {
+            String s = f[i]; int e = s.indexOf('='), d = s.indexOf('/'), a = s.indexOf('@');
+            q[i] = new int[] {Integer.parseInt(s.substring(0, e)), Integer.parseInt(s.substring(e + 1, d)), Integer.parseInt(s.substring(d + 1, a < 0 ? s.length() : a)),
+                              a < 0 ? 0 : Integer.parseInt(s.substring(a + 1))};
+        }
+        return q;
+    }
+    /** The render-factor slots: {slot, pct, docked index…} (game.tsv r<slot>=<idx>,…[%<pct>]) */
+    private int[][] wtFrs() {
+        String f = renderField(14);
+        if (f.isEmpty()) return new int[0][];
+        String[] t = f.split(";"); int[][] r = new int[t.length][];
+        for (int i = 0; i < t.length; i++) {
+            int e = t[i].indexOf('='), pc = t[i].indexOf('%'), slot = Integer.parseInt(t[i].substring(0, e));
+            String[] ix = t[i].substring(e + 1, pc < 0 ? t[i].length() : pc).split(",");
+            r[i] = new int[2 + ix.length]; r[i][0] = slot; r[i][1] = pc < 0 ? slot : Integer.parseInt(t[i].substring(pc + 1));
+            for (int j = 0; j < ix.length; j++) r[i][2 + j] = Integer.parseInt(ix[j]);
+        }
+        return r;
+    }
+    private int wtLowerDiv() { try { return Integer.parseInt(renderField(13)); } catch (NumberFormatException e) { return 0; } }
+    /** The row position of the handheld family's ratio (the handheld own DLSS output over its crop entry), -1 none */
+    private int wtHandheld() {
+        int[] o = size(renderField(10)), c = size(renderField(11)); int[][] q = wtQs();
+        for (int i = 0; o != null && c != null && i < q.length; i++) if ((long) o[0] * q[i][2] == (long) c[0] * q[i][1] && (long) o[1] * q[i][2] == (long) c[1] * q[i][1]) return i;
+        return -1;
+    }
+    /** T's width for a height: 16:9 with even sides from 640x360, else 0 (window_table.h wtab_tw) */
+    static int wtTw(int th) { return th >= 360 && th % 9 == 0 && th % 2 == 0 && (th * 16 / 9) % 2 == 0 ? th * 16 / 9 : 0; }
+    /** The Resolution heights: the row's, and the display-matched one (half the display's 16:9 height) when it is a T, ascending */
+    int[] wtHeights() {
+        java.util.TreeSet<Integer> s = new java.util.TreeSet<>();
+        for (String h : renderField(8).split("/")) s.add(Integer.parseInt(h));
+        if (renderField(12).equals("d") && display16x9H % 2 == 0 && wtTw(display16x9H / 2) > 0) s.add(display16x9H / 2);
+        int[] a = new int[s.size()]; int i = 0; for (int h : s) a[i++] = h; return a;
+    }
+    /** The crop {w, h} for T (height th) with row position qi, console or handheld, null when any check fails (window_table.h wtab_sr_crop) */
+    int[] wtCrop(int th, int qi, boolean console) {
+        int[][] q = wtQs();
+        if (qi < 0 || qi >= q.length) return null;
+        return wtIdxCrop(th, q[qi][0], q[qi][1], q[qi][2], console);
+    }
+    /**
+     * The crop {w, h} for T (height th) with docked index idx at ratio num / den, null when any check fails (window_table.h wtab_idx_crop): whole, at most the top entry, even
+     * sides, the render cut (crop / 3 above 640x360), the game's ceil gives T back, the NDSR rule (index 7 an exact half, else T below the crop), docked the DLSS range at DRS
+     * levels 0..4
+     */
+    private int[] wtIdxCrop(int th, int idx, int num, int den, boolean console) {
+        int tw = wtTw(th); int[] top = renderCap();
+        if (tw == 0 || num <= 0 || den <= 0) return null;
+        if (((long) tw * den) % num != 0 || ((long) th * den) % num != 0) return null;
+        int w = (int) ((long) tw * den / num), h = (int) ((long) th * den / num);
+        if (w > top[0] || h > top[1]) return null;
+        if (w % 2 != 0 || h % 2 != 0) return null;   // even crop sides (wtab_sr_crop WTAB_SR_ODD)
+        if (w / 3 <= 640 || h / 3 <= 360) return null;
+        if (((long) w * num + den - 1) / den != tw || ((long) h * num + den - 1) / den != th) return null;
+        if (console && idx == 7 ? (tw * 2 != w || th * 2 != h) : (tw >= w || th >= h)) return null;
+        int ld = wtLowerDiv();
+        if (console && ld > 0) for (int l = 0; l < 5; l++) {
+            int rw = levelRender(w, l), rh = levelRender(h, l);
+            if (rw < (tw + ld - 1) / ld || rh < (th + ld - 1) / ld || rw > tw || rh > th) return null;
+        }
+        return new int[] {w, h};
+    }
+    /** The game's docked render at DRS level 0..4 (docked_sr.h dsr_level_render) */
+    private static int levelRender(int crop, int level) {
+        double[] f = {1.3333333730697632, 1.2666666507720947, 1.1666666269302368, 1.0666667222976685, 1.0};
+        return (int) (crop * (1.0 / 3.0) * 0.75 * f[level] + 0.5);
+    }
+
+    // The render factor (docked_sr.h dsr_factor_pick, game.py wt_factor_pick: the same arithmetic in all three, every product its own statement in double or float as written)
+    /** The game's NDSR ratio by docked index (docked_sr.h dsr_num / dsr_den) */
+    static final int[] WT_NUM = {10, 8, 8, 8, 6, 7, 6, 6, 5, 4}, WT_DEN = {12, 10, 11, 12, 10, 12, 11, 12, 11, 12};
+    private static final double[] WT_LF = {1.3333333730697632, 1.2666666507720947, 1.1666666269302368, 1.0666667222976685, 1.0};
+    private static long c4(long n) { return n >= 0 ? (n + 3) / 4 * 4 : -((-n) / 4 * 4); }
+    /** {smallest, largest} render side for crop side c at factor f, DRS level lv, over the 9 models (trunc, round, ceil, then up to a multiple of 4; double and two float orders) */
+    static long[] wtLevelSizes(int c, float f, int lv) {
+        double F = WT_LF[lv];
+        double a = (double) c * (double) f; a = a * 0.75; double x0 = a * F;
+        float b = (float) ((double) c * (double) f); b = (float) ((double) b * 0.75); double x1 = (double) (float) ((double) b * F);
+        float k = (float) ((double) f * 0.75); k = (float) ((double) k * F); double x2 = (double) (float) ((double) c * (double) k);
+        double[] x = {x0, x1, x2}; long lo = 0, hi = 0;
+        for (int i = 0; i < 3; i++) {
+            long[] g = {(long) Math.floor(x[i]), (long) Math.floor(x[i] + 0.5), (long) Math.ceil(x[i])};
+            for (int j = 0; j < 3; j++) { long v = c4(g[j]); if (i == 0 && j == 0) lo = hi = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+        }
+        return new long[] {lo, hi};
+    }
+    /**
+     * The factor for a crop cw x ch and T tw x th at pct % (docked_sr.h dsr_factor_pick): the largest W (a multiple of 4, at most T x pct / 100) with a level-0 size every
+     * model gives, the factor centred in its band, the best margin first; every level inside the DLSS range [ceil(T / ld), T]. {f bits, W, H}, null when none
+     */
+    static int[] wtFactor(int cw, int ch, int tw, int th, int pct, int ld) {
+        if (cw <= 0 || ch <= 0 || tw <= 0 || th <= 0 || pct <= 0 || pct > 100) return null;
+        double k0 = (double) cw * 0.75; k0 = k0 * WT_LF[0];
+        double asp = (double) ch / (double) cw;
+        long lw = ld > 0 ? (tw + ld - 1) / ld : 0, lh = ld > 0 ? (th + ld - 1) / ld : 0;
+        for (double m : new double[] {1.0, 0.5, 0.25}) {
+            long w0 = 4 * (((long) tw * pct) / 400);
+            for (long W = w0; W > w0 - 20; W -= 4) {
+                double wlo = (double) W - 3.0; wlo = wlo + m; double whi = (double) W - m;
+                double t = whi * asp; t = t + 3.0;
+                long hs = 4 * (long) (th / 4), hc = c4((long) Math.ceil(t));
+                if (hc < hs) hs = hc;
+                double u = wlo * asp; long hstop = (long) u - 4;
+                double lo = 0, hi = 0; long hf = -1;
+                for (long H = hs; H > hstop; H -= 4) {
+                    double a = (double) H - 3.0; a = a + m; a = a / asp; double b = (double) H - m; b = b / asp;
+                    lo = wlo > a ? wlo : a; hi = whi < b ? whi : b;
+                    if (lo <= hi) { hf = H; break; }
+                }
+                if (hf < 0) continue;
+                double mid = lo + hi; mid = mid / 2; mid = mid / k0;
+                float f = (float) mid;
+                long[] a0 = wtLevelSizes(cw, f, 0), b0 = wtLevelSizes(ch, f, 0);
+                if (a0[0] != W || a0[1] != W || b0[0] != hf || b0[1] != hf) continue;
+                boolean ok = true;
+                for (int l = 0; l < 5 && ok; l++) { long[] a = wtLevelSizes(cw, f, l), b = wtLevelSizes(ch, f, l); if (a[1] > tw || b[1] > th || a[0] < lw || b[0] < lh) ok = false; }
+                if (ok) return new int[] {Float.floatToRawIntBits(f), (int) W, (int) hf};
+            }
+        }
+        return null;
+    }
+    /**
+     * A render-factor candidate at T, console (window_table.h wtab_factor_crop): pct 51..100, the index's crop (T / its ratio) valid at the game's own factor (the refused
+     * factor's fallback) and not the top entry, and a factor pick. {cw, ch, f bits, W, H of level 0}, null when not
+     */
+    int[] wtFactorCrop(int idx, int pct, int th) {
+        if (pct < 51 || pct > 100 || idx < 0 || idx >= WT_NUM.length) return null;
+        int[] c = wtIdxCrop(th, idx, WT_NUM[idx], WT_DEN[idx], true), top = renderCap();
+        if (c == null || c[0] >= top[0] || c[1] >= top[1]) return null;
+        int[] f = wtFactor(c[0], c[1], wtTw(th), th, pct, wtLowerDiv());
+        return f == null ? null : new int[] {c[0], c[1], f[0], f[1], f[2]};
+    }
+    /**
+     * The pick for a slot at T, console (window_table.h wtab_slot_pick, the same order): 1. the slot's own quality row unless its crop is the top entry; 2. the
+     * slot's render-factor candidates in order (one above 67 % only where the device filter, wtDevice, allows it); 3. the own row at the top crop. {docked index, crop w, crop h,
+     * pct (0: the own row at the game's factor), f bits, level 0 W, H}, null when the slot has nothing valid at T
+     */
+    int[] wtPick(int th, int slot) {
+        int[][] q = wtQs(); int[] top = renderCap(), own = null; int oi = -1;
+        for (int i = 0; i < q.length; i++) if (q[i][3] == slot) { oi = i; break; }
+        if (oi >= 0) own = wtCrop(th, oi, true);
+        if (own != null && own[0] < top[0] && own[1] < top[1]) return new int[] {q[oi][0], own[0], own[1], 0, 0, 0, 0};
+        for (int[] r : wtFrs()) if (r[0] == slot) for (int j = 2; j < r.length; j++) {
+            int[] c = wtFactorCrop(r[j], r[1], th);
+            if (c == null || (r[1] > 67 && !devFsr3)) continue;
+            return new int[] {r[j], c[0], c[1], r[1], c[2], c[3], c[4]};
+        }
+        return own != null ? new int[] {q[oi][0], own[0], own[1], 0, 0, 0, 0} : null;
+    }
+    /** The Upscaling quality choices valid for T at height th (console), as slots, best first; the handheld family's only one in handheld */
+    int[] wtPcts(int th, boolean console) {
+        List<Integer> l = new ArrayList<>();
+        if (!console) { int h = wtHandheld(); if (h >= 0 && wtSlotIndex(wtQs()[h][3]) >= 0) l.add(wtQs()[h][3]); }
+        else for (int s : WT_SLOTS) if (wtPick(th, s) != null) l.add(s);
+        int[] a = new int[l.size()]; for (int i = 0; i < a.length; i++) a[i] = l.get(i); return a;
+    }
+    private int wtOwnH(boolean console) { return console ? renderOriginal()[1] : size(renderField(10))[1]; }
+    /** The Resolution choices of a family, largest first: every height with a valid quality (handheld: valid at its own ratio), Original before the first height at or below the family's own */
+    String[] wtOutputs(boolean console) {
+        int[] hs = wtHeights(); List<String> l = new ArrayList<>(); boolean orig = false; int oh = wtOwnH(console);
+        for (int i = hs.length - 1; i >= 0; i--) {
+            if (wtPcts(hs[i], console).length == 0 || (!console && wtCrop(hs[i], wtHandheld(), false) == null)) continue;
+            if (!orig && hs[i] <= oh) { l.add("original"); orig = true; }
+            l.add(wtTw(hs[i]) + "x" + hs[i]);
+        }
+        if (!orig) l.add("original");
+        return l.toArray(new String[0]);
+    }
+    /**
+     * A stored setting made valid (the read path, so a stale pair never reaches the start): an unknown Resolution takes the nearest lower one of the family's list (the
+     * lowest when none is lower; Original counts as the family's own height); then the quality: Original keeps the game's own (WT_ORIGINAL); else the stored quality when
+     * valid for T, otherwise the nearest valid slot, the higher quality first (a hidden Native or Quality reads as Balanced where that is valid). Handheld keeps the stored
+     * quality as its slot (Graphics quality Quality brings it back) but uses its own
+     */
+    Render wtNormal(String out, int pct, boolean console) {
+        List<String> outs = java.util.Arrays.asList(wtOutputs(console));
+        String o = out;
+        if (!outs.contains(o)) {
+            int[] s = size(o); int want = s == null ? wtOwnH(console) : s[1];
+            String best = null; int bh = -1, low = Integer.MAX_VALUE; String lowest = null;
+            for (String c : outs) { int h = c.equals("original") ? wtOwnH(console) : size(c)[1]; if (h <= want && h > bh) { bh = h; best = c; } if (h < low) { low = h; lowest = c; } }
+            o = best != null ? best : lowest;
+        }
+        int p = pct;
+        if (console) {
+            int[] ok = o.equals("original") ? new int[] {WT_ORIGINAL} : wtPcts(size(o)[1], true);
+            int pos = wtSlotIndex(pct); boolean in = false; for (int k : ok) in |= k == pct;
+            if (!in) {
+                p = ok.length > 0 ? ok[0] : WT_ORIGINAL;
+                int from = pos < 0 ? wtSlotIndex(WT_ORIGINAL) : pos;
+                search:
+                for (int d = 0; d < WT_SLOTS.length; d++) for (int sgn : new int[] {-1, 1}) { int at = from + sgn * d; for (int k : ok) if (at >= 0 && wtSlotIndex(k) == at) { p = k; break search; } }
+            }
+        } else { int i = wtSlotIndex(p); p = i < 0 ? WT_ORIGINAL : WT_SLOTS[i]; }
+        return new Render(o, p, console);
+    }
+    /** The one-time reset of an older stored setting (a Game resolution value stored before the quality rows): Original, the game's own quality, Quality, the game's own start */
+    Render wtReset() { return new Render("original", WT_ORIGINAL, true); }
+    /**
+     * The default when the game has no Resolution and no Upscaling quality of its own (a fresh install, or both unset): 1080p, Performance, Quality graphics (console), on
+     * every device and display. A stored choice is never replaced by it (Prefs.render; renderSetting fills only the unset part)
+     */
+    Render wtDefault() { return new Render(WT_DEFAULT_OUT, WT_DEFAULT_PCT, true); }
+    static final String WT_DEFAULT_OUT = "1920x1080";
+    static final int WT_DEFAULT_PCT = 50;
+    /** The pick of a console setting, null for Original or none */
+    private int[] wtPickOf(Render r) {
+        int i = wtSlotIndex(r.pct);
+        return r.out.equals("original") || i < 0 || size(r.out) == null ? null : wtPick(size(r.out)[1], WT_SLOTS[i]);
+    }
+    /** The heavy rule: the crop is the top entry's width (3840) */
+    boolean wtHeavy(Render r) {
+        if (r.out.equals("original")) return false;
+        int[] k = r.quality ? wtPickOf(r) : null, c = r.quality ? (k == null ? null : new int[] {k[1], k[2]}) : wtCrop(size(r.out)[1], wtHandheld(), false);
+        return c != null && c[0] >= renderCap()[0];
+    }
+    /** A Resolution choice's label for the current setting: Original as render_res_original (handheld: the family's own height as render_res_height), "%dp", heavyFmt around a 3840 crop at the quality it gets */
+    String wtOutLabel(String out, Render cur, String heightFmt, String originalFmt, String heavyFmt) {
+        if (out.equals("original")) return cur.quality ? String.format(Locale.ROOT, originalFmt, renderOriginal()[1]) : String.format(Locale.ROOT, heightFmt, wtOwnH(false));
+        String l = String.format(Locale.ROOT, heightFmt, size(out)[1]);
+        return wtHeavy(wtNormal(out, cur.pct, cur.quality)) ? String.format(Locale.ROOT, heavyFmt, l) : l;
+    }
+    /**
+     * An Upscaling quality choice's label at the current Resolution: names[its slot position]; a slot whose render-factor row asks another percent says it (Native at 95 %:
+     * "Quality 95 %", names[1]); heavyFmt around a 3840 crop
+     */
+    String wtPctLabel(int pct, Render cur, String[] names, String heavyFmt) {
+        int i = wtSlotIndex(pct); String n = i >= 0 && i < names.length ? names[i] : pct + " %";
+        if (i >= 0) for (int[] r : wtFrs()) if (r[0] == WT_SLOTS[i] && r[1] != r[0]) n = (r[0] == 100 && names.length > 1 ? names[1] : n) + " " + r[1] + " %";
+        return wtHeavy(new Render(cur.out, pct, cur.quality)) ? String.format(Locale.ROOT, heavyFmt, n) : n;
+    }
+    /**
+     * The host's lines: DM_WINDOW_SIZE (T or original), DM_GFX_QUALITY, DM_OPMODE, and docked the picked index (DM_DOCKED_SR_IDX; Original the game's own 7) with
+     * DM_DOCKED_RENDER_PCT for a render-factor pick (loader.c window_table_sr)
+     */
+    List<String> wtEnv(Render r) {
+        List<String> l = new ArrayList<>(List.of("DM_WINDOW_SIZE=" + r.out, "DM_GFX_QUALITY=" + (r.quality ? "quality" : "performance"), "DM_OPMODE=" + (r.quality ? 1 : 0)));
+        if (r.quality) {
+            int[] k = wtPickOf(r);
+            l.add("DM_DOCKED_SR_IDX=" + (k == null ? 7 : k[0]));
+            if (k != null && k[3] > 0) l.add("DM_DOCKED_RENDER_PCT=" + k[3]);
+        }
+        return l;
     }
 
     /** The host's lines for a setting: DM_WINDOW_SIZE, DM_RENDER_PCT and DM_GFX_QUALITY (hle_render.c; the loader picks the render target pool from the first two) */
@@ -501,6 +802,7 @@ final class Profile {
      * (hle_render.c pend_set). In Game settings (running null, no game runs; before: the setting stored before the pick): the pick needs another pool size than the stored one
      */
     boolean renderRestartNote(Render pick, Render running, Render before, boolean lowRam) {
+        if (wtQuality()) return running != null && !pick.equals(running);   // start-only: any change while the game runs applies at the next start
         if (renderTiers().length == 0) return false;   // no rt_pool row: no pool to change
         if (running != null) { int[] cap = renderPoolCap(renderPool(running, lowRam)), rs = renderSize(pick); return rs[0] > cap[0] || rs[1] > cap[1]; }
         return before != null && renderPool(before, lowRam) != renderPool(pick, lowRam);

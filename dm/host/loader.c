@@ -1078,7 +1078,7 @@ static void window_table_apply(module_t *m) {
 
 // The quality rows (window_table.h wtab_sr_*): Resolution = the DLSS output T (DM_WINDOW_SIZE; unset or original: the game's own sizes, nothing written), Upscaling quality = the
 // docked ratio index (DM_DOCKED_SR_IDX, unset 7; docked_sr_apply writes it), the crop = T / ratio into the started family's entry (console: Quality, handheld: Performance, whose
-// own ratio fixes the row). Any pair a check refuses is one [RED] [res] line, the game's own sizes and no index
+// own ratio fixes the row). The launcher offers only pairs every check passes (Profile.wtCrop); any other pair is one [RED] [res] line, the game's own sizes and no index
 static const char *rf_words(module_t *m, uint32_t **wp);
 static void window_table_sr(module_t *m, const wtab_row_t *w) {
     int console = dm_opmode() != 0;
