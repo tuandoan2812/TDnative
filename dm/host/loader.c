@@ -932,6 +932,7 @@ static int render_cfg_row(const char *build) {
     for (int i = 0; i < DM_GAME_NRENDER_CFG; i++) if (rows[i].build[0] && !strcmp(rows[i].build, build)) return 1;
     return 0;
 }
+static int wtab_takes_size(const char *build);
 static void window_apply(module_t *m) {
     if (strcmp(m->name, "main") || m->nro || render_cfg_row(m->build_id)) return;
     const char *e = getenv("DM_WINDOW_SIZE");
@@ -942,6 +943,7 @@ static void window_apply(module_t *m) {
         unsigned a, b; char x;
         if (own) return;
         if (sscanf(e, "%ux%u%c", &a, &b, &x) != 2 || !a || !b) { LOG("[RED] DM_WINDOW_SIZE=%s: must be <width>x<height> or original; the size stays the game's", e); return; }
+        if (wtab_takes_size(m->build_id)) return;   // the window table's Resolution (window_table_apply logs it)
         if (!levels_apply(m, a, b)) LOG("[RED] DM_WINDOW_SIZE=%s: the profile has no window_fn or res_levels row for main build %s; the window stays the game's", e, m->build_id);
         return;
     }
@@ -963,6 +965,142 @@ static void window_apply(module_t *m) {
     for (int i = 0; i < 2; i++) *(uint32_t *)(m->base + fn[i]) = 0x52800000u | (v[i] << 5);   // movz w0,#v (the old cut's bytes: 1920 = 00f08052, 1080 = 00878052)
     LOG("window: %ux%u (%s; main+%#llx / +%#llx; the game's own %ux%u, the pack's %ux%u)", w, h, own ? "the game's own" : "DM_WINDOW_SIZE",
         (unsigned long long)fn[0], (unsigned long long)fn[1], rows[r].w, rows[r].h, was[0], was[1]);
+}
+
+// The window-size table (profile key window_table, window_table.h; README.md window_table): the display's 16:9 size (DM_WINDOW_DISPLAY, from the launcher) is written into the
+// table entries the game starts with, so its own resize path (targets, nvnWindowSetCrop, UI) runs at that crop and the spatial NDSR pass ends at the display's size; with a
+// DLSS lever, the ratio call answers the DLSS index with the Resolution setting over the crop (DM_WINDOW_SIZE; Original: the family's own DLSS output). The family is the
+// Graphics quality (DM_GFX_QUALITY: quality = console + Boost, performance = handheld + Normal; hle_oe.c takes the operation mode from it, and the performance mode follows).
+// DM_WINDOW_TABLE=0 turns it all off (=1 on; unset: the row's default). Every check runs before any write; a failure is one [RED] [res] line and the game's own sizes
+#include "window_table.h"
+#ifndef DM_GAME_WINDOW_TABLE
+#define DM_GAME_WINDOW_TABLE {{"", 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0}}, 0, {0}, 0, 0, {{0, 0, 0, {0}}}}}
+#define DM_GAME_NWINDOW_TABLE 0
+#endif
+static int g_wtab_written, g_wtab_lever, g_wtab_on;   // g_wtab_on: this main build matched an enabled row (window_table_apply sets it before it reads the mode)
+#ifndef DM_GAME_DLSS_INPUT_LOWER_DIV
+#define DM_GAME_DLSS_INPUT_LOWER_DIV 0
+#define DM_GAME_DLSS_INPUT_UPPER_DIV 0
+#endif
+static void window_table_sr(module_t *m, const wtab_row_t *w);
+static int wtab_enabled(int def_on) {
+    const char *e = getenv("DM_WINDOW_TABLE");
+    if (!e || !*e) return def_on;
+    if (!strcmp(e, "0") || !strcmp(e, "1")) return *e == '1';
+    static int said; if (!said++) LOG("[RED] [res] DM_WINDOW_TABLE=%s: must be 0 or 1; the profile's default (%s)", e, def_on ? "on" : "off");
+    return def_on;
+}
+// The operation mode a window_table game starts in: 1 console (Quality, the default), 0 handheld (Performance); -1 unless this main build matched a row and the table is on:
+// without a row, with a row for another main build or with the table off, the game's own mode and the in-game panel's live calls (hle_oe.c dm_opmode, gfx_live_refused;
+// hle_render.c; DM_OPMODE still wins)
+int dm_window_table_opmode(void) {
+    const char *e = getenv("DM_GFX_QUALITY");
+    if (g_wtab_on && e && *e && strcmp(e, "quality") && strcmp(e, "performance")) { static int said; if (!said++) LOG("[RED] [res] DM_GFX_QUALITY=%s: must be quality or performance; quality", e); }
+    return wtab_opmode(g_wtab_on, e);
+}
+// 1 when a window_table row for this main build is on: DM_WINDOW_SIZE is its Resolution, not a window_fn or res_levels size (window_apply says nothing then)
+static int wtab_takes_size(const char *build) {
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, build);
+    return r >= 0 && wtab_enabled(rows[r].def_on);
+}
+int dm_window_table_written(void) { return g_wtab_written; }   // 1 when this run's crop entries were written (hle_render.c: the in-game panel's line)
+int dm_window_lever(void) { return g_wtab_lever; }             // 1 when the DLSS lever is written (vka_draw.c: the game's own NDSR network is not run at these sizes)
+static void window_table_apply(module_t *m) {
+    static const wtab_row_t rows[] = DM_GAME_WINDOW_TABLE;
+    if (strcmp(m->name, "main") || m->nro || !DM_GAME_NWINDOW_TABLE) return;
+    int r = wtab_row_of(rows, DM_GAME_NWINDOW_TABLE, m->build_id);
+    if (r < 0) { LOG("[RED] [res] window table: the profile's row is for main build %s, not %s: the game's own sizes", rows[0].build, m->build_id); return; }
+    const wtab_row_t *w = &rows[r];
+    if (!wtab_enabled(w->def_on)) { LOG("[res] window table: off (DM_WINDOW_TABLE): the game's own sizes"); return; }
+    g_wtab_on = 1;   // before the first dm_opmode() of the table (below, window_table_sr): the Graphics quality's mode and the start-only calls follow only this
+    if (!getenv("DM_OPMODE") && dm_opmode() != dm_window_table_opmode())
+        LOG("[RED] [res] window table: the operation mode (%d) was read before main was loaded: the Graphics quality's mode (%d) does not apply", dm_opmode(), dm_window_table_opmode());
+    if (w->nq) { window_table_sr(m, w); return; }
+    int q = dm_opmode() != 0;   // (DM_OPMODE wins over the Graphics quality, as in hle_oe.c: the family and its label follow the mode the game runs in)
+    unsigned ow = q ? w->oqw : w->opw, oh = q ? w->oqh : w->oph, tw = w->w[w->top], th = w->h[w->top], dw = 0, dh = 0, rw = 0, rh = 0;
+    const char *de = getenv("DM_WINDOW_DISPLAY"), *re = getenv("DM_WINDOW_SIZE");
+    int d = wtab_display(de, tw, th, &dw, &dh);
+    if (d < 0) {
+        LOG("[RED] [res] window table: DM_WINDOW_DISPLAY=%s: %s: the game's own sizes", de ? de : "(unset)",
+            d == -1 ? "the launcher sends the display's 16:9 size" : d == -2 ? "must be <w>x<h>, w a multiple of 32, h = w * 9 / 16" : "larger than the game's largest window");
+        return;
+    }
+    int rs = wtab_resolution(re, ow, oh, tw, th, &rw, &rh);
+    if (rs < 0) { LOG("[RED] [res] window table: DM_WINDOW_SIZE=%s: must be original or a 16:9 size from 640x360 to %ux%u: Original (%ux%u)", re, tw, th, ow, oh); rw = ow; rh = oh; rs = 1; }
+    if (w->off < m->ro_off || w->off + 8ull * w->n > m->data_off || (w->off & 3)) {
+        LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes", (unsigned long long)w->off); return; }
+    uint32_t *t = (uint32_t *)(m->base + w->off);
+    for (unsigned i = 0; i < w->n; i++) if (t[2 * i] != w->w[i] || t[2 * i + 1] != w->h[i]) {
+        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
+        return;
+    }
+    uint32_t lw[8] = {0};
+    int lever = w->dfn != 0;
+    if (lever) {
+        uint64_t at = w->dfn + WTAB_SPLIT;
+        if (at + 4 > m->text_end || w->dpad + 28 > m->text_end) {
+            LOG("[RED] [res] window table: the DLSS lever at main+%#llx / +%#llx is outside main's text: the game's own sizes", (unsigned long long)at, (unsigned long long)w->dpad); return; }
+        const uint32_t *pw = (const uint32_t *)(m->base + at), *pp = (const uint32_t *)(m->base + w->dpad);
+        int zero = 1; for (int i = 0; i < 7; i++) zero &= !pp[i];
+        if (*pw != WTAB_LSR || !zero) {
+            LOG("[RED] [res] window table: the DLSS lever's words: main+%#llx is %08x (not lsr x8, x0, #32: %08x), main+%#llx padding %s: the game's own sizes",
+                (unsigned long long)at, *pw, WTAB_LSR, (unsigned long long)w->dpad, zero ? "zero" : "not zero");
+            return;
+        }
+    }
+    wtab_plan_t p;
+    int e = wtab_plan(w, dw, dh, rw, rh, lever, &p);
+    if (e == WTAB_OK && lever && !wtab_lever_words(w->dfn, w->dpad, w->di1, w->di2, p.num, p.den, lw)) e = WTAB_E_RATIO;
+    if (e != WTAB_OK) { LOG("[RED] [res] window table: display %ux%u, Resolution %ux%u: %s: the game's own sizes", dw, dh, rw, rh, wtab_why(e)); return; }
+    t[2 * w->kq] = p.cw; t[2 * w->kq + 1] = p.ch; t[2 * w->kp] = p.cw; t[2 * w->kp + 1] = p.ch;
+    if (lever) {   // the padding first, then the branch into it
+        for (int i = 0; i < 7; i++) ((uint32_t *)(m->base + w->dpad))[i] = lw[1 + i];
+        *(uint32_t *)(m->base + w->dfn + WTAB_SPLIT) = lw[0];
+        __builtin___clear_cache((char *)m->base + w->dpad, (char *)m->base + w->dpad + 28);
+        __builtin___clear_cache((char *)m->base + w->dfn + WTAB_SPLIT, (char *)m->base + w->dfn + WTAB_SPLIT + 4);
+    }
+    g_wtab_written = 1; g_wtab_lever = lever;
+    LOG("[res] window table: %s, display %ux%u, crop %ux%u written into entries %u and %u (main+%#llx; the game's own %ux%u and %ux%u)%s", q ? "Quality (console, Boost)" : "Performance (handheld, Normal)",
+        dw, dh, p.cw, p.ch, w->kq, w->kp, (unsigned long long)w->off, w->w[w->kq], w->h[w->kq], w->w[w->kp], w->h[w->kp],
+        p.raised ? "; the Resolution is larger than the display: the crop is the Resolution and the present scales it down" : "");
+    if (lever) LOG("[res] window table: DLSS output %ux%u (%s): ratio indices %u and %u answer %u/%u at main+%#llx, through main+%#llx (the game's own ratio for every other index); the render keeps the game's "
+                   "own factor of the DLSS output (the DLSS and FSR lines show it)", p.rw, p.rh, rs == 1 ? "Resolution Original, the game's own" : "DM_WINDOW_SIZE", w->di1, w->di2, p.num, p.den,
+                   (unsigned long long)(w->dfn + WTAB_SPLIT), (unsigned long long)w->dpad);
+    else LOG("[res] window table: no DLSS lever in the profile: the DLSS output is the crop times the game's own ratio");
+}
+
+// The quality rows (window_table.h wtab_sr_*): Resolution = the DLSS output T (DM_WINDOW_SIZE; unset or original: the game's own sizes, nothing written), the crop = T / the
+// ratio of the row the start takes, written into the started family's entry: console (Quality) the row of the game's own docked index 7, handheld (Performance) the row of the
+// family's own ratio. The other rows and the render-factor slots are checked and kept for the launcher; nothing here writes a docked index or a render factor. Any other pair is
+// one [RED] [res] line and the game's own sizes
+static void window_table_sr(module_t *m, const wtab_row_t *w) {
+    int console = dm_opmode() != 0;
+    const char *re = getenv("DM_WINDOW_SIZE"), *de = getenv("DM_WINDOW_DISPLAY");
+    unsigned tw = w->w[w->top], th = w->h[w->top], rw = 0, rh = 0, dw = 0, dh = 0, cw = 0, ch = 0;
+    if (wtab_display(de, tw, th, &dw, &dh) < 0) dw = dh = 0;   // no display-matched T without it
+    int rs = wtab_resolution(re, console ? w->oqw : w->opw, console ? w->oqh : w->oph, tw, th, &rw, &rh);
+    if (rs == 1) { LOG("[res] window table: Resolution Original: the game's own sizes (%s), nothing written", console ? "console, Quality" : "handheld, Performance"); return; }
+    int qi = console ? wtab_q_of_idx(w, DSR_GAME_IDX) : wtab_q_handheld(w);
+    int e = rs < 0 ? WTAB_SR_FORM : wtab_sr_offered(w, qi, console, dw, dh, rw, rh, DM_GAME_DLSS_INPUT_LOWER_DIV, &cw, &ch);
+    if (e != WTAB_SR_OK) { LOG("[RED] [res] window table: Resolution %s, %s: %s: the game's own sizes", re, console ? "console, docked index 7" : "handheld", wtab_sr_why(e)); return; }
+    if (w->off < m->ro_off || w->off + 8ull * w->n > m->data_off || (w->off & 3)) {
+        LOG("[RED] [res] window table: main+%#llx is outside main's read-only data: the game's own sizes", (unsigned long long)w->off); return; }
+    uint32_t *t = (uint32_t *)(m->base + w->off);
+    for (unsigned i = 0; i < w->n; i++) if (t[2 * i] != w->w[i] || t[2 * i + 1] != w->h[i]) {
+        LOG("[RED] [res] window table: entry %u at main+%#llx is %ux%u, not the profile's %ux%u: the game's own sizes", i, (unsigned long long)w->off, t[2 * i], t[2 * i + 1], w->w[i], w->h[i]);
+        return;
+    }
+    if (console && (w->q[qi].num != dsr_num(w->q[qi].idx) || w->q[qi].den != dsr_den(w->q[qi].idx))) {
+        LOG("[RED] [res] window table: quality row idx %u is %u/%u, the game's index answers %u/%u: the game's own sizes", w->q[qi].idx, w->q[qi].num, w->q[qi].den, dsr_num(w->q[qi].idx), dsr_den(w->q[qi].idx));
+        return;
+    }
+    unsigned k = console ? w->kq : w->kp;
+    t[2 * k] = cw; t[2 * k + 1] = ch;
+    g_wtab_written = 1;
+    LOG("[res] window table: %s, Resolution %ux%u (temporal) at ratio %u/%u (%s) -> crop %ux%u written into entry %u (main+%#llx; the game's own %ux%u)%s%s",
+        console ? "console (Quality graphics)" : "handheld (Performance graphics)", rw, rh, w->q[qi].num, w->q[qi].den, console ? "docked index 7, the game's own" : "the handheld family's own",
+        cw, ch, k, (unsigned long long)w->off, w->w[k], w->h[k], (cw & 1) || (ch & 1) ? "; an odd side: untested" : "", rh == wtab_disp_th(dw, dh) ? "; display-matched" : "");
 }
 
 // The render target pool (profile key rt_pool, rt_pool.h): a game that makes its render target pool from one movz in its text gets the size the setting the run starts with
@@ -1197,7 +1335,7 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        free(raw); install_key_page(m); window_apply(m); window_table_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
         dm_bcat_prepare_local_gifts(m);
 #endif
@@ -1211,7 +1349,7 @@ static void map_image(module_t *m, const char *dir) {
     m->size = (sz + 0x3FFF) & ~0x3FFFull;
     m->base = module_mmap(m->name, m->size, m->nro);   // the module arena (see above)
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+    memcpy(m->base, raw, sz); free(raw); install_key_page(m); window_apply(m); window_table_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
     dm_bcat_prepare_local_gifts(m);
 #endif

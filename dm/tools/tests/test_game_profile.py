@@ -184,6 +184,102 @@ class RenderCfg(unittest.TestCase):   # render_cfg + render_quality (hle_render.
             self.assertIn(f': render_cfg and {k} are two levers for one setting: keep one', out, k)
 
 
+WT = ('window_table\t0123456789abcdef0123456789abcdef\t0x14eab3c\t2560x1440,3840x2160,3072x1728,2560x1440,1920x1080,1536x864,1280x720\ttop=1\tquality=2:1536x864'
+      '\tperformance=4:1280x720\tdlss=0xfbb4b0:7,3:0xfb8e84\tdefault=on\n')
+
+
+class WindowTable(unittest.TestCase):   # window_table (loader.c window_table_apply, window_table.h): the row, its checks and the keys it excludes; lines only with a row
+    def macros(self, rows):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, ID).mkdir()
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'WINDOW_TABLE' in ln]
+
+    def test_row(self):
+        self.assertEqual(self.macros(WT), ['#define DM_GAME_WINDOW_TABLE {{"0123456789abcdef0123456789abcdef", 0x14eab3c, 7, {2560, 3840, 3072, 2560, 1920, 1536, 1280, 0}, '
+                                           '{1440, 2160, 1728, 1440, 1080, 864, 720, 0}, 1, 2, 4, 1536, 864, 1280, 720, 0xfbb4b0, 7, 3, 0xfb8e84, 1}}', '#define DM_GAME_NWINDOW_TABLE 1'])
+        # no DLSS lever, off by default
+        self.assertIn('1280, 720, 0xfbb4b0, 7, 7, 0xfb8e84, 1}}', self.macros(WT.replace(':7,3:', ':7:'))[0])   # one index
+        self.assertIn('1280, 720, 0, 0, 0, 0, 0}}', self.macros(WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '').replace('default=on', 'default=off'))[0])
+
+    def test_none(self):
+        self.assertEqual(self.macros(''), [])   # every other game's header is unchanged
+
+    def test_shipped(self):   # no in-tree profile has the row yet: every shipped game's header is unchanged
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
+            self.assertEqual(game.load(p.parent.name).values('window_table'), [], p.parent.name)
+
+    def test_slot_rows(self):   # the slot form: q<idx>=<num>/<den>@<slot>, r<slot>=<idx>,…[%<pct>] (window_table.h fr, wtab_slot_pick)
+        base = WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,864,1080,1440,1800\tq7=6/12@67\tq3=8/12@50\tq0=10/12@40'
+                          '\tr100=7,3\tr75=7,3\tr67=3\tdisp=on')
+        rng = 'dlss_input_range\t4\t1\n'
+        self.assertIn('1280, 720, 0, 0, 0, 0, 1, 3, {{7, 6, 12, 67}, {3, 8, 12, 50}, {0, 10, 12, 40}}, 5, {720, 864, 1080, 1440, 1800}, 1, '
+                      '3, {{100, 100, 2, {7, 3, 0, 0}}, {75, 75, 2, {7, 3, 0, 0}}, {67, 67, 1, {3, 0, 0, 0}}}}}', self.macros(base + rng)[0])
+        self.assertIn('{{100, 95, 2, {7, 3, 0, 0}}', self.macros(base.replace('r100=7,3', 'r100=7,3%95') + rng)[0])   # Native at 95 % (labelled Quality 95 %)
+        self.assertIn('{{7, 6, 12, 67}, {0, 10, 12, 40}}, 2, {720, 1080}, 0}}',
+                      self.macros(WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,1080\tq7=6/12@67\tq0=10/12@40'))[0])   # slots without r tokens
+        for bad in (base.replace('q3=8/12@50', 'q3=8/12'),             # the slot form: every q row names its slot
+                    base.replace('q3=8/12@50', 'q3=8/12@67'),          # two rows, one slot
+                    base.replace('q3=8/12@50', 'q3=8/12@0'),           # slot 1..100
+                    base.replace('r67=3', 'r67=3\tr67=7'),             # two r tokens, one slot (a repeated key)
+                    base.replace('r75=7,3', 'r75=7,7'),                # a repeated index
+                    base.replace('r75=7,3', 'r75=7,3%50'),             # pct 51..100
+                    base.replace('r75=7,3', 'r75=7,3%101'),
+                    base.replace('r75=7,3', 'r75=7,3,0,1,2'),          # up to 4 indices
+                    base.replace('r75=7,3', 'r75=a'),
+                    base.replace('q0=10/12@40', 'q0=10/12@40!'),       # no data-only suffix
+                    base.replace('\tr100=7,3', '\tr100=7,3\tr90=7\tr80=7'),   # up to 4 r tokens
+                    WT.replace('\tdefault=on', '\tr100=7\tdefault=on'),   # r tokens need quality rows
+                    base.replace('\tdisp=on', '\txx=1\tdisp=on')):   # an unknown token
+            rc, out = header(bad + rng)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn('window_table', out, bad)
+        # a candidate the loader would admit whose index at the game's 1/3 is no valid row (no fallback): idx 4 (6/10) at 1080p, crop 3200x1800, has a pick, but at 1/3
+        # its DRS level 4 render (800) is below the DLSS range of lower divisor 2 (960)
+        rc, out = header(base.replace('r75=7,3', 'r75=4') + 'dlss_input_range\t2\t1\n')
+        self.assertNotEqual(rc, 0)
+        self.assertIn('no valid row at the game', out)
+
+    def test_quality_rows(self):
+        rows = WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,864,1080\tq7=6/12\tq0=10/12\tdisp=on')
+        self.assertIn('1280, 720, 0, 0, 0, 0, 1, 2, {{7, 6, 12}, {0, 10, 12}}, 3, {720, 864, 1080}, 1}}', self.macros(rows)[0])
+        for bad in (rows.replace('\tres=720,864,1080', ''), rows.replace('res=720,864,1080', 'res=1080,720'), rows.replace('res=720', 'res=721'),
+                    rows.replace('q0=10/12', 'q0=12/10'), rows.replace('disp=on', 'disp=maybe'), rows.replace('\tdefault=on', '\tdlss=0xfbb4b0:7,3:0xfb8e84\tdefault=on')):
+            rc, out = header(bad)
+            self.assertNotEqual(rc, 0, bad)
+            self.assertIn('window_table', out, bad)
+
+    def test_rejected_rows(self):
+        bad = [WT.replace('0x14eab3c', '0x14eab3d'),                        # not a multiple of 4
+               WT.replace('top=1', 'top=2'),                                # the same entry as quality
+               WT.replace('top=1', 'top=0'),                                # not the largest
+               WT.replace('quality=2:1536x864', 'quality=2:1536x860'),     # not 16:9
+               WT.replace('3072x1728', '3072x1720'),                       # an entry not 16:9
+               WT.replace('default=on', 'default=yes'),
+               WT.replace('\tdefault=on', ''),
+               WT.replace('dlss=0xfbb4b0:7,3:0xfb8e84', 'dlss=0xfbb4b0:7'),          # no padding
+               WT.replace(':7,3:', ':7,32:'),                               # an index above 31
+               WT.replace(':0xfb8e84', ':0xfb8e86'),
+               WT.replace('top=1', 'top=9'),
+               WT + WT,
+               WT.replace('0123456789abcdef', 'xyz', 1)]
+        for rows in bad:
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('window_table', out, rows)
+
+    def test_excluded_keys(self):
+        for k, row in (('graphics_scale', 'graphics_scale\t1920x1080\t0\thandheld\n'), ('window_fn', 'window_fn\t0123456789abcdef0123456789abcdef\t0x10\t0x20\t1920x1080\n'),
+                       ('res_levels', 'res_levels\t0123456789abcdef0123456789abcdef\t0x10\t4\t0x40:4\n'), ('render_cfg', RC + RQ)):
+            rc, out = header(WT + row)
+            self.assertNotEqual(rc, 0, k)
+            self.assertIn('are two levers for one setting: keep one', out, k)
+
+
 RP = 'rt_pool\t0123456789abcdef0123456789abcdef\tmain\t0x646f88\t52a7e009\t1008\t1536=1920x1080\t2048=2560x1440\tout_h=1440\n'
 LR = 'low_ram_place_part_mb\t256\n'
 

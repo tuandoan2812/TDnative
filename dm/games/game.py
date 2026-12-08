@@ -182,6 +182,67 @@ def fg_rows(g):
     return L
 
 
+# ---- The render factor of a window_table row's r tokens (dm/host/docked_sr.h dsr_factor_pick, window_table.h wtab_factor_crop): the same arithmetic in both, so a
+# candidate game.py admits is one the host takes ----
+WT_NUM = [10, 8, 8, 8, 6, 7, 6, 6, 5, 4]; WT_DEN = [12, 10, 11, 12, 10, 12, 11, 12, 11, 12]   # the game's NDSR ratios by docked index (docked_sr.h dsr_num / dsr_den)
+WT_LF = [1.3333333730697632, 1.2666666507720947, 1.1666666269302368, 1.0666667222976685, 1.0]   # the DRS level scales (main+0x14ed08c)
+def _f32(x):
+    import struct
+    return struct.unpack('<f', struct.pack('<f', x))[0]
+def _c4(n): return -(-n // 4) * 4
+def wt_level_sizes(c, f, lv):
+    import math
+    x = (c * f * 0.75 * WT_LF[lv], _f32(_f32(_f32(c * f) * 0.75) * WT_LF[lv]), _f32(c * _f32(_f32(f * 0.75) * WT_LF[lv])))
+    v = [_c4(g(y)) for y in x for g in (math.floor, lambda z: math.floor(z + 0.5), math.ceil)]
+    return min(v), max(v)
+def wt_factor_pick(cw, ch, tw, th, pct, ld):
+    import math
+    k0 = cw * 0.75 * WT_LF[0]; asp = ch / cw; lw, lh = (-(-tw // ld), -(-th // ld)) if ld > 0 else (0, 0)
+    for m in (1.0, 0.5, 0.25):
+        w0 = 4 * (tw * pct // 400)
+        for W in range(w0, w0 - 20, -4):
+            wlo, whi = W - 3 + m, W - m; best = None
+            for H in range(min(4 * (th // 4), _c4(math.ceil(whi * asp + 3))), int(wlo * asp) - 4, -4):
+                lo, hi = max(wlo, (H - 3 + m) / asp), min(whi, (H - m) / asp)
+                if lo <= hi: best = (H, lo, hi); break
+            if not best: continue
+            H, lo, hi = best; f = _f32(((lo + hi) / 2) / k0)
+            if wt_level_sizes(cw, f, 0) != (W, W) or wt_level_sizes(ch, f, 0) != (H, H): continue
+            if all(wt_level_sizes(cw, f, l)[1] <= tw and wt_level_sizes(ch, f, l)[1] <= th and wt_level_sizes(cw, f, l)[0] >= lw and wt_level_sizes(ch, f, l)[0] >= lh for l in range(5)):
+                return f, W, H
+    return None
+def wt_idx_crop(idx, tw, th, top_w, top_h, ld, n=0, d=0):   # window_table.h wtab_idx_crop, console, at the game's ratio (or n / d): the crop or None
+    n, d = (n, d) if n else (WT_NUM[idx], WT_DEN[idx])
+    if (tw * d) % n or (th * d) % n: return None
+    w, h = tw * d // n, th * d // n
+    if w > top_w or h > top_h or w % 2 or h % 2 or w // 3 <= 640 or h // 3 <= 360: return None
+    if -(-w * n // d) != tw or -(-h * n // d) != th: return None
+    if (idx == 7 and (2 * tw != w or 2 * th != h)) or (idx != 7 and (tw >= w or th >= h)): return None
+    for l in range(5):
+        rw, rh = int(w * (1.0 / 3.0) * 0.75 * WT_LF[l] + 0.5), int(h * (1.0 / 3.0) * 0.75 * WT_LF[l] + 0.5)
+        if ld > 0 and (rw < -(-tw // ld) or rh < -(-th // ld) or rw > tw or rh > th): return None
+    return w, h
+def wt_factor_check(g, top_w, top_h, heights, frows, ld, own):   # own: {slot: (idx, num, den)} of the offered q rows
+    """Every r token's candidate at every res height: where its factor would be admitted (a non-top crop with a pick), the same index at the game's 1/3 is a valid row (the refused
+    factor's fallback). Only the candidate a start takes is checked: the first in order whose crop is not the top entry and that has a pick. The display-matched height is
+    not known here; the loader and the launcher admit a candidate only with that fallback (wtab_factor_crop), so no height is listed"""
+    for slot, m in frows:
+        pct = int(m[2]) if m[2] else slot
+        for th in heights:   # the candidates in order, as the launcher walks them: the first with a non-top crop and a pick is the one a start takes
+            tw = th * 16 // 9
+            if slot in own:   # the slot's own row first, unless its crop is the top entry
+                c = wt_idx_crop(own[slot][0], tw, th, top_w, top_h, ld, own[slot][1], own[slot][2])
+                if c and (c[0] < top_w and c[1] < top_h): continue
+            for idx in (int(x) for x in m[1].split(',')):
+                n, d = WT_NUM[idx], WT_DEN[idx]
+                if (tw * d) % n or (th * d) % n: continue
+                w, h = tw * d // n, th * d // n
+                if w >= top_w or h >= top_h or not wt_factor_pick(w, h, tw, th, pct, ld): continue
+                if not wt_idx_crop(idx, tw, th, top_w, top_h, ld):
+                    sys.exit(f'{g.id}: window_table: r{slot}: docked index {idx} at {th}p takes the render factor but is no valid row at the game\'s own factor (no fallback)')
+                break
+
+
 def header(g):
     """game_profile.h of a profile: one profile's constants, or with the key programs (a multi-program application packed as one game: Super Mario 3D All-Stars) a table of its programs' profiles"""
     return header_multi([(0, g)] + [(int(n), load(i)) for n, i in g.pairs('programs')]) if g.get('programs', '') else header_one(g)
@@ -462,6 +523,74 @@ def header_one(g):
             sys.exit(f'{g.id}: render_cfg needs one render_quality row: quality=<boost|normal>:<level 0-3> performance=<boost|normal>:<level 0-3>: {qr}')
         rq = [int(m[0][1] == 'boost'), int(m[0][2]), int(m[1][1] == 'boost'), int(m[1][2])]
     elif g.get('render_quality', ''): sys.exit(f'{g.id}: render_quality needs a render_cfg row')
+    # A window-size table the loader rewrites (loader.c window_table_apply, dm/host/window_table.h; README.md window_table): one row per main build, <main build ID> <table offset>
+    # <the game's own WxH per entry, comma-separated (2-8)> top=<entry> quality=<entry>:<WxH> performance=<entry>:<WxH> [dlss=<function offset>:<ratio index>[,<ratio index>]:<padding offset>] default=<on|off>
+    # (the largest window, never written; each family's start entry and its own DLSS output; the DLSS lever: the indices answered with the Resolution, 7 words of padding for
+    # its branch; on without DM_WINDOW_TABLE). Lines only with a row
+    wtl = []
+    if g.get('window_table', ''):
+        szre = r'(\d{1,5})x(\d{1,5})'
+        rows_w = g.values('window_table')
+        if len(rows_w) != 1: sys.exit(f'{g.id}: one window_table row (the main build the table is in): {rows_w}')
+        r = rows_w[0]
+        kv = dict(x.split('=', 1) for x in r[3:] if '=' in x)
+        ents = [re.fullmatch(szre, e) for e in r[2].split(',')] if len(r) >= 3 else []
+        fam = {k: re.fullmatch(r'(\d)' + ':' + szre, kv.get(k, '')) for k in ('quality', 'performance')}
+        dl = re.fullmatch(r'(0x[0-9a-fA-F]+):(\d{1,2})(?:,(\d{1,2}))?:(0x[0-9a-fA-F]+)', kv['dlss']) if 'dlss' in kv else None
+        qre = r'q(\d)'; qkeys = [k for k in kv if re.fullmatch(qre, k)]
+        qrows = [(int(k[1]), re.fullmatch(r'(\d{1,2})/(\d{1,2})(?:@(\d{1,3}))?', kv[k])) for k in qkeys]
+        rkeys = [k for k in kv if re.fullmatch(r'r\d{1,3}', k)]
+        frows = [(int(k[1:]), re.fullmatch(r'(\d(?:,\d){0,3})(?:%(\d{1,3}))?', kv[k])) for k in rkeys]
+        resm = re.fullmatch(r'\d{3,4}(?:,\d{3,4}){0,7}', kv.get('res', '')) if qrows else None
+        keys_ok = sorted(k for k in kv if k not in ('dlss', 'disp', 'res') and k not in qkeys and k not in rkeys) == ['default', 'performance', 'quality', 'top'] and all(x.count('=') == 1 for x in r[3:]) \
+            and len(kv) == sum('=' in x for x in r[3:])   # no key twice
+        if len(r) < 7 or not re.fullmatch(r'[0-9a-f]{32}', r[0]) or not re.fullmatch(r'0x[0-9a-fA-F]+', r[1]) or not keys_ok or not all(ents) or not 2 <= len(ents) <= 8 \
+                or not kv['top'].isdigit() or not all(fam.values()) or kv['default'] not in ('on', 'off') or ('dlss' in kv and not dl) or not all(m for _, m in qrows) \
+                or kv.get('disp', 'off') not in ('on', 'off') or len(qrows) > 8 or (qrows and 'dlss' in kv) or ('disp' in kv and not qrows) or (qrows and not resm) or ('res' in kv and not qrows) \
+                or not all(m for _, m in frows) or len(frows) > 4 or (frows and not qrows):
+            sys.exit(f"{g.id}: window_table takes <main build ID (32 hex)> <table offset> <WxH per entry, comma-separated (2-8)> top=<entry> quality=<entry>:<WxH> performance=<entry>:<WxH>"
+                     f" [dlss=<function offset>:<ratio index>[,<ratio index>]:<padding offset>] or res=<DLSS output heights, ascending, comma-separated (1-8)> with up to 8 q<docked index>=<num>/<den>[@<slot>]"
+                     f" [disp=<on|off>] and up to 4 r<slot>=<docked index>[,<docked index>…(up to 4)][%<render percent>]"
+                     f" default=<on|off>: {r}")
+        n = len(ents); ws = [int(e[1]) for e in ents]; hs = [int(e[2]) for e in ents]
+        top, kq, kp = int(kv['top']), int(fam['quality'][1]), int(fam['performance'][1])
+        if int(r[1], 16) % 4: sys.exit(f'{g.id}: window_table: the table offset must be a multiple of 4: {r[1]}')
+        if not (top < n and kq < n and kp < n) or len({top, kq, kp}) != 3: sys.exit(f'{g.id}: window_table: top, quality and performance must be three different entries of the {n}: {r}')
+        if any(not w or not h or w * 9 != h * 16 or w % 2 or h % 2 for w, h in zip(ws, hs)): sys.exit(f'{g.id}: window_table: every entry is a 16:9 size with even sides: {r[2]}')
+        if any(w > ws[top] or h > hs[top] for w, h in zip(ws, hs)): sys.exit(f'{g.id}: window_table: top must be the largest entry: {r[2]}')
+        own = [(int(fam[k][2]), int(fam[k][3])) for k in ('quality', 'performance')]
+        if any(w * 9 != h * 16 or w % 2 or h % 2 or w > ws[top] for w, h in own): sys.exit(f"{g.id}: window_table: each family's DLSS output is a 16:9 size with even sides, at most the top entry: {r}")
+        if dl and (int(dl[2]) > 31 or int(dl[3] or dl[2]) > 31 or int(dl[4], 16) % 4): sys.exit(f'{g.id}: window_table: the ratio indices are 0..31 and the padding offset a multiple of 4: {kv["dlss"]}')
+        for k in ('graphics_scale', 'window_fn', 'res_levels', 'render_cfg'):
+            if g.get(k, ''): sys.exit(f'{g.id}: window_table and {k} are two levers for one setting: keep one')
+        qv, tv, fv = [], [], []
+        slotted = any(m[3] for _, m in qrows) or bool(frows)   # the slot form (Upscaling quality by slot): every q row names its slot
+        if slotted and not all(m[3] for _, m in qrows): sys.exit(f'{g.id}: window_table: with r tokens or a slot, every q row is q<idx>=<num>/<den>@<slot>: {r}')
+        for i, m in qrows:
+            num, den = int(m[1]), int(m[2])
+            if not 0 < num < den: sys.exit(f'{g.id}: window_table: q{i}: a ratio below 1: {kv["q%d" % i]}')
+            if slotted and not 1 <= int(m[3]) <= 100: sys.exit(f'{g.id}: window_table: q{i}: the slot is a render percent 1 to 100: {kv["q%d" % i]}')
+            qv.append(f'{{{i}, {num}, {den}, {int(m[3])}}}' if slotted else f'{{{i}, {num}, {den}}}')
+        qslots = [int(m[3]) for _, m in qrows if m[3]]
+        if len(set(qslots)) != len(qslots): sys.exit(f'{g.id}: window_table: two q rows with one slot: {qslots}')
+        if len({s for s, _ in frows}) != len(frows): sys.exit(f'{g.id}: window_table: two r tokens with one slot')
+        if qrows:
+            tv = [int(x) for x in kv['res'].split(',')]
+            if any(x % 18 for x in tv) or tv != sorted(set(tv)):
+                sys.exit(f'{g.id}: window_table: res: ascending distinct DLSS output heights of 16:9 sizes with even sides (multiples of 18): {kv["res"]}')
+        for slot, m in frows:   # r<slot>=<idx>[,…][%<pct>]: the render factor (docked_sr.h dsr_factor_pick); wherever a candidate is admitted, its index at the game's 1/3 is valid (wtab_factor_crop)
+            idxs = [int(x) for x in m[1].split(',')]; pct = int(m[2]) if m[2] else slot
+            if not 1 <= slot <= 100 or not 51 <= pct <= 100 or len(set(idxs)) != len(idxs):
+                sys.exit(f'{g.id}: window_table: r{slot}: the slot is 1 to 100, the render percent 51 to 100, the docked indices 0-9 without repeats: {kv["r%d" % slot]}')
+            fv.append(f'{{{slot}, {pct}, {len(idxs)}, {{{", ".join(map(str, idxs + [0] * (4 - len(idxs))))}}}}}')
+        if frows: wt_factor_check(g, ws[top], hs[top], tv, frows, int(g.get('dlss_input_range', '0').split()[0]) if g.get('dlss_input_range', '') else 0,
+                                  {int(m[3]): (i, int(m[1]), int(m[2])) for i, m in qrows if m[3]})
+        pad = lambda v: v + [0] * (8 - n)
+        wtl = ['#define DM_GAME_WINDOW_TABLE {{' + q(r[0]) + f', {r[1]}, {n}, {{{", ".join(map(str, pad(ws)))}}}, {{{", ".join(map(str, pad(hs)))}}}, {top}, {kq}, {kp}, '
+               f'{own[0][0]}, {own[0][1]}, {own[1][0]}, {own[1][1]}, {dl[1] if dl else 0}, {dl[2] if dl else 0}, {(dl[3] or dl[2]) if dl else 0}, {dl[4] if dl else 0}, '
+               f'{int(kv["default"] == "on")}' + (f', {len(qv)}, {{{", ".join(qv)}}}, {len(tv)}, {{{", ".join(map(str, tv))}}}, {int(kv.get("disp") == "on")}' if qv else '')
+               + (f', {len(fv)}, {{{", ".join(fv)}}}' if fv else '') + '}}',
+               '#define DM_GAME_NWINDOW_TABLE 1']
     # A render target pool the loader sizes (loader.c rt_pool_apply, dm/host/rt_pool.h; README.md rt_pool): <build ID> <module> <word offset> <the word there, 8 hex: movz w, lsl #16
     # of the game's own MiB << 4> <the game's own MiB> then 1-4 larger sizes, ascending, each <MiB>=<WxH> (render_cfg's max_render while at least that size is written), and
     # optionally out_h=<lines> (an output that tall or taller takes at least the first larger size). Needs a render_cfg row of the same main build (the setting that picks the
@@ -646,6 +775,7 @@ def header_one(g):
          '#define DM_GAME_RT_POOL {' + (', '.join(rtp) or '{"", "", 0, 0, 0, 0, {0}, {0}, {0}, 0}') + '}', f'#define DM_GAME_NRT_POOL {len(rtp)}',
          '#define DM_GAME_RES_LEVELS {' + (', '.join(rlv) or '{"", 0, 0, 0, {{0, 0}}}') + '}', f'#define DM_GAME_NRES_LEVELS {len(rlv)}',
          *fgl,
+         *wtl,
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
          '']
     return '\n'.join(L)
