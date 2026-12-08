@@ -614,6 +614,7 @@
     <string name="game_menu_gpu_driver">GPU driver: %1$s</string>
     <string name="game_menu_system_driver">System</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">預設，%1$d fps</string>
     <string name="game_size_percent">大小 %1$d %%</string>
     <string name="game_button_mapping_applies">按鍵映射：%1$s，下次啟動生效</string>
     <string name="game_whole_frames">此遊戲以整影格執行：%1$d fps 將以 %2$d fps 執行，保持完整遊戲速度。</string>

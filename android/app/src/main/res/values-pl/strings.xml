@@ -624,6 +624,7 @@
     <string name="game_menu_gpu_driver">Sterownik GPU: %1$s</string>
     <string name="game_menu_system_driver">Systemowy</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Domyślne, %1$d fps</string>
     <string name="game_size_percent">Rozmiar %1$d %%</string>
     <string name="game_button_mapping_applies">Mapowanie przycisków: %1$s, zadziała od następnego uruchomienia</string>
     <string name="game_whole_frames">Ta gra porusza się w pełnych klatkach: %1$d fps działa jako %2$d fps, z pełną prędkością gry.</string>

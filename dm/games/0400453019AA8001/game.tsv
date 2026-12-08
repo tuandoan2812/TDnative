@@ -49,6 +49,9 @@ window_scene	2
 # (patches.py OBS rows). Other rates are not offered: the game steps by frames, and each of the 32 readers would have to read a scale. The pair's meaning follows
 # github.com/jmars125/xcx-recomp's notes on the Switch game's 2.0.0 main (recomp/patches-upd.txt)
 fps_vmode	cecd404955035a51747c746cfa652e10	0x1e37da8	0x0	0x1ec9018	0x301
+# The game's own rate in play is 60 (fps_own): with no fps_target here, Default, the game's own and the cap of 60 all give the game the pair it asked for, so the launcher
+# offers them as one choice, Default, 60 fps
+fps_own	60
 
 # ---- Recommended settings (the launcher, Recommend.java; dm/games/README.md recommend) ----
 # Phone's own driver Qualcomm's (driverID 8): an installed Turnip (driverID 18). On 512.800.72 (Adreno 830) the title scene's foreground is black; Turnip Gen8 V39

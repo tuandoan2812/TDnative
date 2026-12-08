@@ -469,6 +469,11 @@ final class Prefs {
     static boolean drsGame(String titleId) { Profile p = Profile.of(titleId); return p != null && p.drs; }
     /** A game whose DLSS runs on the host's GSR2 stand-in (game.tsv dlss_standin): its Upscaler row in Game settings and the in-game panel offers the stand-in's modes, with Motion clarity and Temporal sharpness (GameUpscaler, DlssTune) */
     /** Whether this game's frame limit only paces the presents (game.tsv fps_limit_present): the cap screens add PRESENT_ONLY_NOTE() */
+    /** The rate the game's own frame rate runs at in play (game.tsv fps_own), 0 when the profile does not say. Such a game's own rate, Default (a game without fps_target) and that
+     *  rate's cap are one choice, Default, <fps> fps: the cap of 60 gives back the frame rate the game asked for (fps_vmode), so the three run the same */
+    static int fpsOwn(String titleId) { Profile p = Profile.of(titleId); return p != null ? p.fpsOwn : 0; }
+    /** Whether a cap is fps_own's one choice (Default, the game's own or its rate) */
+    static boolean ownRateCap(String titleId, int v) { int o = fpsOwn(titleId); return o > 0 && (v <= 0 || v == o); }
     static boolean presentOnly(String titleId) { Profile p = Profile.of(titleId); return p != null && p.presentOnly; }
     static String PRESENT_ONLY_NOTE() { return Tx.s(R.string.game_present_only_note); }
     static boolean dlssGame(String titleId) { Profile p = Profile.of(titleId); return p != null && p.dlss; }

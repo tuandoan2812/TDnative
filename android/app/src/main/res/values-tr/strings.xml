@@ -618,6 +618,7 @@
     <string name="game_menu_gpu_driver">GPU sürücüsü: %1$s</string>
     <string name="game_menu_system_driver">Sistem</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Varsayılan, %1$d fps</string>
     <string name="game_size_percent">Boyut %1$d %%</string>
     <string name="game_button_mapping_applies">Düğme eşleme: %1$s, bir sonraki başlangıçta uygulanır</string>
     <string name="game_whole_frames">Bu oyun tam karelerle ilerler: %1$d fps, tam oyun hızında %2$d fps olarak çalışır.</string>

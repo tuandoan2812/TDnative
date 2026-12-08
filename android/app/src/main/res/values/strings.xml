@@ -657,6 +657,7 @@
     <string name="game_menu_gpu_driver">GPU driver: %1$s</string>
     <string name="game_menu_system_driver">System</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Default, %1$d fps</string>
     <string name="game_size_percent">Size %1$d %%</string>
     <string name="game_button_mapping_applies">Button mapping: %1$s, applies at the next start</string>
     <string name="game_whole_frames">This game moves in whole frames: %1$d fps runs at %2$d fps, at full game speed.</string>
