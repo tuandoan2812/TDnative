@@ -25,6 +25,15 @@ static inline int vkp_part(uint64_t mem, uint64_t size, uint64_t a, uint64_t e, 
     *lo = mem + s; *hi = mem + t;
     return 1;
 }
+// The pool's own address asked (nvnMemoryPoolGetBufferAddress) with the address rule on (vka_lowram.h vklr_addr_noplace): 1 = a pool placed by parts that is not wholly
+// placed yet is left as it is (the ask would place all of it), its later buffer and texture asks place their parts. *noted: the pool's flag, set here; *first = 1 on the
+// first such ask of that pool (its one log line)
+static inline int vkp_addr_skip(int on, int lazy, int part, int *noted, int *first) {
+    *first = 0;
+    if (!on || !lazy || !part) return 0;
+    if (!*noted) { *noted = 1; *first = 1; }
+    return 1;
+}
 // Joining parts (vka_mem.c "Joining parts"): the run of placed segments that holds [a, e). segs: n segments sorted by start and disjoint, each starting with its bounds
 // [lo, hi) as two uint64_t, stride bytes apart (vka_mem.c's seg_t). Returns the number of segments from *k0 to *k1 when they hold all of [a, e) end to end (1: one
 // segment holds it, nothing to join), 0 when some byte of it lies in no segment or between two that do not touch

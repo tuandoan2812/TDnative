@@ -281,6 +281,15 @@ class LowRam(unittest.TestCase):
             self.assertNotEqual(rc, 0, rows)
             self.assertIn(msg, out, rows)
 
+    def test_addr_noplace(self):   # on / off only (vka_mem.c mtl_addr_noplace); it counts as a low-RAM key for the device line (vka_tex.c vka_low_ram)
+        self.assertEqual(self.macros('low_ram_addr_noplace\ton\n')[0], '#define DM_GAME_LOW_RAM_ADDR_NOPLACE 1')
+        self.assertEqual(self.macros('low_ram_addr_noplace\toff\n')[0], '#define DM_GAME_LOW_RAM_ADDR_NOPLACE 0')
+        self.assertNotIn('#define DM_GAME_LOW_RAM_ADDR_NOPLACE 0', self.macros(''))   # no key, no line: other games' headers unchanged
+        for rows in ('low_ram_addr_noplace\t1\n', 'low_ram_addr_noplace\tyes\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('low_ram_addr_noplace must be on or off', out, rows)
+
     def test_app_pool(self):   # a 9 GiB app_pool (9216 MiB), as Fire Emblem Fortune's Weave's
         big = TSV.replace('app_pool\t0x100000', 'app_pool\t0x240000000')
         self.assertEqual(self.macros('low_ram_app_pool_mb\t5632\n', big)[-1], '#define DM_GAME_LOW_RAM_APP_POOL_MB 5632')

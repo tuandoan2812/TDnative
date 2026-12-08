@@ -30,6 +30,9 @@
 #ifndef DM_GAME_MEM_FILEBACK
 #define DM_GAME_MEM_FILEBACK 1          // (game.tsv mem_fileback)
 #endif
+#ifndef DM_GAME_LOW_RAM_ADDR_NOPLACE
+#define DM_GAME_LOW_RAM_ADDR_NOPLACE 0  // (game.tsv low_ram_addr_noplace)
+#endif
 #ifndef DM_GAME_POOL_GIVEBACK_ASYNC
 #define DM_GAME_POOL_GIVEBACK_ASYNC 0   // (game.tsv pool_giveback)
 #endif
@@ -926,7 +929,7 @@ int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
 // so a granule no buffer or texture lies in is one the GPU is never sent to. A range given to the GPU across a granule placed earlier and one placed now lies in two
 // segments, and lookups over the whole range would fail there (vka_addr: index buffers, indirect arguments, storage buffers): the segments are joined into one at the
 // replay's next submission (Joining parts, below)
-typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (mtl_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
+typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; int addr_noted; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (mtl_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
 static pool_ent *g_pool; static int g_npool, g_poolcap;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;   // g_lzcv: a placement by mtl_pool_need ended
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
@@ -1063,6 +1066,33 @@ static void join_placed(const pool_ent *p, uintptr_t a, uintptr_t e, const char 
 // themselves, hle_nvn.c), so its ask places the parts and queues no join: Kirby and the Forgotten Land's 1.4 GiB shader-code pool grew one segment to 352 MiB by
 // joins for textures, each join longer than the last (17 to 84 ms of a frame), until one more was past DM_VK_PLACE_JOIN_MB and refused ([RED] … which are not joined).
 // A command that names an address in the range still asks with join (mtl_pool_need), and joins its own range then
+// The pool's own address (nvnMemoryPoolGetBufferAddress) asks for the whole pool. With the address rule (vka_lowram.h vklr_addr_noplace: the profile's low_ram_addr_noplace
+// where the low-RAM keys apply, or DM_VK_ADDR_NOPLACE=1 on any device, =0 never) a pool placed by parts is left as it is for that ask: its buffers, its textures' addresses,
+// linear and buffer textures and the commands that name addresses in it still place the parts they touch (mtl_pool_need, mtl_pool_place), so only granules nothing in the
+// game reaches stay unplaced. A texture heap the game takes the address of then holds placed memory only where it is used. Decided once
+int mtl_addr_noplace(void) {
+    static _Atomic int on = -1;
+    int r = atomic_load(&on);
+    if (r >= 0) return r;
+    int env = VKA_ENV("DM_VK_ADDR_NOPLACE", -1), key = DM_GAME_LOW_RAM_ADDR_NOPLACE;
+    r = vklr_addr_noplace(key, env < 0 && key ? vka_low_ram() : 0, env);
+    int exp = -1;
+    if (atomic_compare_exchange_strong(&on, &exp, r) && r)
+        VLOG("memory pools placed by parts: not placed whole for the pool's own address, only the parts their uses touch (%s)", env >= 0 ? "DM_VK_ADDR_NOPLACE=1" : "the profile's low_ram_addr_noplace on a low-RAM device");
+    return atomic_load(&on);
+}
+// 1 when addr lies in a pool placed by parts that is not wholly placed yet (vka_place.h vkp_addr_skip, the rule on): *first = 1 on that pool's first such ask
+int mtl_pool_by_parts(const void *addr, int *first) {
+    int r = 0, f = 0;
+    if (atomic_load_explicit(&g_nlazy, memory_order_relaxed)) {
+        uintptr_t a = (uintptr_t)addr;
+        pthread_mutex_lock(&g_pmu);
+        for (int i = 0; i < g_npool; i++) if (g_pool[i].mem <= a && a < g_pool[i].mem + g_pool[i].size) { r = vkp_addr_skip(1, g_pool[i].lazy, g_pool[i].part, &g_pool[i].addr_noted, &f); if (r) break; }
+        pthread_mutex_unlock(&g_pmu);
+    }
+    if (first) *first = f;
+    return r;
+}
 static void pool_need(const void *addr, uint64_t len, const char *why, int join);
 void mtl_pool_need(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 1); }
 void mtl_pool_place(const void *addr, uint64_t len, const char *why) { pool_need(addr, len, why, 0); }

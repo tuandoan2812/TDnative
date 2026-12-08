@@ -43,6 +43,14 @@ int main(void) {
     CHECK(vklr_part_mb(0, 256) == 256, "low_ram_place_part_mb where it applies");
     CHECK(vklr_part_mb(32, 0) == 32, "place_part_mb on a device the low-RAM keys do not apply to (Xenoblade Chronicles 3: 32)");
     CHECK(vklr_part_mb(32, 256) == 32, "place_part_mb before low_ram_place_part_mb");
+    // The pool-address rule (vka_mem.c mtl_addr_noplace): DM_VK_ADDR_NOPLACE (-1 unset, 0, 1) first, independent of DM_VK_LOW_RAM; unset, the profile's key where the
+    // low-RAM keys apply. Truth table key x low_ram x env
+    for (int key = 0; key < 2; key++) for (int low = 0; low < 2; low++) {
+        CHECK(vklr_addr_noplace(key, low, 0) == 0, "=0: never (key %d, low-RAM %d)", key, low);
+        CHECK(vklr_addr_noplace(key, low, 1) == 1, "=1: on any device, with or without the key (key %d, low-RAM %d)", key, low);
+        CHECK(vklr_addr_noplace(key, low, -1) == (key && low), "unset: the key on a low-RAM device only (key %d, low-RAM %d)", key, low);
+    }
+    CHECK(vklr_addr_noplace(1, vklr_applies(1, 11265 * MIB, -1), -1) && !vklr_addr_noplace(1, vklr_applies(1, 15433 * MIB, -1), -1), "Xenoblade Chronicles 3's key: on at 11 GiB, off on a 16 GB device");
     if (!fails) printf("t_android_lowram: ok\n");
     return fails != 0;
 }

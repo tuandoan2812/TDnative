@@ -162,6 +162,31 @@ int main(void) {
       CHECK(!vkp_neg_hit(7, a, e, 1, 8, a, e, 1), "another generation: not answered");
       CHECK(!vkp_neg_hit(7, a, e, 1, 7, a, e + 1, 0) && !vkp_neg_hit(7, a, e, 1, 7, a - 1, e, 0), "a range past the record: not answered"); }
 
+    // The pool's own address under the address rule (vka_place.h vkp_addr_skip; hle_nvn.c nvnMemoryPoolGetBufferAddress, vka_mem.c mtl_pool_by_parts): a pool placed
+    // by parts is not placed for it, so nothing is placed until a buffer or texture ask places its part; a pool placed whole (or the rule off) is placed whole by it as
+    // before; the first ask of each pool says so once
+    { const uint64_t G = 16 * MIB, mem = 0x5000000000ull, size = 512 * MIB, small = 24 * MIB; int noted = 0, noted2 = 0, first = 0, firsts = 0;
+      int part = vkp_by_parts(size, 32 * MIB, G), part2 = vkp_by_parts(small, 32 * MIB, G);
+      CHECK(part && !part2, "a 512 MiB pool by parts from 32 MiB, a 24 MiB one whole");
+      g_n = 0;
+      for (int k = 0; k < 3; k++) {   // the game asks for the address three times
+          if (vkp_addr_skip(1, 1, part, &noted, &first)) { firsts += first; continue; }
+          cover(mem, mem + size);
+      }
+      CHECK(g_n == 0 && firsts == 1 && noted, "by parts: 0 bytes placed for the address, one first ask (%d segments, %d firsts)", g_n, firsts);
+      uint64_t lo, hi;
+      CHECK(vkp_part(mem, size, mem + 100 * MIB, mem + 100 * MIB + 4096, G, &lo, &hi) && hi - lo == G, "a buffer in it then places one 16 MiB part");
+      cover(lo, hi);
+      CHECK(g_n == 1 && g_s[0].lo == mem + 96 * MIB && g_s[0].hi == mem + 112 * MIB, "only that part is placed");
+      CHECK(vkp_addr_skip(1, 1, part, &noted, &first) && !first, "the address again after a part: still not placed, no second first");
+      CHECK(!vkp_addr_skip(1, 1, part2, &noted2, &first) && !first && !noted2, "a pool placed whole: placed for its address as before");
+      int n3 = 0, asks = 0;
+      for (int k = 0; k < 2; k++) if (!vkp_addr_skip(1, 1, part2, &n3, &first)) { asks++; cover(0x6000000000ull, 0x6000000000ull + small); }
+      CHECK(asks == 2 && g_n == 2 && g_s[1].hi - g_s[1].lo == small, "a pool placed whole is asked for whole (%d asks, %d segments)", asks, g_n);
+      CHECK(!vkp_addr_skip(0, 1, part, &noted2, &first) && !first, "the rule off: placed whole as before");
+      CHECK(!vkp_addr_skip(1, 0, part, &noted2, &first), "a pool already wholly placed: nothing to skip (the ask finds it placed)");
+      g_n = 0; }
+
     if (fails) { printf("t_android_place: %d FAILED\n", fails); return 1; }
     printf("t_android_place: ok\n");
     return 0;
