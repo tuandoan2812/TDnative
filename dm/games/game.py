@@ -324,6 +324,8 @@ def header_one(g):
     if pcp and not (pcp.isdigit() and int(pcp) <= 100): sys.exit(f'{g.id}: place_coalesce_pct must be a percentage from 0 (joined always) to 100: {pcp}')
     lpp = g.get('low_ram_place_part_mb', '0')   # memory pools of at least this many MiB placed by parts (vka_mem.c part_min; the default elsewhere 1024, DM_VK_PLACE_PART_MB overrides)
     if not lpp.isdigit() or int(lpp) and not 16 <= int(lpp) <= 65536: sys.exit(f'{g.id}: low_ram_place_part_mb must be 0 (not set) or 16 to 65536 MiB: {lpp}')
+    ppm = g.get('place_part_mb', '0')   # Android, any device: memory pools of at least this many MiB placed by parts (vka_mem.c part_min; before low_ram_place_part_mb, DM_VK_PLACE_PART_MB overrides)
+    if not ppm.isdigit() or int(ppm) and not 16 <= int(ppm) <= 65536: sys.exit(f'{g.id}: place_part_mb must be 0 (not set) or 16 to 65536 MiB: {ppm}')
     lic = g.get('low_ram_img_cache_max_mb', '0')   # a ceiling on the texture cache's measured limit, MiB (vka_tex.c img_limit_update; DM_VK_IMG_LIMIT_MB replaces both)
     if not lic.isdigit() or int(lic) and not 512 <= int(lic) <= 65536: sys.exit(f'{g.id}: low_ram_img_cache_max_mb must be 0 (not set) or 512 to 65536 MiB: {lic}')
     lap = g.get('low_ram_app_pool_mb', '0')   # the total GetInfo reports, MiB, below the profile's app_pool, which stays the pool (hle_svc.c reported_total; DM_APP_POOL_MB overrides)
@@ -626,6 +628,7 @@ def header_one(g):
          f'#define DM_GAME_VCONV_RANGE {int(vcr == "on")}',
          f'#define DM_GAME_AV1_DAV1D {int(av1 == "dav1d")}',
          f'#define DM_GAME_PLACE_COALESCE_PCT {int(pcp) if pcp else -1}',
+         *([f'#define DM_GAME_PLACE_PART_MB {int(ppm)}'] if g.get('place_part_mb', '') else []),   # without the key no line (vka_mem.c: 0, not set)
          f'#define DM_GAME_LOW_RAM_PLACE_PART_MB {int(lpp)}', f'#define DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB {int(lic)}', f'#define DM_GAME_LOW_RAM_APP_POOL_MB {int(lap)}',
          f'#define DM_GAME_ROMFS_SUBST {q(rsub)}',
          f'#define DM_GAME_TURNIP_ENV {q(tenv)}',

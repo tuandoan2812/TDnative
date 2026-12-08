@@ -57,6 +57,9 @@
 #ifndef DM_GAME_PLACE_COALESCE_PCT
 #define DM_GAME_PLACE_COALESCE_PCT -1   // (the replay tools: no game profile)
 #endif
+#ifndef DM_GAME_PLACE_PART_MB
+#define DM_GAME_PLACE_PART_MB 0         // (game.tsv place_part_mb; the replay tools: no game profile)
+#endif
 
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
@@ -929,13 +932,14 @@ static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t 
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
 static _Atomic uint64_t g_lzgen = 1;   // bumped when a pool not placed yet comes (mtl_pool_add): mtl_pool_need's per-thread record of ranges with nothing left to place holds while it stands
 static int lazy_on(void) { static int v = -1; if (v < 0) { v = VKA_ENV("DM_VK_PLACE_LAZY", 1) != 0; if (!v) VLOG("DM_VK_PLACE_LAZY=0: every memory pool is placed when it is made"); } return v; }
-// The default is 1024, or the profile's low_ram_place_part_mb on a low-RAM device (vka_lowram.h)
+// The default is the profile's place_part_mb, else its low_ram_place_part_mb on a low-RAM device, else 1024 (vka_lowram.h vklr_part_mb); DM_VK_PLACE_PART_MB replaces it
 static uint64_t part_min(void) {
     static int64_t v = -1;
     if (v < 0) {
-        int lr = vka_low_ram_place_part_mb();
-        v = (int64_t)VKA_ENV("DM_VK_PLACE_PART_MB", lr ? lr : 1024) << 20; if (v < 0) v = 0;
+        int lr = vka_low_ram_place_part_mb(), def = vklr_part_mb(DM_GAME_PLACE_PART_MB, lr);
+        v = (int64_t)VKA_ENV("DM_VK_PLACE_PART_MB", def) << 20; if (v < 0) v = 0;
         if (!v) VLOG("DM_VK_PLACE_PART_MB=0: every memory pool is placed whole");
+        else if (DM_GAME_PLACE_PART_MB > 0 && v == (int64_t)DM_GAME_PLACE_PART_MB << 20) VLOG("memory pools of %d MiB or more are placed by parts (the profile's place_part_mb)", DM_GAME_PLACE_PART_MB);
         else if (lr && v == (int64_t)lr << 20) VLOG("memory pools of %d MiB or more are placed by parts (the profile's low_ram_place_part_mb on a low-RAM device)", lr);
     }
     return (uint64_t)v;

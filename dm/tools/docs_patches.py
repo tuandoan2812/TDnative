@@ -173,6 +173,8 @@ SWITCH_BINDING = [
             "would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game"}),
     ('place_coalesce_pct', '', {'what': 'contiguous placed segments joined from a smaller share of the memory-map limit (or always)', 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
      'why': "a join costs a copy on the replay thread (Kirby's stutters) and saves the give-back and placing again of pools a game remakes on the same storage (Orbitals); the host does not yet tell the two apart"}),
+    ('place_part_mb', '', {'what': 'memory pools placed by parts from a smaller size on every device', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
+     'why': "less placed memory for a game that keeps much of its data in pools placed whole; each part placed costs time on the asking thread, so a size for every game once that cost is measured on the other games"}),
     ('low_ram_place_part_mb', '', {'what': 'memory pools placed by parts from a smaller size on a device of 12 GB or less', 'now': 'game', 'goal': 'host', 'purpose': 'memory',
      'why': "less placed memory where RAM is short; a size for every game once the part size's cost is measured on the other games"}),
     ('low_ram_img_cache_max_mb', '', {'what': "a ceiling on the texture cache's limit on a device of 12 GB or less", 'now': 'game', 'goal': 'game', 'purpose': 'memory',

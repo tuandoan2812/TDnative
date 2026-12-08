@@ -1,6 +1,6 @@
 // A profile's low-RAM keys (dm/gfx/vk_android/vka_lowram.h): they apply only for a profile that sets them and a MemTotal of 12 GiB or less (the texture cache's 12 GB
 // class, vka_texlimit.h), not when MemTotal is unknown; DM_VK_LOW_RAM=0 turns them off and =1 applies them on any device, never for a profile without them; the image
-// cache's ceiling only lowers the measured limit
+// cache's ceiling only lowers the measured limit; the part size takes place_part_mb first, then low_ram_place_part_mb, then 1024
 #include <stdio.h>
 #include "../../gfx/vk_android/vka_lowram.h"
 
@@ -38,6 +38,11 @@ int main(void) {
     in.img_bytes = 900 * MIB; in.ws_bytes = 700 * MIB; in.psi_some10 = 30.0;
     CHECK(vklr_ceiling(vktl_limit(&in, &fix, 1), 1024 * MIB) == 900 * MIB - (900 * MIB - 700 * MIB) / VKTL_PSI_STEP, "pressure gives back an eighth of what is not the working set, under the ceiling");
     CHECK(vklr_ceiling(vktl_limit(&in, &off, 1), 1024 * MIB) == 1024 * MIB, "with the pressure term off the measured rule is upstream's, and the ceiling holds it");
+    // The part size before DM_VK_PLACE_PART_MB (vka_mem.c part_min): the profile's place_part_mb on any device, else low_ram_place_part_mb where it applies, else 1024
+    CHECK(vklr_part_mb(0, 0) == 1024, "neither key: 1024");
+    CHECK(vklr_part_mb(0, 256) == 256, "low_ram_place_part_mb where it applies");
+    CHECK(vklr_part_mb(32, 0) == 32, "place_part_mb on a device the low-RAM keys do not apply to (Xenoblade Chronicles 3: 32)");
+    CHECK(vklr_part_mb(32, 256) == 32, "place_part_mb before low_ram_place_part_mb");
     if (!fails) printf("t_android_lowram: ok\n");
     return fails != 0;
 }

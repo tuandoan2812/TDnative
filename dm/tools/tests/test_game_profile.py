@@ -462,6 +462,26 @@ class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dl
             self.assertIn('dlss_input_range takes', out, rows)
 
 
+class PlacePartMb(unittest.TestCase):   # place_part_mb (vka_mem.c part_min, vka_lowram.h vklr_part_mb): MiB on any device, 0 when unset
+    def test_rows(self):
+        for rows, want in (('', None), ('place_part_mb\t0\n', '0'), ('place_part_mb\t16\n', '16'), ('place_part_mb\t32\n', '32'), ('place_part_mb\t65536\n', '65536'),
+                           ('place_part_mb\t32\nlow_ram_place_part_mb\t256\n', '32')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                h = (Path(d, ID) / 'game.h').read_text()
+                if want is None: self.assertNotIn('DM_GAME_PLACE_PART_MB', h)   # no key, no line (vka_mem.c: 0, not set): other games' headers unchanged
+                else: self.assertIn('#define DM_GAME_PLACE_PART_MB ' + want + '\n', h, rows)
+
+    def test_rejected(self):
+        for rows in ('place_part_mb\t8\n', 'place_part_mb\t70000\n', 'place_part_mb\t-1\n', 'place_part_mb\t0x20\n', 'place_part_mb\t32 MB\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('place_part_mb must be', out, rows)
+
+
 class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:

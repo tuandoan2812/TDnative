@@ -18,6 +18,9 @@ static inline int vklr_applies(int has, uint64_t mem_total, int force) {
     if (force > 0) return 1;
     return mem_total && mem_total <= VKLR_MEM_TOTAL_MAX;
 }
+// The size from which memory pools are placed by parts, MiB, before DM_VK_PLACE_PART_MB (vka_mem.c part_min): the profile's place_part_mb (any device), else its
+// low_ram_place_part_mb where the low-RAM keys apply (low_ram_mb, 0 elsewhere), else 1024. 0 = not set
+static inline int vklr_part_mb(int place_part_mb, int low_ram_mb) { return place_part_mb > 0 ? place_part_mb : low_ram_mb > 0 ? low_ram_mb : 1024; }
 // The image cache's limit under a ceiling (0 = none): the smaller of the two
 static inline uint64_t vklr_ceiling(uint64_t limit, uint64_t ceiling) { return ceiling && limit > ceiling ? ceiling : limit; }
 
