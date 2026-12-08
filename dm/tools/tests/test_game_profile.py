@@ -587,6 +587,25 @@ class PlacePartMb(unittest.TestCase):   # place_part_mb (vka_mem.c part_min, vka
             self.assertIn('place_part_mb must be', out, rows)
 
 
+class XfbGs(unittest.TestCase):   # xfb_gs (vka_tf.c): on or off (the default); no line when unset
+    def test_rows(self):
+        for rows, want in (('', None), ('xfb_gs\ton\n', '1'), ('xfb_gs\toff\n', '0')):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, ID).mkdir()
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                h = (Path(d, ID) / 'game.h').read_text()
+                if want is None: self.assertNotIn('DM_GAME_XFB_GS', h)   # no key, no line (vka_tf.c: off): other games' headers unchanged
+                else: self.assertIn('#define DM_GAME_XFB_GS ' + want + '\n', h, rows)
+
+    def test_rejected(self):
+        for rows in ('xfb_gs\tyes\n', 'xfb_gs\tOn\n', 'xfb_gs\t1\n'):
+            rc, out = header(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('xfb_gs must be', out, rows)
+
+
 class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:
