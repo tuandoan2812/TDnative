@@ -29,6 +29,9 @@ static _Atomic int g_on = -1, g_mult = 2, g_target, g_flow = 75, g_quality, g_st
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 #define FB "Native FG is not available for this game: "   // the fallback's status (vka_fgprof_fallback)
+int vka_fgmv_no_spv(void);   // vka_fgmv.c: Native FG picked, but its shaders are not in this build
+// The status's start when LSFG (or nothing) is in Native FG's place: its shaders are not in this build, or the game has no fg_mv row; NULL otherwise
+static const char *fb_text(void) { return vka_fgmv_no_spv() ? "Native FG is not available: its shaders are not in this build (vka_fgmv_spv.h, made by fgmv/spv.py): " : vka_fgprof_fallback() ? FB : NULL; }
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
 
 static void settings_init(void) {
@@ -380,10 +383,10 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
 // LSFG (vka_fg_frame below: frame generation on, the motion-vector engine not picked)
 static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t, double acquire_wait, double game_wait,
                       int mult, int target, int flow) {
-    int fb = vka_fgprof_fallback();   // Native FG picked for a game without the fg_mv row: LSFG in its place
+    const char *fbt = fb_text(); int fb = fbt != NULL;   // Native FG picked for a game without the fg_mv row, or without its shaders: LSFG in its place
     if (!load()) {
         static int told; const char *dll = getenv("DM_LSFG_DLL");
-        if (fb != told) { told = fb; char b[340]; snprintf(b, sizeof b, "%s%s", FB, !dll || !*dll ? "LSFG's DLL is missing, frame generation off" : "LSFG is unavailable, frame generation off");
+        if (fb != told) { told = fb; char b[340]; snprintf(b, sizeof b, "%s%s", fbt ? fbt : "", !dll || !*dll ? "LSFG's DLL is missing, frame generation off" : "LSFG is unavailable, frame generation off");
                           reason("%s", fb ? b : g_unav); if (fb) VLOG("frame generation: %s", b); }
         vka_fps_fg(-1, 1); return 0;
     }
@@ -648,7 +651,7 @@ static int lsfg_frame(uint64_t serial, const int *crop, double period, uint64_t 
         was_fb = fb; snprintf(last_idle, sizeof last_idle, "%s", idle);
         // The status line (the in-game panel) and the overlay (Overlay.java looks for "not generating (display at "): the cap leaves no generated frame at this refresh
         char why[96]; snprintf(why, sizeof why, "not generating (display at %.0f Hz): no refresh left for a generated frame", rns ? 1e9 / (double)rns : 0.0);
-        { char b[340]; snprintf(b, sizeof b, "%s%s", fb ? FB "using LSFG, " : "", st2 == 1 ? "generating" : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
+        { char b[340]; snprintf(b, sizeof b, "%s%s%s", fb ? fbt : "", fb ? "using LSFG, " : "", st2 == 1 ? "generating" : still ? "on, the picture is still: nothing to generate" : capped ? why : idle); reason("%s", b); }
         { static double last; if (st2 == 2 && still && tnow - last >= 10.0) { last = tnow; VLOG("frame generation: the picture is still (%u identical game frames): not generating until it changes (at most a line in 10 s)", F.still + 1); } }
         static int ncap; if (st2 == 2 && capped && ncap++ < 4) VLOG("frame generation: not generating, the display runs at %.0f Hz: no refresh left for a generated frame (game frame period %.1f ms, measured %.1f ms)",
                                                       rns ? 1e9 / (double)rns : 0.0, period * 1e3, pace_interval() * 1e3);
@@ -909,7 +912,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
 #else
     (void)serial; (void)crop; (void)period; (void)fence; (void)format; (void)gen; (void)game_t; (void)acquire_wait; (void)game_wait; (void)mult; (void)target; (void)flow;
     atomic_store(&g_state, -1);
-    reason("%s", vka_fgprof_fallback() ? FB "LSFG is not in this build (built without NX_LSFG)" : "not in this build (built without NX_LSFG)");
+    const char *fbt = fb_text(); reason(fbt ? "%sLSFG is not in this build (built without NX_LSFG)" : "%snot in this build (built without NX_LSFG)", fbt ? fbt : "");
     vka_fps_fg(-1, 1);
     return 0;
 #endif

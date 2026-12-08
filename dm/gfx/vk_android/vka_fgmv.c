@@ -106,6 +106,8 @@ static void keys_build(fgmv_keys *n, const fgmv_keys *was) {
 }
 VKA_GENSNAP(keys, fgmv_keys, keys_build, vka_env_gen)
 int vka_fgmv_wanted(void) { return keys()->want; }
+// Native FG picked, but this build has not its shaders (made without vka_fgmv_spv.h): vka_framegen.c says so in the status
+int vka_fgmv_no_spv(void) { return keys()->want && !FGMV_SPV; }
 
 // ---------- Objects ----------
 static VkSampler g_near, g_lin;
