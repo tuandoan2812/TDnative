@@ -119,6 +119,12 @@ HLE_FORCE("nvnBootstrapLoader", "the NVN graphics API is replaced wholesale with
 
 #include "nvn_obj.h"
 #include "nvn_acq.h"       // deferred acquire waits (nvnWindowAcquireTexture)
+#if __has_include("game_profile.h")
+#include "game_profile.h"
+#endif
+#ifndef DM_GAME_ACQ_BLOCKING
+#define DM_GAME_ACQ_BLOCKING 0   // (game.tsv acquire_wait)
+#endif
 #include "nvn_capture.h"   // DM_NVN_CAPTURE hooks
 
 // ---------- Device ----------
@@ -2476,6 +2482,22 @@ void nvn_acq_gpu_wait(const sync_t *s, uint64_t *fence, uint64_t *ticket) {
 // The fence an acquire sync waits for. The default: every commit before the acquire, as the Metal layer has it. presented: the last fence reserved when this image was
 // last presented (the commits that drew it); the Vulkan layer (vka_present.c) waits only for that
 __attribute__((weak)) uint64_t mtl_acquire_fence(uint64_t presented) { (void)presented; return mtl_last_fence(); }
+// A blocking acquire (the profile's acquire_wait acquire; DM_NVN_ACQ_BLOCKING=1 / 0 overrides it): the acquire waits for its slot's pacing and the image's previous present
+// before it returns the index, and the acquire sync stands for that present's own rendering fence, as the host had it before #642. The default (acquire_wait sync) is the
+// console's: the wait is the sync's and, on Android, the image comes back once the next present's rendering is done. Xenoblade Chronicles X: Definitive Edition waits only on the
+// GPU (nvnQueueWaitSync), so with the deferred wait its thread paced one acquire later and ran a frame further ahead: without the successor fence it wrote a frame's data while
+// the GPU still read it (single black or bright flat frames while the camera pans, 11 and 13 in two runs of 145 s), and with the fence its replay recording and GPU work no longer overlapped across
+// frames (about 58 fps with the GPU clock held at 832 MHz, about 53 at the default governor). Blocking: 60.0 fps and no such frame (docs/reference/frame-rate.md)
+static int acq_blocking(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("DM_NVN_ACQ_BLOCKING");
+        v = e && *e ? *e == '1' : DM_GAME_ACQ_BLOCKING;
+        if (v) LOG("[nvn] blocking window acquire: the acquire waits for the slot's pacing and the image's previous present, and its sync stands for that present's own fence (%s)",
+                   e && *e ? "DM_NVN_ACQ_BLOCKING=1" : "the profile's acquire_wait acquire");
+    }
+    return v;
+}
 NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsync *s, int *idx) {
     win_t *o = (win_t *)w;
     if (o->offscreen) {   // nothing shows its frames, so nothing holds a texture: free once the commands before this point are done, with no pacing and no present ticket to wait for
@@ -2495,14 +2517,16 @@ NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsyn
     // The slot's release time, its previous present and the fence its sync stands for, taken now: a presentation thread of the game's may present this slot again before the wait runs
     pthread_mutex_lock(&g_acq.mu);
     uint64_t at = *idx < 4 ? o->avail[*idx] : 0, tk = *idx < 4 ? o->ticket[*idx] : 0, pf = *idx < 4 ? o->pfence[*idx] : 0;
+    int blocking = acq_blocking();
 #ifdef __ANDROID__
     // Its own present releases the image. The first present after it contributes
     // its submitted rendering fence, without waiting for that other image's copy.
-    if (*idx < 4 && o->successor_fence[*idx] > pf) pf = o->successor_fence[*idx];
+    // Not with a blocking acquire (acq_blocking): the image comes back after its own present's rendering
+    if (!blocking && *idx < 4 && o->successor_fence[*idx] > pf) pf = o->successor_fence[*idx];
 #endif
     pthread_mutex_unlock(&g_acq.mu);
     uint64_t f = mtl_acquire_fence(pf);   // the swapchain texture becomes available once the graphics layer says (mtl_acquire_fence)
-    if (s) {
+    if (s && !blocking) {
         pthread_mutex_lock(&g_acq.mu);
         uint64_t id = nvn_acq_new_locked(&g_acq, o, at, tk, f);
         if (id) o->acq = id;

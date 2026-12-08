@@ -11,7 +11,7 @@ mode (1920x1080) from a dump folder:
 
 - Title screen, New Game, the avatar creator, the introduction (played by the user through to a save), Continue from a fresh start (gameplay about 45 s after the
   start) and roaming in the first area.
-- 60 fps on the title, in the avatar creator and in the first area on both drivers (in play about 58 since #642, uncapped at 900p: [Frame rate and resolution](#frame-rate-and-resolution)): Turnip Gen8 V39 (Mesa 27.0.0-devel; GPU 17-20 ms a frame) and Qualcomm's
+- 60 fps on the title, in the avatar creator and in the first area on both drivers (in play too with `acquire_wait acquire`, uncapped at 900p: [Frame rate and resolution](#frame-rate-and-resolution)): Turnip Gen8 V39 (Mesa 27.0.0-devel; GPU 17-20 ms a frame) and Qualcomm's
   512.800.72 (GPU about 13 ms). A minute of scripted roaming on Turnip: no `[RED]` line beyond the ADPF session's, no crash, about 3.1 GiB of GPU memory, steady.
 - Not tested: battles, the city, Skells, later areas, a long session, movies (not checked in a log), saving from the menu by script, the add-ons' content, a
   gamepad, 12 GB phones.
@@ -57,11 +57,12 @@ mode (1920x1080) from a dump folder:
   (frame interval 2, 60 fps mode off): the 3 s walk from the save covers 24 m as at 60 (132 m to 107 m from the marker), at 30.1 fps. A plain frame limit ran the game at
   half speed (120 m after the same walk). 45 and other rates are not offered: the game steps by frames and 32 places pick 0.5 or 1.0 (60.0 or 30.0) by the mode; each would
   have to read a scale instead. Tested on Turnip only; battles, events and movies at the cap are not tested.
-- **60 runs at about 58 fps (a documented compromise, `fps_note`):** at 900p with the GPU at 832 MHz the first area runs at 57.8 fps (frame time 17.0-17.2 ms) since
-  #642, against 60.0 before. An acquired window image now comes back once the next present's GPU work is done, as on the console; the game has two images and waits only
-  on its acquire syncs, so it keeps one frame less in flight. With the old fence it ran at 60.0 with no corruption seen in 68 screenshots, but that is the race that drew
-  Xenoblade Chronicles DE flat ([frame-rate.md](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs)).
-  The Frame rate cap's note tells players so, under the row and in its picker, where Default, the game's own and 60 are one choice, Default, 60 fps (`fps_own`).
+- **60 fps holds (`acquire_wait acquire`):** the window acquire waits for its slot itself and its sync stands for the image's own present, as the host had it before
+  #642. The game waits on its acquire syncs only on the GPU, so with the deferred wait it ran a frame further ahead: without the next present's fence it flashed single black
+  or bright flat frames while the camera panned (11 and 13 in two 145 s recordings), and with that fence it ran at about 58 fps with the GPU clock held at 832 MHz and about 53 at the default
+  governor, worse in battles. Blocking: 60.0 fps at the default governor (frame time p50 16.64 ms) and no odd frame in two 145 s recordings of pans, as in the 11-16 build of
+  the first bring-up; a play session with battles held 60 too ([frame-rate.md](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs)).
+  In the Frame rate cap's picker Default, the game's own and 60 are one choice, Default, 60 fps (`fps_own`).
 - **Resolution (Android):** `window_row` writes the handheld frame size (the fourth of six {width, height} rows at main+0x189fd68: 3840x2160, 3072x1728, 2560x1440,
   1920x1080, 1536x864, 1280x720) from Game resolution, at the next start, up to the docked 3840x2160 (`window_row`'s fourth column). The 3D scene renders at half the
   frame on each axis (960x540 in the game's own handheld frame; the upscaler takes it to the frame), so `window_scene 2` names the launcher's choices by the scene: 1080p
@@ -84,4 +85,4 @@ after the start loads it.
 - [The Switch 2's order inside a GOB](../../../docs/reference/nvn-objects.md#the-switch-2s-order-inside-a-gob): the game's device is made with flag `0x10000`, so its textures keep the Tegra X1's order.
 - [MountRom with the program's own index](../../../docs/reference/services.md#mountrom-with-the-programs-own-index).
 - [A frame limit ran a game that counts frames at half speed (Android)](../../../docs/reference/frame-rate.md#a-frame-limit-ran-a-game-that-counts-frames-at-half-speed-android).
-- [The console's acquire fence costs a frame in flight in games that wait only on their acquire syncs](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs): its 60 fps runs at about 58 (`fps_note`).
+- [The console's acquire fence costs a frame in flight in games that wait only on their acquire syncs](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs): fixed for this game by `acquire_wait acquire`.
