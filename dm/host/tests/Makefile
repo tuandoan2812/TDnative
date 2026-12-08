@@ -132,6 +132,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_nvn_levelof
 	$(B)/t_nvn_dlssrange
 	$(B)/t_android_ndsrrect
+	$(B)/t_android_ndsrout
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
 	$(B)/t_android_pworder
@@ -626,6 +627,10 @@ run: $(B)/t_nvn_dlssrange
 $(B)/t_android_ndsrrect: t_android_ndsrrect.c $(VKA)/vka_ndsr_rect.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ndsrrect.c
 run: $(B)/t_android_ndsrrect
+# Which store a replaced NDSR upscaler's SGSR 1 / FSR 1 pass uses for its output: B10G11R11, or with the profile's ndsr_rgba8 and vka_ndsr_rgba8_spv.h an R8G8B8A8_UNORM one (vka_ndsr_out.h; vka_draw.c)
+$(B)/t_android_ndsrout: t_android_ndsrout.c $(VKA)/vka_ndsr_out.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_ndsrout.c
+run: $(B)/t_android_ndsrout
 run: nvn-replay-storage
 .PHONY: nvn-replay-storage
 nvn-replay-storage: $(B)/t_nvn_cmdarena $(B)/t_android_texcontent

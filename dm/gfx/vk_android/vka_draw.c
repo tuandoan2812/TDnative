@@ -3247,11 +3247,29 @@ static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay) {
 // AMD's EASU (and RCAS, DM_VK_NDSR_SHARP) as compute passes from the upscaler's input texture to its output image (vka_ndsr_fsr.h, dm/gfx/vk_android/fsr/): edge-adaptive
 // instead of the stretch's bilinear blit, for a fraction of the emulated network's GPU time. With RCAS the EASU pass writes the replay's own RGBA16F intermediate image of the
 // output's size and RCAS writes the output. The output (B10G11R11) is stored as floats where the format has storage use, else as its packed words through an R32_UINT view
-// (Qualcomm's driver: no B10G11R11 storage). sq: the input holds sqrt(colour) (agl's light upscaler): the passes run on it and the last one squares. kernel: 0 EASU (with RCAS),
+// (Qualcomm's driver: no B10G11R11 storage); an R8G8B8A8_UNORM output (Xenoblade Chronicles 3 - Nintendo Switch 2 Edition's window image) through its storage view, clamped
+// to 0..1 with alpha 1 (the stretch's blit copies the input's alpha), only with the profile's ndsr_rgba8 and vka_ndsr_rgba8_spv.h (vka_ndsr_out.h). sq: the input holds sqrt(colour)
+// (agl's light upscaler): the passes run on it and the last one squares. kernel: 0 EASU (with RCAS),
 // 1 a bilinear sample, 2 the nearest texel. 0 = not done (no push descriptors, another output format, no view): the caller blits or lets the network run.
 // ow x oh: the rectangle of the output written, from 0,0 (ndsr_dst_rect: the whole image unless the profile's ndsr_dst_crop takes the dispatch's output rectangle)
 #include "vka_ndsr_fsr.h"
-enum { NF_EASU, NF_EASU_MID, NF_EASU_PACKED, NF_RCAS, NF_RCAS_PACKED, NF_N };
+#include "vka_ndsr_out.h"
+#ifndef DM_GAME_NDSR_RGBA8
+#define DM_GAME_NDSR_RGBA8 0   // (game.tsv ndsr_rgba8: SGSR 1 / FSR 1 also for an R8G8B8A8_UNORM output; off, the stretch's blit there as before)
+#endif
+// The R8G8B8A8_UNORM stores' SPIR-V: vka_ndsr_rgba8_spv.h, made by fsr/ndsr_rgba8_spv.py and not kept in the tree. Without it (a clean checkout) the key has no effect: ndsr_out_kind
+// refuses an RGBA8 output before any of the arrays is read (only the references below are guarded), one line says so, and the stretch's blit runs as without the key
+#if defined(__has_include) && __has_include("vka_ndsr_rgba8_spv.h")
+#include "vka_ndsr_rgba8_spv.h"
+#define NDSR_RGBA8_SPV 1
+#define NDSR_RGBA8_CODE(n) vka_ndsr_##n##_rgba8   // (n: easu, rcas, sgsr)
+#define NDSR_RGBA8_SIZE(n) sizeof vka_ndsr_##n##_rgba8
+#else
+#define NDSR_RGBA8_SPV 0
+#define NDSR_RGBA8_CODE(n) NULL
+#define NDSR_RGBA8_SIZE(n) 0
+#endif
+enum { NF_EASU, NF_EASU_MID, NF_EASU_PACKED, NF_RCAS, NF_RCAS_PACKED, NF_EASU_RGBA8, NF_RCAS_RGBA8, NF_N };
 static struct { int state; VkDescriptorSetLayout dsl; VkPipelineLayout lay; VkSampler samp; VkPipeline p[NF_N][2][3]; signed char bad[NF_N][2][3];
                 VkImage mid; VkDeviceMemory mem; VkImageView mv; uint32_t mw, mh; } g_nf;
 static void nf_mid_free(void *p) { VkImage *a = p; vk.vkDestroyImageView(V.dev, (VkImageView)(uintptr_t)a[1], NULL); vk.vkDestroyImage(V.dev, a[0], NULL); vk.vkFreeMemory(V.dev, (VkDeviceMemory)(uintptr_t)a[2], NULL); free(p); }
@@ -3274,8 +3292,9 @@ static int nf_ready(void) {
 static VkPipeline nf_pipe(int which, int sq, int kernel) {   // made at first use, by module, input encoding and kernel (specialization constants 0 and 1)
     VkPipeline *out = &g_nf.p[which][sq][kernel];
     if (*out || g_nf.bad[which][sq][kernel]) return *out;
-    static const uint32_t *const code[NF_N] = {vka_ndsr_easu, vka_ndsr_easu_mid, vka_ndsr_easu_packed, vka_ndsr_rcas, vka_ndsr_rcas_packed};
-    static const size_t size[NF_N] = {sizeof vka_ndsr_easu, sizeof vka_ndsr_easu_mid, sizeof vka_ndsr_easu_packed, sizeof vka_ndsr_rcas, sizeof vka_ndsr_rcas_packed};
+    static const uint32_t *const code[NF_N] = {vka_ndsr_easu, vka_ndsr_easu_mid, vka_ndsr_easu_packed, vka_ndsr_rcas, vka_ndsr_rcas_packed, NDSR_RGBA8_CODE(easu), NDSR_RGBA8_CODE(rcas)};
+    static const size_t size[NF_N] = {sizeof vka_ndsr_easu, sizeof vka_ndsr_easu_mid, sizeof vka_ndsr_easu_packed, sizeof vka_ndsr_rcas, sizeof vka_ndsr_rcas_packed, NDSR_RGBA8_SIZE(easu),
+                                      NDSR_RGBA8_SIZE(rcas)};
     VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = size[which], .pCode = code[which]}; VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
     uint32_t sv[2] = {(uint32_t)sq, (uint32_t)kernel}; VkSpecializationMapEntry se[2] = {{0, 0, 4}, {1, 4, 4}};   // (RCAS has no constant 1: an entry for an absent ID is allowed)
@@ -3307,6 +3326,29 @@ static int nf_mid(uint32_t w, uint32_t h) {   // the intermediate image for RCAS
     g_nf.mw = w; g_nf.mh = h; return 1;
 }
 static uint32_t nf_bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+// An R8G8B8A8_UNORM output: whether the device stores to it (asked once); without, the caller blits or lets the network run
+static int nf_rgba8_ok(void) {
+    static int ok = -1;
+    if (ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_R8G8B8A8_UNORM, &fp); ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+                  VLOG("NDSR FSR / SGSR: R8G8B8A8_UNORM %s", ok ? "has storage use here: stored through its storage view, alpha 1" : "has no storage use here: the stretch instead"); }
+    return ok;
+}
+// The store for the output texture's format (vka_ndsr_out.h): B10G11R11, or with the profile's ndsr_rgba8 an R8G8B8A8_UNORM output where vka_ndsr_rgba8_spv.h is built in and the
+// device stores to it, else none (the caller does not replace the pass)
+#if !NDSR_RGBA8_SPV
+// (never inlined or dropped: the string tells a build without the header from one with it, `strings` on the library)
+__attribute__((noinline, used)) static void nf_no_rgba8_spv(void) {
+    VRED_ONCE("NDSR RGBA8 store: the shaders are not in this build (vka_ndsr_rgba8_spv.h, made by dm/gfx/vk_android/fsr/ndsr_rgba8_spv.py): ndsr_rgba8 has no effect");
+}
+#endif
+static int nf_out_kind(VkFormat fb) {
+    int rgba8 = fb == VK_FORMAT_R8G8B8A8_UNORM, why;
+    int k = ndsr_out_kind(fb == VK_FORMAT_B10G11R11_UFLOAT_PACK32, rgba8, DM_GAME_NDSR_RGBA8, NDSR_RGBA8_SPV, rgba8 && DM_GAME_NDSR_RGBA8 && NDSR_RGBA8_SPV && nf_rgba8_ok(), &why);
+#if !NDSR_RGBA8_SPV
+    if (why == NDSR_OUT_WHY_NO_HEADER) nf_no_rgba8_spv();
+#endif
+    return k;
+}
 static void nf_pass(VkPipeline pipe, VkImageView src, VkImageLayout ls, VkImageView dst, VkImageLayout ld, const uint32_t pc[18], uint32_t w, uint32_t h) {
     VkDescriptorImageInfo ii[2] = {{g_nf.samp, src, ls}, {VK_NULL_HANDLE, dst, ld}};
     VkWriteDescriptorSet wr[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[0]},
@@ -3318,18 +3360,20 @@ static void nf_pass(VkPipeline pipe, VkImageView src, VkImageLayout ls, VkImageV
     vk.vkCmdDispatch(g_cb, (w + 7) / 8, (h + 7) / 8, 1);
 }
 static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, int kernel, uint32_t ow, uint32_t oh) {   // fb: the output texture's format (vka_tex_id_vkfmt)
-    if (!nf_ready() || fb != VK_FORMAT_B10G11R11_UFLOAT_PACK32 || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
+    int store = nf_out_kind(fb), r8 = store == NDSR_OUT_RGBA8;
+    if (!nf_ready() || store == NDSR_OUT_NONE || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
     static int st_ok = -1;
-    if (st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
+    if (!r8 && st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
                      VLOG("NDSR FSR: B10G11R11 %s", st_ok ? "has storage use here: stored as floats" : "has no storage use here: stored as packed words through an R32_UINT view"); }
     VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
     VkImageView va = vka_tex_id_view_rec(tin, g_cb, 1, 0, &la);   // dim 1: 2D; sampled
-    int packed = !st_ok;
+    int packed = !r8 && !st_ok;
     VkImageView vb = packed ? vka_tex_id_view_bits(tout, g_cb, &lb) : vka_tex_id_view_rec(tout, g_cb, 1, 1, &lb);   // (a storage view: the image gains storage use if it had none)
     if (!va || !vb) { VRED_ONCE("NDSR FSR: no %s view (texture IDs %d -> %d)", va ? "output" : "input", tin, tout); return 0; }
     float sharp = VKA_ENVF("DM_VK_NDSR_SHARP", 0.25);   // RCAS's sharpness in stops (0 = the most, AMD's default 0.25); below 0: no RCAS
     int rcas = kernel == 0 && sharp >= 0 && nf_mid(ow, oh);
-    VkPipeline p1 = nf_pipe(rcas ? NF_EASU_MID : packed ? NF_EASU_PACKED : NF_EASU, rcas ? 0 : sq, kernel), p2 = rcas ? nf_pipe(packed ? NF_RCAS_PACKED : NF_RCAS, sq, 0) : VK_NULL_HANDLE;
+    VkPipeline p1 = nf_pipe(rcas ? NF_EASU_MID : r8 ? NF_EASU_RGBA8 : packed ? NF_EASU_PACKED : NF_EASU, rcas ? 0 : sq, kernel),
+               p2 = rcas ? nf_pipe(r8 ? NF_RCAS_RGBA8 : packed ? NF_RCAS_PACKED : NF_RCAS, sq, 0) : VK_NULL_HANDLE;
     if (!p1 || (rcas && !p2)) return 0;
     float sx = (float)a->w / ow, sy = (float)a->h / oh, rw = 1.0f / a->w, rh = 1.0f / a->h;
     float easu[16] = {sx, sy, 0.5f * sx - 0.5f, 0.5f * sy - 0.5f, rw, rh, rw, -rh, -rw, 2 * rh, rw, 2 * rh, 0, 4 * rh, 0, 0};   // AMD's FsrEasuCon for the whole input to the rectangle
@@ -3346,7 +3390,7 @@ static int ndsr_fsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int 
         lw = a->w; lh = a->h; lo = ow; loh = oh; lk = (uint32_t)(kernel << 2 | sq << 1 | rcas);
         VLOG("NDSR upscaler replaced by %s: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR: 0 the game's network, 1 the stretch, 2 FSR 1, 3 nearest)",
              kernel == 1 ? "a bilinear sample" : kernel == 2 ? "the nearest texel" : rcas ? "FSR 1 (EASU + RCAS)" : "FSR 1 (EASU)", a->w, a->h, ow, oh, sq ? "sqrt(colour), squared at the end" : "linear",
-             packed ? "packed words (R32_UINT view)" : "floats"); }
+             packed ? "packed words (R32_UINT view)" : r8 ? "RGBA8, alpha 1" : "floats"); }
     return 1;
 }
 // agl's NDSR network by its interface (the upscaler networks of agl_ndsr.pck, agl_ndsr_vr.pck and agl_ndsr_vr_light.pck in every library seen: Donkey Kong Bananza 24,
@@ -3380,23 +3424,24 @@ static int ndsr_iface(const vka_shader *s) {
 // fsr/ndsr_out.h (B10G11R11 as floats where it has storage use, else packed words through an R32_UINT view), sq squares at the end, ow x oh the rectangle written from
 // 0,0. 0 = not done: the caller runs FSR 1
 #include "vka_ndsr_sgsr.h"
-static struct { VkPipeline p[2][2]; signed char bad[2][2]; } g_sg;   // [packed][sq]
+static struct { VkPipeline p[3][2]; signed char bad[3][2]; } g_sg;   // [store: 0 floats, 1 packed, 2 RGBA8][sq]
 static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int sq, uint32_t ow, uint32_t oh) {   // fb: the output texture's format (vka_tex_id_vkfmt)
-    if (!nf_ready() || fb != VK_FORMAT_B10G11R11_UFLOAT_PACK32 || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
+    int out = nf_out_kind(fb), r8 = out == NDSR_OUT_RGBA8;
+    if (!nf_ready() || out == NDSR_OUT_NONE || !(a->usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return 0;
     static int st_ok = -1;
-    if (st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0; }
-    int packed = !st_ok;
-    VkPipeline *pp = &g_sg.p[packed][sq];
-    if (!*pp && !g_sg.bad[packed][sq]) {   // made at first use, by store and input encoding (specialization constant 0)
-        VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = packed ? sizeof vka_ndsr_sgsr_packed : sizeof vka_ndsr_sgsr,
-                                       .pCode = packed ? vka_ndsr_sgsr_packed : vka_ndsr_sgsr};
+    if (!r8 && st_ok < 0) { VkFormatProperties fp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, fb, &fp); st_ok = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0; }
+    int packed = !r8 && !st_ok, store = r8 ? 2 : packed;
+    VkPipeline *pp = &g_sg.p[store][sq];
+    if (!*pp && !g_sg.bad[store][sq]) {   // made at first use, by store and input encoding (specialization constant 0)
+        VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = r8 ? NDSR_RGBA8_SIZE(sgsr) : packed ? sizeof vka_ndsr_sgsr_packed : sizeof vka_ndsr_sgsr,
+                                       .pCode = r8 ? NDSR_RGBA8_CODE(sgsr) : packed ? vka_ndsr_sgsr_packed : vka_ndsr_sgsr};
         VkShaderModule m = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &mi, NULL, &m);
         uint32_t sv = (uint32_t)sq; VkSpecializationMapEntry se = {0, 0, 4}; VkSpecializationInfo spi = {1, &se, sizeof sv, &sv};
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                                           .module = m, .pName = "main", .pSpecializationInfo = &spi}, .layout = g_nf.lay};
         if (!r) r = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, pp);
         if (m) vk.vkDestroyShaderModule(V.dev, m, NULL);
-        if (r) { *pp = VK_NULL_HANDLE; g_sg.bad[packed][sq] = 1; VRED("NDSR SGSR: pipeline (%s, input %s): %d: FSR 1 instead", packed ? "packed" : "floats", sq ? "sqrt" : "linear", r); }
+        if (r) { *pp = VK_NULL_HANDLE; g_sg.bad[store][sq] = 1; VRED("NDSR SGSR: pipeline (%s, input %s): %d: FSR 1 instead", r8 ? "RGBA8" : packed ? "packed" : "floats", sq ? "sqrt" : "linear", r); }
     }
     if (!*pp) return 0;
     VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;
@@ -3408,10 +3453,10 @@ static int ndsr_sgsr(int tin, int tout, vka_img *a, vka_img *b, VkFormat fb, int
     vka_barrier(g_cb);
     nf_pass(*pp, va, la, vb, lb, pc, ow, oh);
     vka_barrier(g_cb);
-    static uint32_t lw, lh, lo, loh, lk; if (a->w != lw || a->h != lh || ow != lo || oh != loh || (uint32_t)(sq << 1 | packed) != lk) {   // logged again at every size or mode change
-        lw = a->w; lh = a->h; lo = ow; loh = oh; lk = (uint32_t)(sq << 1 | packed);
+    static uint32_t lw, lh, lo, loh, lk; if (a->w != lw || a->h != lh || ow != lo || oh != loh || (uint32_t)(sq << 2 | store) != lk) {   // logged again at every size or mode change
+        lw = a->w; lh = a->h; lo = ow; loh = oh; lk = (uint32_t)(sq << 2 | store);
         VLOG("NDSR upscaler replaced by SGSR 1: %ux%u -> %ux%u, input %s, output %s (DM_VK_NDSR: 0 the game's network, 1 the stretch, 2 FSR 1, 3 nearest, 4 SGSR 1)",
-             a->w, a->h, ow, oh, sq ? "sqrt(colour), squared at the end" : "linear", packed ? "packed words (R32_UINT view)" : "floats"); }
+             a->w, a->h, ow, oh, sq ? "sqrt(colour), squared at the end" : "linear", packed ? "packed words (R32_UINT view)" : r8 ? "RGBA8, alpha 1" : "floats"); }
     return 1;
 }
 // The rectangle of the output a replacement writes (vka_ndsr_rect.h): the whole image, or with the profile's ndsr_dst_crop the output rectangle of the dispatch's own

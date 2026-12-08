@@ -361,6 +361,10 @@ def header_one(g):
     # part of a larger image (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect; taken only from 0,0 for the whole input and with the input's shape, else the whole image and a line): on / off
     ndc = g.get('ndsr_dst_crop', 'off')
     if ndc not in ('on', 'off'): sys.exit(f'{g.id}: ndsr_dst_crop must be on or off: {ndc}')
+    # Android: SGSR 1 and FSR 1 also replace an NDSR upscaler whose output is R8G8B8A8_UNORM (vka_draw.c ndsr_sgsr / ndsr_fsr, fsr/ndsr_out.h: stored through its storage
+    # view, alpha 1); off, such an output takes the stretch's blit, as before: on / off
+    nr8 = g.get('ndsr_rgba8', 'off')
+    if nr8 not in ('on', 'off'): sys.exit(f'{g.id}: ndsr_rgba8 must be on or off: {nr8}')
     pm = g.get('perf_mode', 'follow')   # the performance mode reported (hle_oe.c): follow = the operation mode's (Boost docked, Normal handheld), boost = Boost always
     if pm not in ('follow', 'boost'): sys.exit(f'{g.id}: perf_mode must be follow or boost: {pm}')
     dmo = g.get('depth_mode', 'gl')   # the NVN depth mode the game sets, for the pipeline archive made offline (dm/gfx/tools/pso_offline.py; the host follows the game at run time): gl / zero
@@ -613,6 +617,7 @@ def header_one(g):
          f'#define DM_GAME_LANGUAGES {q(" ".join(langs))}',
          *([f'#define DM_GAME_DLSS_INPUT_LOWER_DIV {dlo}', f'#define DM_GAME_DLSS_INPUT_UPPER_DIV {dhi}'] if dlr else []),   # without the key no lines (hle_nvn.c: 0 0, the optimal size alone)
          *([f'#define DM_GAME_NDSR_DST_CROP {int(ndc == "on")}'] if g.get('ndsr_dst_crop', '') else []),   # without the key no line (vka_draw.c: off)
+         *([f'#define DM_GAME_NDSR_RGBA8 {int(nr8 == "on")}'] if g.get('ndsr_rgba8', '') else []),   # without the key no line (vka_draw.c: off)
          f'#define DM_GAME_TEX_FLUSH_UPLOAD {int(tfu == "on")}',
          f'#define DM_GAME_TEX_COPY_STAGING_BUILD {q(tcm[1] if tcm else "")}',
          f'#define DM_GAME_TEX_COPY_STAGING_PC {tcm[2] if tcm else 0}',

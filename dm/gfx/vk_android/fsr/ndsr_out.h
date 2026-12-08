@@ -14,6 +14,15 @@ void ndsr_store(ivec2 p, vec3 c) {
     if (SQ) c *= c;
     imageStore(dst, p, uvec4(ndsr_uf(c.r, 4u, 0x7bfu) | ndsr_uf(c.g, 4u, 0x7bfu) << 11 | ndsr_uf(c.b, 5u, 0x3dfu) << 22, 0u, 0u, 0u));
 }
+#elif defined(NDSR_RGBA8)
+// SPIR-V of this variant (vka_ndsr_rgba8_spv.h, not kept in the tree), from dm/gfx/vk_android/fsr/ndsr_rgba8_spv.py, which runs for each shader:
+//   glslc -O --target-env=vulkan1.1 [-I dm/third_party/fidelityfx-fsr1] -DNDSR_RGBA8 dm/gfx/vk_android/<fsr/ndsr_easu.comp | fsr/ndsr_rcas.comp | sgsr/ndsr_sgsr.comp> -o <x>.spv
+//   spirv-val --target-env vulkan1.1 <x>.spv
+// (cd dm/gfx/vk_android/fsr && python3 ndsr_rgba8_spv.py && python3 ndsr_rgba8_spv.py --check, with the NDK's glslc and spirv-val on PATH or in GLSLC / SPIRV_VAL)
+// An R8G8B8A8_UNORM output (Xenoblade Chronicles 3 - Nintendo Switch 2 Edition's window image): its storage view. The colour clamped to 0..1 (a NaN to 0); alpha 1, where
+// the stretch's blit copies the input's alpha
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D dst;
+void ndsr_store(ivec2 p, vec3 c) { if (SQ) c *= c; c = mix(clamp(c, vec3(0.0), vec3(1.0)), vec3(0.0), isnan(c)); imageStore(dst, p, vec4(c, 1.0)); }
 #elif defined(NDSR_MID)
 layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dst;
 void ndsr_store(ivec2 p, vec3 c) { if (SQ) c *= c; imageStore(dst, p, vec4(c, 1.0)); }   // (RGBA16F: signed, kept as it is for RCAS)

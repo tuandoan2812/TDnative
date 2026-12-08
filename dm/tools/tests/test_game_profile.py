@@ -462,9 +462,9 @@ class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dl
             self.assertIn('dlss_input_range takes', out, rows)
 
 
-class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect): on / off; no line when unset (the host's default, off)
+class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop / ndsr_rgba8 (vka_draw.c, vka_ndsr_rect.h ndsr_dst_rect): on / off; no line when unset (the host's default, off)
     def test_rows(self):
-        for key, mac in (('ndsr_dst_crop', 'DM_GAME_NDSR_DST_CROP'),):
+        for key, mac in (('ndsr_dst_crop', 'DM_GAME_NDSR_DST_CROP'), ('ndsr_rgba8', 'DM_GAME_NDSR_RGBA8')):
             for rows, want in (('', None), (key + '\toff\n', '0'), (key + '\ton\n', '1')):
                 with tempfile.TemporaryDirectory() as d:
                     Path(d, ID).mkdir()
@@ -476,7 +476,7 @@ class NdsrDstCrop(unittest.TestCase):   # ndsr_dst_crop (vka_draw.c, vka_ndsr_re
                     else: self.assertIn('#define ' + mac + ' ' + want + '\n', h, rows)
 
     def test_rejected(self):
-        for key in ('ndsr_dst_crop',):
+        for key in ('ndsr_dst_crop', 'ndsr_rgba8'):
             for rows in (key + '\t1\n', key + '\tyes\n'):
                 rc, out = header(rows)
                 self.assertNotEqual(rc, 0, rows)
