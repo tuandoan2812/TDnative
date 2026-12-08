@@ -20,9 +20,10 @@ void mtl_pool_del(const void *mem);
 void mtl_pool_need(const void *addr, uint64_t len, const char *why);
 void mtl_pool_place(const void *addr, uint64_t len, const char *why);   // as mtl_pool_need for a range the GPU never needs in one piece (a texture's storage): its parts are placed, never joined (vka_mem.c)
 // The pool's own address: mtl_addr_noplace() 1 = a pool placed by parts is not placed whole for it (vka_mem.c; the profile's low_ram_addr_noplace, DM_VK_ADDR_NOPLACE);
-// mtl_pool_by_parts(addr, &first) 1 = addr lies in such a pool not wholly placed yet, first = its first such ask. Metal: 0 (every pool is a buffer already)
+// mtl_pool_by_parts(addr, size, &first) 1 = the registered pool with exactly this start and size is placed by parts and not wholly placed yet, first = its first such ask
+// (no such pool, or two with that range: 0). Metal: 0 (every pool is a buffer already)
 int mtl_addr_noplace(void);
-int mtl_pool_by_parts(const void *addr, int *first);
+int mtl_pool_by_parts(const void *addr, uint64_t size, int *first);
 int nvn_shader_pools_deferred(void);                 // hle_nvn.c "Shader-code pools": 1 = SHADER_CODE pools are not placed for their address (DM_VK_PLACE_SHADER_POOLS=0)
 int nvn_shader_code_readable(uint64_t a, uint64_t n);   // hle_nvn.c: [a, a+n) lies in one live shader-code pool of its table (read on the CPU as guest memory)
 // memory pool Finalize: evict the textures built on this pool (pool object address) from the storage-sharing table

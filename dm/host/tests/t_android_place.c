@@ -41,6 +41,15 @@ static int ask(uint64_t mem, uint64_t size, uint64_t a, uint64_t e, uint64_t G, 
     return c;
 }
 
+// The registry as vka_mem.c's pool_ent holds it (start and size first, then what the address rule reads) and the lookup of vka_mem.c mtl_pool_by_parts over it
+typedef struct { uint64_t mem, size; int lazy, part, noted; } preg;
+static int by_parts(preg *r, int n, uint64_t mem, uint64_t size, int *first) {
+    int k = vkp_addr_pick(r, sizeof *r, n, mem, size), f = 0, s = 0;
+    if (k >= 0) s = vkp_addr_skip(1, r[k].lazy, r[k].part, &r[k].noted, &f);
+    if (first) *first = f;
+    return s;
+}
+
 int main(void) {
     const uint64_t G = 64 * MIB, MIN = 1024 * MIB;
     // which pools
@@ -186,6 +195,48 @@ int main(void) {
       CHECK(!vkp_addr_skip(0, 1, part, &noted2, &first) && !first, "the rule off: placed whole as before");
       CHECK(!vkp_addr_skip(1, 0, part, &noted2, &first), "a pool already wholly placed: nothing to skip (the ask finds it placed)");
       g_n = 0; }
+
+    // The pool the address ask names is the registered one with exactly its start and size (vkp_addr_pick), not any partly placed pool that contains the start
+    { const uint64_t G = 16 * MIB, mem = 0x5000000000ull, big = 512 * MIB, small = 24 * MIB; int first = 0;
+      int part = vkp_by_parts(big, 32 * MIB, G), whole = vkp_by_parts(small, 32 * MIB, G);
+      preg r[4];
+      // one pool placed by parts, exact ask: skipped, one first
+      r[0] = (preg){mem, big, 1, part, 0};
+      CHECK(vkp_addr_pick(r, sizeof *r, 1, mem, big) == 0, "the one pool, its own range: picked");
+      CHECK(by_parts(r, 1, mem, big, &first) == 1 && first, "an exact by-parts match: skip, first ask");
+      CHECK(by_parts(r, 1, mem, big, &first) == 1 && !first, "the same pool again: skip, no second first");
+      // the reviewer's fixture: a pool placed whole lies inside a pool placed by parts; its ask must not inherit the skip
+      r[0] = (preg){mem, big, 1, part, 0}; r[1] = (preg){mem + 64 * MIB, small, 1, whole, 0};
+      CHECK(!whole && part, "the overlapping pool is placed whole, the other by parts");
+      CHECK(by_parts(r, 2, mem + 64 * MIB, small, &first) == 0 && !first, "an overlapping whole-placement pool: skip 0");
+      CHECK(r[0].noted == 0, "the pool placed by parts was not marked by that ask");
+      CHECK(by_parts(r, 2, mem, big, &first) == 1 && first, "the pool placed by parts, asked by its own range: skip 1");
+      // same start, different size: neither takes the other's skip
+      r[0] = (preg){mem, big, 1, part, 0}; r[1] = (preg){mem + big, small, 1, whole, 0};
+      CHECK(by_parts(r, 2, mem, small, &first) == 0 && !first && r[0].noted == 0, "same start as a pool placed by parts, another size: skip 0");
+      CHECK(by_parts(r, 2, mem, big / 2, &first) == 0 && !first, "same start, half the size: skip 0");
+      CHECK(by_parts(r, 2, mem + 4096, big - 4096, &first) == 0, "inside the pool placed by parts, to its end: skip 0");
+      CHECK(by_parts(r, 2, mem + big, small, &first) == 0 && !first, "a pool placed whole next to it, exact: placed whole as before");
+      // two registered pools that share a start: each ask finds its own pool
+      r[0] = (preg){mem, big, 1, part, 0}; r[1] = (preg){mem, small, 1, whole, 0};
+      CHECK(vkp_addr_pick(r, sizeof *r, 2, mem, small) == 1 && vkp_addr_pick(r, sizeof *r, 2, mem, big) == 0, "two pools with one start: each picked by its size");
+      CHECK(by_parts(r, 2, mem, small, &first) == 0 && !first && r[0].noted == 0 && r[1].noted == 0, "the whole-placement pool that shares the start: skip 0, the other pool not marked");
+      CHECK(by_parts(r, 2, mem, big, &first) == 1 && first && r[1].noted == 0, "the pool placed by parts that shares the start: skip 1");
+      // two entries with the same range: ambiguous, no skip and none marked
+      r[0] = (preg){mem, big, 1, part, 0}; r[1] = (preg){mem, big, 1, part, 0};
+      CHECK(vkp_addr_pick(r, sizeof *r, 2, mem, big) == -1, "two identical ranges: no pool picked");
+      CHECK(by_parts(r, 2, mem, big, &first) == 0 && !first && !r[0].noted && !r[1].noted, "two identical ranges: skip 0, nothing marked");
+      r[2] = (preg){mem + 2 * big, small, 1, whole, 0};
+      CHECK(vkp_addr_pick(r, sizeof *r, 3, mem + 2 * big, small) == 2, "another pool beside the identical pair: still picked");
+      // a range nobody registered, or no pools at all
+      CHECK(vkp_addr_pick(r, sizeof *r, 3, mem + 8 * big, small) == -1 && by_parts(r, 3, mem + 8 * big, small, &first) == 0, "an unregistered range: skip 0");
+      CHECK(vkp_addr_pick(r, sizeof *r, 0, mem, big) == -1, "no pools: nothing picked");
+      // exact match, but the pool is placed whole, or already wholly placed (lazy 0): never skipped
+      r[0] = (preg){mem, small, 1, whole, 0}; r[1] = (preg){mem + small, big, 0, part, 0};
+      CHECK(by_parts(r, 2, mem, small, &first) == 0 && by_parts(r, 2, mem + small, big, &first) == 0 && !first, "exact, placed whole or wholly placed: skip 0");
+      // the pick follows the range, not the order of the table
+      r[0] = (preg){mem + 64 * MIB, small, 1, whole, 0}; r[1] = (preg){mem, big, 1, part, 0};
+      CHECK(by_parts(r, 2, mem, big, &first) == 1 && first && by_parts(r, 2, mem + 64 * MIB, small, &first) == 0, "the table's order does not matter"); }
 
     if (fails) { printf("t_android_place: %d FAILED\n", fails); return 1; }
     printf("t_android_place: ok\n");

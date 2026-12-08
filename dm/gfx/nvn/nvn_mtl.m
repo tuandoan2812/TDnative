@@ -556,7 +556,7 @@ void mtl_pool_add(const void *mem, uint64_t size) {
 void mtl_pool_need(const void *addr, uint64_t len, const char *why) { (void)addr; (void)len; (void)why; }   // every pool is a buffer from mtl_pool_add on
 void mtl_pool_place(const void *addr, uint64_t len, const char *why) { (void)addr; (void)len; (void)why; }   // the same
 int mtl_addr_noplace(void) { return 0; }   // the same
-int mtl_pool_by_parts(const void *addr, int *first) { (void)addr; if (first) *first = 0; return 0; }
+int mtl_pool_by_parts(const void *addr, uint64_t size, int *first) { (void)addr; (void)size; if (first) *first = 0; return 0; }
 void mtl_pool_del(const void *mem) {
     g_reg_gen++;
     pthread_mutex_lock(&g_mu);

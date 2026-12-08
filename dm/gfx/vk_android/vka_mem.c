@@ -1081,13 +1081,16 @@ int mtl_addr_noplace(void) {
         VLOG("memory pools placed by parts: not placed whole for the pool's own address, only the parts their uses touch (%s)", env >= 0 ? "DM_VK_ADDR_NOPLACE=1" : "the profile's low_ram_addr_noplace on a low-RAM device");
     return atomic_load(&on);
 }
-// 1 when addr lies in a pool placed by parts that is not wholly placed yet (vka_place.h vkp_addr_skip, the rule on): *first = 1 on that pool's first such ask
-int mtl_pool_by_parts(const void *addr, int *first) {
+// 1 when the pool [addr, addr + size) is a pool placed by parts that is not wholly placed yet (vka_place.h vkp_addr_skip, the rule on): *first = 1 on that pool's first such
+// ask. The pool is the registered one with exactly this start and size (vkp_addr_pick); a pool that overlaps it, starts at the same address with another size, or a
+// range registered twice is not taken for it, and the ask places the pool whole as without the rule
+int mtl_pool_by_parts(const void *addr, uint64_t size, int *first) {
     int r = 0, f = 0;
     if (atomic_load_explicit(&g_nlazy, memory_order_relaxed)) {
-        uintptr_t a = (uintptr_t)addr;
+        _Static_assert(sizeof(uintptr_t) == 8 && offsetof(pool_ent, mem) == 0 && offsetof(pool_ent, size) == 8, "vkp_addr_pick reads a pool's start and size as two uint64_t");
         pthread_mutex_lock(&g_pmu);
-        for (int i = 0; i < g_npool; i++) if (g_pool[i].mem <= a && a < g_pool[i].mem + g_pool[i].size) { r = vkp_addr_skip(1, g_pool[i].lazy, g_pool[i].part, &g_pool[i].addr_noted, &f); if (r) break; }
+        int k = vkp_addr_pick(g_pool, sizeof *g_pool, g_npool, (uint64_t)(uintptr_t)addr, size);
+        if (k >= 0) r = vkp_addr_skip(1, g_pool[k].lazy, g_pool[k].part, &g_pool[k].addr_noted, &f);
         pthread_mutex_unlock(&g_pmu);
     }
     if (first) *first = f;

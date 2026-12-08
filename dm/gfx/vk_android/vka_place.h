@@ -25,6 +25,20 @@ static inline int vkp_part(uint64_t mem, uint64_t size, uint64_t a, uint64_t e, 
     *lo = mem + s; *hi = mem + t;
     return 1;
 }
+// Which registered pool a pool-address ask (nvnMemoryPoolGetBufferAddress) names: the one entry whose start and size both equal the pool's own, so a pool that merely
+// contains the start, or starts at the same address with another size, is never taken for it. pools: n entries stride bytes apart, each beginning with its start and
+// size as two uint64_t (vka_mem.c's pool_ent). Returns its index, or -1 when none or more than one entry has exactly that range (ambiguous): the caller then places
+// the pool whole, as without the address rule
+static inline int vkp_addr_pick(const void *pools, size_t stride, int n, uint64_t mem, uint64_t size) {
+    int k = -1;
+    for (int i = 0; i < n; i++) {
+        const uint64_t *e = (const uint64_t *)((const char *)pools + (size_t)i * stride);
+        if (e[0] != mem || e[1] != size) continue;
+        if (k >= 0) return -1;
+        k = i;
+    }
+    return k;
+}
 // The pool's own address asked (nvnMemoryPoolGetBufferAddress) with the address rule on (vka_lowram.h vklr_addr_noplace): 1 = a pool placed by parts that is not wholly
 // placed yet is left as it is (the ask would place all of it), its later buffer and texture asks place their parts. *noted: the pool's flag, set here; *first = 1 on the
 // first such ask of that pool (its one log line)

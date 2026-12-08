@@ -622,7 +622,7 @@ NVN(nvnMemoryPoolGetBufferAddress, NVNbufferAddress, const NVNmemoryPool *p) {
     const pool_t *o = (const pool_t *)p; pc_use(o, 'a', 0, 0);
     if (o->mem && !shp_skip(SHK_ADDR, (uint64_t)(uintptr_t)o->mem, o->size)) {   // (a shader-code pool under DM_VK_PLACE_SHADER_POOLS=0: not)
         int first = 0;   // a pool placed by parts under the address rule (nvn_mtl.h mtl_addr_noplace): its uses place their parts, not this ask the whole pool
-        if (mtl_addr_noplace() && mtl_pool_by_parts(o->mem, &first)) {
+        if (mtl_addr_noplace() && mtl_pool_by_parts(o->mem, o->size, &first)) {
             if (first) LOG("[nvn] memory pool %#lx+%#llx (placed by parts): not placed for the pool's address (low_ram_addr_noplace / DM_VK_ADDR_NOPLACE); its uses place their parts", (unsigned long)(uintptr_t)o->mem, (unsigned long long)o->size);
         } else mtl_pool_need(o->mem, o->size, "the pool's address");
     }
