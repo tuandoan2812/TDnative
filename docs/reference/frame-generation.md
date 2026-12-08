@@ -194,8 +194,8 @@ The UI flow's counters are logged every 10 s whenever it runs: `fg mv ui: N pair
 | Path | Part |
 |---|---|
 | `dm/gfx/vk_android/vka_fgprof.c` | profile defaults, `DM_GAME_FG_*`, engine choice, fallback |
-| `dm/gfx/vk_android/vka_fgmv.c`, `fgmv/*.comp`, `vka_fgmv_spv.h` | the engine: op pass, splat, fill, UI flow, static, resolve, self-test, replay, debug views, timing |
-| `dm/gfx/vk_android/vka_fgui.c`, `fgui/*.comp`, `vka_fgui_spv.h` | snapshots, window pairing, cut guard |
+| `dm/gfx/vk_android/vka_fgmv.c`, `fgmv/*.comp`, `vka_fgmv_spv.h` (made by `fgmv/spv.py`, not in git) | the engine: op pass, splat, fill, UI flow, static, resolve, self-test, replay, debug views, timing |
+| `dm/gfx/vk_android/vka_fgui.c`, `fgui/*.comp`, `vka_fgui_spv.h` (made by `fgui/spv.py`, not in git) | snapshots, window pairing, cut guard |
 | `dm/gfx/vk_android/vka_framegen.c` | engine selection (`vka_fg_frame`); Native FG's frame function (`mv_frame`: input ring, pacing, hand-over to the present), in every build; LSFG's (`lsfg_frame`), only with `NX_LSFG` |
 | `dm/gfx/vk_android/vka_fgnpace.h` | Native FG's pacer: when a frame is generated, how long each image is held (host test `t_android_fgnpace`) |
 | `dm/gfx/vk_android/vka_exec.c` (`dlss_eval`) | the op hook (`vka_fgmv_op`) and the cut guard's vector copy |

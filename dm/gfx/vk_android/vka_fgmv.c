@@ -30,7 +30,12 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#if __has_include("vka_fgmv_spv.h")   // made by fgmv/spv.py, not in git; without it Native FG is off (pipes)
 #include "vka_fgmv_spv.h"
+#define FGMV_SPV 1
+#else
+#define FGMV_SPV 0
+#endif
 #include "vka_gensnap.h"
 #include "vka_fgpin.h"
 #include <math.h>
@@ -167,6 +172,14 @@ _Static_assert(sizeof(pc_gr) == 56 && sizeof(pc_rf) == 16 && sizeof(pc_spl) == 5
 static const uint32_t PCS[NP] = {sizeof(pc_op), sizeof(pc_sp), sizeof(pc_re), 4, sizeof(pc_f2), sizeof(pc_q4), sizeof(pc_ti), sizeof(pc_gr), sizeof(pc_rf), sizeof(pc_re), sizeof(pc_sw), sizeof(pc_ti), sizeof(pc_op), sizeof(pc_spl)};
 
 static int pipes(void) {
+#if !FGMV_SPV   // a build without the generated header: nothing is made (ready() keeps the engine off for the process)
+#ifdef NX_LSFG
+    VRED("fg mv: the shaders are not in this build (vka_fgmv_spv.h, made by fgmv/spv.py): Native FG is off, the frame generation stays with LSFG (or the game frames only without Lossless.dll)");
+#else
+    VRED("fg mv: the shaders are not in this build (vka_fgmv_spv.h, made by fgmv/spv.py): Native FG is off, the game frames only (LSFG is not in this build)");
+#endif
+    return 0;
+#else
     if (!V.push_desc || !vk.vkCmdPushDescriptorSetKHR) { VRED("fg mv: no push descriptors: the motion-vector engine is off"); return 0; }
     if (!V.null_desc) { VRED("fg mv: no null descriptors: the motion-vector engine is off"); return 0; }
     VkFormat need[6] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R8_UNORM, VK_FORMAT_R32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R8_UINT};
@@ -200,6 +213,7 @@ static int pipes(void) {
     }
     if (r) { VRED("fg mv: pipelines %d: the motion-vector engine is off", r); return 0; }
     return 1;
+#endif
 }
 // A descriptor: image view (sampler for combined ones) or buffer
 typedef struct { VkImageView v; VkSampler s; VkBuffer b; VkDeviceSize off, range; } dsc;
