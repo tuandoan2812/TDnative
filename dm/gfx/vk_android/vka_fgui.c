@@ -24,7 +24,12 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#if __has_include("vka_fgui_spv.h")   // made by fgui/spv.py, not in git; without it the UI layer and the cut guard are off (post_ready)
 #include "vka_fgui_spv.h"
+#define FGUI_SPV 1
+#else
+#define FGUI_SPV 0
+#endif
 #include "vka_fgpin.h"
 #include "vka_gensnap.h"
 #include <math.h>
@@ -278,6 +283,10 @@ typedef struct { uint32_t W, H, iw, ih; float mvx, mvy, t_res, t_corr, t_mv; uin
 static int post_ready(void) {
     if (P.state) return P.state > 0;
     P.state = -1;
+#if !FGUI_SPV   // a build without the generated header: nothing is made
+    VRED("fg ui: the shaders are not in this build (vka_fgui_spv.h, made by fgui/spv.py): frame generation under the UI and the cut guard are off");
+    return 0;
+#else
     if (!V.push_desc || !vk.vkCmdPushDescriptorSetKHR) { VRED("fg ui: no push descriptors: frame generation under the UI and the cut guard are off"); return 0; }
     VkDescriptorSetLayoutBinding b[8];
     for (uint32_t i = 0; i < 8; i++) b[i] = (VkDescriptorSetLayoutBinding){i, i == 2 || i == 4 || i == 6 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
@@ -318,6 +327,7 @@ static int post_ready(void) {
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) { VRED("fg ui: RGBA8 is no storage image here: off"); return 0; }
     VLOG("fg ui: UI layer / cut guard pipelines ready%s", P.mv_ok ? "" : " (RG16F is no storage image here: the cut guard runs without motion vectors)");
     P.state = 1; return 1;
+#endif
 }
 // All or nothing: the buffer is made in locals and given to the caller only when it is bound (and mapped). After a failure, what was made is destroyed and the
 // caller's handles stay as they were (null), so a later try starts again from the start and no pass records against an unbound buffer
