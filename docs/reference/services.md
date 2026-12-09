@@ -336,6 +336,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** Release names and invalidate old writable handles when the last alias closes. Resolve application ID zero to the caller.
 - **Found on:** Upstream nxnative. [`e26d42aec`](https://github.com/seedds/nxnative/commit/e26d42aec) [`40b4cbdb0`](https://github.com/seedds/nxnative/commit/40b4cbdb0)
 
+### A second writable save mount acquires a name already in use
+
+- **Symptom:** Two callers can acquire the same save mount name, so either can unmount the active transaction.
+- **Cause:** Mounting the existing name for the same path returned success.
+- **Fix:** Return ResultMountNameAlreadyExists to a writable save mount that asks for an active name. Distinct names may still share the same transaction.
+- **Found on:** [DOOM Eternal](https://github.com/seedds/nxnative/commit/5c614f26c).
+
 ### Cache storage and other titles' save data
 
 - **Symptom:** each aborted in `sm::Initialize` or read a null applet proxy, one per boot.

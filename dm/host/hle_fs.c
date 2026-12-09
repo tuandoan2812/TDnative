@@ -22,6 +22,7 @@
 #define HLE_FORCE HLE_FORCE_BIG
 
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1
+#define RES_MOUNT_NAME_EXISTS 0x7802u // fs module 2, description 60
 #define RES_PATH_EXISTS    0x402u      // fs module 2, description 2
 #define RES_RENAME_OTHER_FS 0x2F2402u    // fs module 2, description 6034
 #define RES_TARGET_NOT_FOUND 0x7D402u   // fs module 2, description 1002
@@ -265,6 +266,11 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
     int back = -1;
     for (int i = 0; i < g_nmnt; i++) {
         if (mnt_named(&g_mnt[i], name)) {
+            // A second writable save mount cannot take ownership of an active name.
+            if (txn) {
+                pthread_mutex_unlock(&g_lock);
+                return RES_MOUNT_NAME_EXISTS;
+            }
             // A releasable mount under a name in use: the same target again is harmless, another one is refused (MountNameAlreadyExists), as on Horizon
             if (releasable || save) {
                 const char *backing = g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir;
@@ -1337,6 +1343,7 @@ static int64_t img_serve(mount_t *m, int64_t k, const char *path) {
         uint8_t h[4];
         int got_header = 0;
         if (ent->flags & IMG_ENT_NX) got_header = nx_read(m->img, (uint64_t)k, 0, h, 4) == 4;   // an NX file: its first block (checked; a failed read says why)
+        else if (f & IMG_ENT_LZ4B) got_header = nup_lz4b_read(m->img, ent->a, 0, h, sizeof h);
         else if (m->img->aux && (ent->flags & IMG_ENT_ZSTD)) {
             char why[400] = "";
             const uint8_t *zbytes = nup_z_get(m->img, ent->a, why, sizeof why);
@@ -1415,6 +1422,15 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
             int64_t r = sz ? nx_read(g_mnt[IMG_M(h)].img, IMG_K(h), (uint64_t)off, buf, sz) : 0;
             if (r < 0) { *out = 0; return RES_FAIL; }
             got = (size_t)r; nxdone = 1;
+        } else if (x->flags & IMG_ENT_LZ4B) {
+            dm_guest_write_prepare(buf, sz);
+            romfs_img *m = g_mnt[IMG_M(h)].img;
+            if (sz && !nup_lz4b_read(m, x->a, (uint64_t)off, buf, sz)) {
+                LOG("[RED] fs ReadFile: invalid LZ4B extent in %s (entry %llu)", ((nup_aux *)m->aux)->what, (unsigned long long)IMG_K(h));
+                *out = 0;
+                return RES_FAIL;
+            }
+            got = sz; nxdone = 1;
         } else if (x->flags & IMG_ENT_ZSTD) {   // a compressed NUP file: its decompressed bytes, held by the open (one more reference for this read, in case the game reads a closed handle)
             romfs_img *m = g_mnt[IMG_M(h)].img; char why[400] = ""; uint64_t f0 = now_ns();
             const uint8_t *src = nup_z_get(m, x->a, why, sizeof why);
