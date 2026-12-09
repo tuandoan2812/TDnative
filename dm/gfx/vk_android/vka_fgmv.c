@@ -279,21 +279,39 @@ static void once_free(once *o) {
     if (o->pool) vk.vkDestroyCommandPool(V.dev, o->pool, NULL);
     memset(o, 0, sizeof *o);
 }
-// The present thread only. A once that may still run (ONCE_PENDING): 1 its fence has signalled since (freed: what it used may be freed too); 0 it is kept in the one
-// slot below (park: late_busy() frees it once its fence signals) or leaked, and what it uses must stay alive
-static once g_late;
-static int once_keep(once *o, int park, const char *who) {
-    if (vk.vkGetFenceStatus(V.dev, o->fe) == VK_SUCCESS) { once_free(o); return 1; }
-    int kept = park && !g_late.fe;
-    if (kept) g_late = *o;
-    VRED("fg mv: %s: the one-off submission has not finished: %s", who, kept ? "it and the images it uses are kept until its fence signals" : "its pool, fence and resources are leaked");
-    memset(o, 0, sizeof *o); return 0;
+// What the replay's and the self-test's submissions use besides their once (their images, op sets, buffer and its memory), freed in their normal path's order
+typedef struct { mimg in[5], out, zi[2], mi[2]; opset os[2]; VkBuffer b; VkDeviceMemory m; void *map; } rp_res;
+typedef struct { mimg im; VkBuffer b; VkDeviceMemory m; } at_res;
+static void rp_free(void *p) {
+    rp_res *r = p;
+    for (int i = 0; i < 5; i++) img_free(&r->in[i]);
+    img_free(&r->out); for (int i = 0; i < 2; i++) { img_free(&r->zi[i]); img_free(&r->mi[i]); opset_free(&r->os[i]); }
+    if (r->map) vk.vkUnmapMemory(V.dev, r->m);
+    buf_free(&r->b, &r->m);
 }
-// The kept once may still run: the present side's images and buffers are not freed or made again (no Vulkan call while the slot is empty)
+static void at_free(void *p) { at_res *r = p; buf_free(&r->b, &r->m); img_free(&r->im); }
+// The one slot for a once that may still run, with what it uses (fr frees c; the present side's first layouts use only M below: none). One slot holds one at a time,
+// so the context needs no allocation
+static struct { once o; void (*fr)(void *); union { rp_res rp; at_res at; } c; } g_late;
+// The kept once may still run: the present side's images and buffers are not freed or made again. Once its fence signals: the once and what it uses are freed
+// (no Vulkan call while the slot is empty)
 static int late_busy(void) {
-    if (!g_late.fe) return 0;
-    if (vk.vkGetFenceStatus(V.dev, g_late.fe) != VK_SUCCESS) return 1;
-    once_free(&g_late); VLOG("fg mv: the kept one-off submission has finished: freed"); return 0;
+    if (!g_late.o.fe) return 0;
+    if (vk.vkGetFenceStatus(V.dev, g_late.o.fe) != VK_SUCCESS) return 1;
+    void (*fr)(void *) = g_late.fr; g_late.fr = NULL;
+    once_free(&g_late.o); if (fr) fr(&g_late.c);
+    VLOG("fg mv: the kept one-off submission has finished: it and what it used are freed"); return 0;
+}
+// The present thread only. A once that may still run (ONCE_PENDING): 1 its fence has signalled since (freed: the caller frees what it used); 0 it is kept in the slot
+// with a copy of what it uses (res, n bytes; fr frees it), and the caller must not free those. The slot is empty at each caller (setup and the replay start only while
+// late_busy() is 0, the self-test runs before both); a taken one is waited for. Only after a GPU hang or a lost device can that wait end with it taken: then left
+static int once_keep(once *o, const char *who, void (*fr)(void *), const void *res, size_t n) {
+    if (vk.vkGetFenceStatus(V.dev, o->fe) == VK_SUCCESS) { once_free(o); return 1; }
+    while (late_busy() && !vka_hung() && vk.vkWaitForFences(V.dev, 1, &g_late.o.fe, VK_TRUE, 100000000ull) >= 0) {}
+    int kept = !g_late.o.fe;
+    if (kept) { g_late.o = *o; g_late.fr = fr; if (n) memcpy(&g_late.c, res, n); }
+    VRED("fg mv: %s: the one-off submission has not finished: %s", who, kept ? "it and what it uses are kept until its fence signals" : "the GPU is hung or lost: its pool, fence and resources are left");
+    memset(o, 0, sizeof *o); return 0;
 }
 
 // ---------- The self-test of 32-bit image atomics (fgmv/atom.comp) ----------
@@ -318,7 +336,8 @@ static int atom_test(void) {
             ok = !bad;
         }
     }
-    if (st != ONCE_PENDING || once_keep(&o, 0, "the atomic self-test")) { vka_queue_idle(); once_free(&o); buf_free(&b, &m); img_free(&im); }   // (else the image, buffer and mapping are leaked)
+    at_res R = {im, b, m};
+    if (st != ONCE_PENDING || once_keep(&o, "the atomic self-test", at_free, &R, sizeof R)) { vka_queue_idle(); once_free(&o); at_free(&R); }   // (else kept with the once)
     if (ok) VLOG("fg mv: atomic self-test passed (32768 image atomic max into 4096 texels, %.1f ms)", (now_ns() - t0) / 1e6);
     else if (st != ONCE_DONE) VRED("fg mv: atomic self-test %s: Native FG is off", st == ONCE_PENDING ? "not finished (its submission is still pending)" : "did not run (its submission was not made)");
 #ifdef NX_LSFG   // (the log line only: what vka_fg_frame does after a failed self-test depends on the build)
@@ -490,8 +509,9 @@ static vka_img *out_img(uint32_t w, uint32_t h, int i, VkImageView *view) {
     *view = o.v; return o.im;
 }
 void vka_fgmv_teardown(void) {
+    int busy = late_busy();   // (first: each frame off the engine frees a kept self-test's or replay's submission here once its fence signals)
     if (!M.w && !M.rw) return;
-    if (late_busy()) { VRED_ONCE("fg mv: a one-off submission has not finished: the present side's images are kept"); return; }   // (M.w, M.rw kept: freed by a later call)
+    if (busy) { VRED_ONCE("fg mv: a one-off submission has not finished: the present side's images are kept"); return; }   // (M.w, M.rw kept: freed by a later call)
     vka_queue_idle();
     for (int i = 0; i < 2; i++) img_free(&M.in[i]);
     img_free(&M.key); img_free(&M.field); img_free(&M.pick);
@@ -528,7 +548,7 @@ int vka_fgmv_setup(uint32_t w, uint32_t h) {
           vk.vkCmdFillBuffer(o.cb, M.zb, 0, 256, 0); vk.vkCmdFillBuffer(o.cb, M.ub, 0, VK_WHOLE_SIZE, 0);
           st = once_end(&o); }
       // Not finished: not ready, M.w / M.h and every image kept (late_busy; once its fence signals, the layouts have run and the size check above says ready)
-      if (st == ONCE_PENDING && !once_keep(&o, 1, "the present side's first layouts")) return 0;
+      if (st == ONCE_PENDING && !once_keep(&o, "the present side's first layouts", NULL, NULL, 0)) return 0;
       if (st == ONCE_PENDING) st = ONCE_DONE;
       once_free(&o);
       // Without them the images are still UNDEFINED and the result buffers not cleared: not ready (the images are freed, and the next frame tries again)
@@ -1041,12 +1061,10 @@ static void mv_replay(int tag) {
         if (rf) fprintf(rf, "%s %.4f %016llx %016llx %s\n", tok[1], t, (unsigned long long)hh[0], (unsigned long long)hh[1], hh[0] == hh[1] ? "same" : "DIFFERS");
     }
     fclose(mf); if (rf) fclose(rf);
-    if (pend && !once_keep(&o, 1, "the replay")) { M.uq[0] = M.uq[1] = M.uq[2] = 0; return; }   // (its images, op sets and buffer are leaked: the submission may still use them)
+    rp_res R; memcpy(R.in, in, sizeof in); R.out = out; memcpy(R.zi, zi, sizeof zi); memcpy(R.mi, mi, sizeof mi); memcpy(R.os, os, sizeof os); R.b = b; R.m = m; R.map = map;
+    if (pend && !once_keep(&o, "the replay", rp_free, &R, sizeof R)) { M.uq[0] = M.uq[1] = M.uq[2] = 0; return; }   // (its images, op sets and buffer are kept with the once)
     vka_queue_idle(); once_free(&o); M.uq[0] = M.uq[1] = M.uq[2] = 0;   // (the replay used both pyramid slots: the next live pair has no A)
-    for (int i = 0; i < 5; i++) img_free(&in[i]);
-    img_free(&out); for (int i = 0; i < 2; i++) { img_free(&zi[i]); img_free(&mi[i]); opset_free(&os[i]); }
-    if (map) vk.vkUnmapMemory(V.dev, m);
-    buf_free(&b, &m);
+    rp_free(&R);
     VLOG("fg mv replay: r%d: %d pairs in %.1f s, repeat same %d, differs %d, failed %d (%s/replay.txt)", tag, pairs, mono() - t0, same, differ, failed, dir);
 }
 // The present thread, each game frame (vka_framegen.c)
