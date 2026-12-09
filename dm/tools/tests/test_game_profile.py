@@ -27,6 +27,20 @@ def header(rows):
     return r.returncode, (r.stderr + r.stdout).strip()
 
 
+class HeaderEncoding(unittest.TestCase):
+    def test_title_is_utf8_under_legacy_locale(self):
+        title = 'Profile – with an en dash'
+        with tempfile.TemporaryDirectory() as d:
+            profile = Path(d, ID)
+            profile.mkdir()
+            (profile / 'game.tsv').write_text(TSV.replace('name\tTest', f'name\t{title}'), encoding='utf-8')
+            output = profile / 'game.h'
+            env = {**os.environ, 'DM_GAMES_DIR': d, 'PYTHONUTF8': '0',
+                   'PYTHONCOERCECLOCALE': '0', 'LC_ALL': 'C'}
+            subprocess.run([sys.executable, str(GAME), 'header', ID, str(output)], env=env, check=True)
+            self.assertIn(f'#define DM_GAME_NAME "{title}"'.encode('utf-8'), output.read_bytes())
+
+
 class OcclusionStop(unittest.TestCase):   # occlusion_stop (vka_exec.c oq_report, DM_VK_OQ_STOP's default): on / off, 0 when unset
     def test_rows(self):
         for rows, want in (('', '0'), ('occlusion_stop\toff\n', '0'), ('occlusion_stop\ton\n', '1')):
