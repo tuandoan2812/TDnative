@@ -90,6 +90,59 @@ def write_nup(src, out, *args):
     return out
 
 
+def port_fixture(folder, damaged=False):
+    source = folder / 'source'
+    dump(source)
+    payload = b'A' * 4096 + b'raw tail'
+    rom = source / f'updates/{VER}/romfs'
+    (rom / 'payload').write_bytes(payload)
+    original = write_nup(source, folder / 'original.nup', '--raw')
+    path = folder / 'port.nup'
+    n = nup.open_nup(original)
+    node = n.node(f'update/{VER}/romfs/payload')
+    raw = bytearray(original.read_bytes())
+    # One literal, an overlapping repeat, then the five terminal literals required by LZ4.
+    coded = b'\x1fA\x01\0' + b'\xff' * 15 + b'\xf6\x50AAAAA'
+    extent = struct.pack('<4sIIIQQQ', b'LZ4B', 12, 2, 0, 40, 41 if damaged else 40 + len(coded), 40 + len(coded) + 8)
+    extent += coded + b'raw tail'
+    raw += bytes(-len(raw) % 16)
+    offset = len(raw)
+    raw += extent
+    toc = bytearray(n.toc)
+    f = n.o_file + nup.FILE.size * (node - n.nd)
+    struct.pack_into('<QQ', toc, f + 0x10, offset, len(extent))
+    toc[f + 0x40] = 2
+    raw[nup.SB.size:nup.SB.size + len(toc)] = toc
+    raw[0x18:0x38] = hashlib.sha256(toc).digest()
+    struct.pack_into('<Q', raw, 0x40, len(raw))
+    path.write_bytes(raw)
+    return path, rom
+
+
+class PortFixture(unittest.TestCase):
+    def test_lz4b_seek_and_verify(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = port_fixture(Path(root))
+            n = nup.open_nup(path)
+            node = n.node(f'update/{VER}/romfs/payload')
+            with n.open(node) as stream:
+                stream.seek(4094)
+                self.assertEqual(stream.read(6), b'AAraw ')
+                stream.seek(0)
+                self.assertEqual(stream.read(2), b'AA')
+            self.assertTrue(n.verify(node))
+            with romfs.open(romfs.Path(f'{path}:update/{VER}/romfs/payload'), 'rb') as stream:
+                with romfs.mmap.mmap(stream.fileno(), 0, access=romfs.mmap.ACCESS_READ) as mapped:
+                    self.assertEqual(mapped[-8:], b'raw tail')
+
+    def test_bad_lz4b_offset(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = port_fixture(Path(root), damaged=True)
+            n = nup.open_nup(path)
+            with self.assertRaisesRegex(nup.Error, 'LZ4B extent'):
+                n.read(n.node(f'update/{VER}/romfs/payload'))
+
+
 class Fixture(unittest.TestCase):
     raw_only = False
 
@@ -462,6 +515,10 @@ public final class BuildConfig {
                                + ([sys.executable] if have_zstd() else []), capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
             self.assertRegex(r.stdout, r'^ok \d+')
+            port, _ = port_fixture(t / 'run')
+            r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', 'port', str(port)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
         finally: shutil.rmtree(t, ignore_errors=True)
 
 

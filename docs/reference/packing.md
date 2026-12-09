@@ -462,6 +462,13 @@
 - **Check:** `dm/tools/tests/test_split_targeted.py` (a build without optional keys is taken, renumbered, and equals the full scan; a missing key that is not optional is not taken; the zip probe opens only wanted files). Mario Kart World 1.8.0 (main `d00e4f39…`, a dump without `797e77c2ec4341c5`) on the Mac at J=8: 4 min 8 s before the fix, 3 s after, and the package and the four tables are byte for byte the full scan's. Not yet run on Windows or on the phone.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#builds).
 
+### A NUP file uses LZ4B codec 2
+
+- **Symptom:** The readers report an unknown codec when a NUP extent uses LZ4B.
+- **Cause:** Codec 2 stores independently compressed or raw LZ4 blocks.
+- **Fix:** Validate the offset table and decode the blocks needed for each read. Whole-file verification still checks the decoded SHA-256.
+- **Found on:** [Silksong Switch 2](https://github.com/seedds/nxnative/commit/3e15eba34).
+
 ### A magic read of a .nup file decompressed all of it
 
 - **Symptom:** players report Prepare "stuck" at "Finding the shaders" with no count, from a `.nup` (The Legend of Zelda: Ocarina of Time update 131072, 186,583 RomFS files). Found by reading the code, not in a log: no player `split.log` of it yet.

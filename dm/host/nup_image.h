@@ -48,6 +48,7 @@ size_t ZSTD_decompressStream(ZSTD_DStream *zds, ZSTD_outBuffer *output, ZSTD_inB
 static inline uint64_t dm_now_ns_nup(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 
 #define IMG_ENT_ZSTD 4   // in memory only (a NUP image): a = index in nup_z
+#define IMG_ENT_LZ4B 0x40 // in memory only: a = extent index in nup_aux.z
 #define NUP_NONE 0xFFFFFFFFu
 
 typedef struct {
@@ -64,6 +65,52 @@ typedef struct {
     nup_z *z;
     char what[160];        // "<file> package <selector>", for messages
 } nup_aux;
+
+static int nx_lz4(const uint8_t *src, size_t sn, uint8_t *dst, size_t dn);
+
+static int nup_lz4b_read(romfs_img *m, uint64_t index, uint64_t off, void *dst, size_t size) {
+    const nup_aux *aux = m->aux;
+    const nup_z *z = &aux->z[index];
+    uint8_t h[16], offsets[16];
+    if (!size) return 1;
+    if (z->stored < sizeof h || !romfs_image_read(m->fd, h, sizeof h, (off_t)z->off)) return 0;
+    uint32_t shift, count, flags;
+    memcpy(&shift, h + 4, 4); memcpy(&count, h + 8, 4); memcpy(&flags, h + 12, 4);
+    if (memcmp(h, "LZ4B", 4) || shift < 12 || shift > 16 || flags) return 0;
+    uint64_t block_size = 1u << shift, table = 16 + 8ull * (count + 1ull);
+    uint64_t first, last;
+    if (count != (z->size - 1) / block_size + 1 || table > z->stored ||
+        !romfs_image_read(m->fd, &first, 8, (off_t)(z->off + 16)) ||
+        !romfs_image_read(m->fd, &last, 8, (off_t)(z->off + table - 8)) ||
+        first != table || last != z->stored) return 0;
+
+    uint8_t *scratch = NULL, *out = dst;
+    int ok = 0;
+    while (size) {
+        uint64_t i = off / block_size, inside = off % block_size;
+        uint64_t raw = z->size - i * block_size;
+        if (raw > block_size) raw = block_size;
+        if (!romfs_image_read(m->fd, offsets, sizeof offsets, (off_t)(z->off + 16 + 8 * i))) goto done;
+        uint64_t start, end;
+        memcpy(&start, offsets, 8); memcpy(&end, offsets + 8, 8);
+        if (start < table || end <= start || end > z->stored || end - start > raw) goto done;
+        size_t take = raw - inside < size ? (size_t)(raw - inside) : size;
+        if (end - start == raw) {
+            if (!romfs_image_read(m->fd, out, take, (off_t)(z->off + start + inside))) goto done;
+        } else {
+            if (!scratch && !(scratch = malloc(2 * block_size))) goto done;
+            uint8_t *decoded = scratch + block_size;
+            if (!romfs_image_read(m->fd, scratch, (size_t)(end - start), (off_t)(z->off + start)) ||
+                nx_lz4(scratch, (size_t)(end - start), decoded, (size_t)raw)) goto done;
+            memcpy(out, decoded + inside, take);
+        }
+        out += take; off += take; size -= take;
+    }
+    ok = 1;
+done:
+    free(scratch);
+    return ok;
+}
 
 static void nup_aux_free(void *p) {
     nup_aux *a = p; if (!a) return;
@@ -205,10 +252,10 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
               if (id < nd) { if (seen[id]) NUP_BAD("a directory is reached twice"); seen[id] = 1; queue[qt++] = id; }
               else {
                   uint64_t size = nup_u64(r + 8), xo = nup_u64(r + 0x10), xs = nup_u64(r + 0x18); uint8_t codec = r[0x40];
-                  if (codec > 1) NUP_BAD("unknown codec %u", codec);
+                  if (codec > 2) NUP_BAD("unknown codec %u", codec);
                   if (size && (xo < blob || (xo % 16 && !nsp) || xs > fsize - xo || xo > fsize)) NUP_BAD("a file's extent is out of bounds");
                   if (!codec && xs != size) NUP_BAD("a raw file's extent is not its size");
-                  if (codec == 1) { if (!xs) NUP_BAD("an empty zstd extent"); nz++; }
+                  if (codec) { if (!xs || !size || r[0x41]) NUP_BAD("an invalid compressed extent"); nz++; }
               }
               n++; names += nl;
           }
@@ -245,7 +292,10 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
               if (id < nd) { ent_of[qt] = k; queue[qt++] = id; }
               else {
                   x->type = 1; x->b = nup_u64(r + 8);
-                  if (r[0x40] == 1) { nup_z *z = &aux->z[zi]; z->off = nup_u64(r + 0x10); z->stored = nup_u64(r + 0x18); z->size = x->b; x->a = zi++; x->flags = IMG_ENT_ZSTD; }
+                  if (r[0x40]) {
+                      nup_z *z = &aux->z[zi]; z->off = nup_u64(r + 0x10); z->stored = nup_u64(r + 0x18); z->size = x->b;
+                      x->a = zi++; x->flags = r[0x40] == 2 ? IMG_ENT_LZ4B : IMG_ENT_ZSTD;
+                  }
                   else x->a = nup_u64(r + 0x10);
               }
           }

@@ -135,6 +135,21 @@ public final class NupJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("port")) {
+            Nup nup = Nup.open(new File(args[1]));
+            Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
+            Nup.Node data = nup.lookup(selected, "romfs/payload");
+            byte[] expected = new byte[4104];
+            Arrays.fill(expected, 0, 4096, (byte) 'A');
+            System.arraycopy("raw tail".getBytes(StandardCharsets.UTF_8), 0, expected, 4096, 8);
+            check(data != null && Arrays.equals(nup.read(data, -1), expected), "read compressed and raw LZ4B blocks");
+            check(Arrays.equals(nup.read(data, 3), new byte[] {'A', 'A', 'A'}), "read an LZ4B prefix");
+            java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
+            nup.hashTo(data, hash);
+            check(Arrays.equals(hash.digest(), java.security.MessageDigest.getInstance("SHA-256").digest(expected)), "stream the LZ4B hash");
+            System.out.println("ok " + n);
+            return;
+        }
         if (args[0].equals("real")) { real(new File(args[1]), new File(args[2])); System.out.println("ok " + n); return; }
         File repo = new File(args[0]), t = new File(args[1]);
         names();

@@ -588,7 +588,7 @@ final class Nup {
         byte[] b = toc(r, offFile + 0x50 * fi, 0x50);
         long size = u64(b, 8), eo = u64(b, 0x10), es = u64(b, 0x18);
         int codec = b[0x40] & 0xff;
-        if (codec > 1) throw new IOException(file.getName() + ": a file of codec " + codec + ", which this app does not read");
+        if (codec > 2 || (codec == 2 && (size <= 0 || es <= 0 || b[0x41] != 0))) throw new IOException(file.getName() + ": a file of codec " + codec + ", which this app does not read");
         if (es > 0 && (eo < blobOffset || eo + es > fileSize || eo + es < eo)) throw new IOException(file.getName() + ": a file's extent is outside the blob region");
         return new Node(false, fi, name(r, u32(b, 0), u32(b, 4)), size, eo, es, codec, Arrays.copyOfRange(b, 0x20, 0x40), 0, 0);
     }
@@ -654,7 +654,7 @@ final class Nup {
             }
         }
         if (f.size == 0) return new byte[0];
-        if (f.extentSize > Integer.MAX_VALUE - 16 || (max < 0 && f.size > Integer.MAX_VALUE - 16)) throw new IOException(f.name + " is too large to read into memory");
+        if ((f.codec != 2 && f.extentSize > Integer.MAX_VALUE - 16) || (max < 0 && f.size > Integer.MAX_VALUE - 16)) throw new IOException(f.name + " is too large to read into memory");
         byte[] out;
         try (Source r = source(file)) {
             if (f.codec == 0) {
@@ -662,6 +662,17 @@ final class Nup {
                 int n = (int) (max < 0 ? f.size : Math.min(f.size, max));
                 out = new byte[n];
                 r.read(f.extentOffset, out, 0, n);
+                if (max >= 0) return out;
+            } else if (f.codec == 2) {
+                long n = max < 0 ? f.size : Math.min(f.size, max);
+                if (n > Integer.MAX_VALUE - 16) throw new IOException(f.name + " is too large to read into memory");
+                byte[] result = new byte[(int) n];
+                int[] pos = {0};
+                lz4bTo(r, f, n, (b, off, len) -> {
+                    System.arraycopy(b, off, result, pos[0], len);
+                    pos[0] += len;
+                });
+                out = result;
                 if (max >= 0) return out;
             } else {
                 if (max >= 0) {   // a head (an NSO's build ID, 0x60 bytes of a module of tens of MiB): only the extent's first pieces, not the whole compressed file (Forgejo #214, second path)
@@ -719,6 +730,8 @@ final class Nup {
                     r.read(f.extentOffset + at, buf, 0, k);
                     sink.accept(buf, 0, k);
                 }
+            } else if (f.codec == 2) {
+                lz4bTo(r, f, f.size, sink);
             } else {
                 if (f.extentSize > Integer.MAX_VALUE - 16) throw new IOException(f.name + " is too large to read into memory");
                 byte[] z = new byte[(int) f.extentSize];
@@ -736,6 +749,38 @@ final class Nup {
             throw new IOException(file.getName() + ": " + f.name + ": " + e.getMessage(), e);
         }
         if (synth == null && !Arrays.equals(own.digest(), f.sha256)) throw new IOException(file.getName() + ": " + f.name + " does not match its SHA-256: the file is damaged");
+    }
+
+    /** Read a prefix or stream the whole file, checking each LZ4B block's extent before reading it. */
+    private static void lz4bTo(Source r, Node f, long wanted, Zstd.Sink sink) throws IOException {
+        if (f.extentSize < 16) throw new IOException("truncated LZ4B header");
+        byte[] header = new byte[16];
+        r.read(f.extentOffset, header, 0, header.length);
+        long shift = u32(header, 4), count = u32(header, 8);
+        if (u32(header, 0) != 0x42345a4cL || shift < 12 || shift > 16 || u32(header, 12) != 0)
+            throw new IOException("invalid LZ4B header");
+        int blockSize = 1 << shift;
+        long table = 16 + 8 * (count + 1);
+        byte[] offset = new byte[8];
+        if (count != (f.size - 1) / blockSize + 1 || table > f.extentSize)
+            throw new IOException("invalid LZ4B offset table");
+        r.read(f.extentOffset + 16, offset, 0, 8);
+        long first = u64(offset, 0);
+        r.read(f.extentOffset + table - 8, offset, 0, 8);
+        if (first != table || u64(offset, 0) != f.extentSize)
+            throw new IOException("invalid LZ4B extent bounds");
+        for (long block = 0, pos = 0; pos < wanted; block++, pos += blockSize) {
+            r.read(f.extentOffset + 24 + block * 8, offset, 0, 8);
+            long end = u64(offset, 0);
+            int size = (int) Math.min(blockSize, f.size - pos);
+            if (end <= first || end > f.extentSize || end - first > size)
+                throw new IOException("invalid LZ4B block bounds at " + block);
+            byte[] data = new byte[(int) (end - first)];
+            r.read(f.extentOffset + first, data, 0, data.length);
+            if (data.length < size) data = Nx.NxNca.lz4(data, size);
+            sink.accept(data, 0, (int) Math.min(size, wanted - pos));
+            first = end;
+        }
     }
 
     // ---- Little-endian fields ----
