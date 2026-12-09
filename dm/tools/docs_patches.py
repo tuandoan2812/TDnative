@@ -446,10 +446,13 @@ def page():
             for i, r in enumerate(rules):
                 if 'calls' in r:   # anchored: its sites on the reviewed builds
                     got = [frame_step_sites(r['stub'], others=r.get('others', ()), found=f) for f in r['reviewed']]
-                    n_fs += (len(got[0][0]) + sum(map(len, got[0][2].values()))) * (i == 0); caps_a = got[0][3]
+                    n_fs += (len(got[0][0]) + sum(map(len, got[0][2].values()))) * (i == 0); caps_a = sorted({cap for variant in got for cap in variant[3]})
                     def _fmt_anchored(g):
                         head = ', '.join(f'`+{off:#x}`' for off, _ in g[0]) + ' in it'
-                        tail = '; '.join(f'{label}: ' + ', '.join(f'`+{off:#x}`' for off, _ in sites) for label, sites in g[2].items() if sites)
+                        tail = '; '.join(
+                            f'{label}' + (' from the anchor' if any(off < 0 for off, _ in sites) else '') + ': '
+                            + ', '.join(f'`{off:+#x}`' for off, _ in sites) for label, sites in g[2].items() if sites
+                        )
                         return f'{head} ({tail})' if tail else head
                     shown = list(dict.fromkeys(_fmt_anchored(g) for g in got))
                     lines.append(f'- **anchored frame step** (`{module}` of builds without FRAME_STEP): {r["name"]}: the one function that calls `{r["calls"]}`, its sites checked in each build\'s code; '
