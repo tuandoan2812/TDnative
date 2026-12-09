@@ -663,7 +663,7 @@ int main(void) {
         CHECK(h_fs_OpenFile(&h, "rom:/data/b", MODE_READ) == RES_PATH_NOT_FOUND, "a directory does not open as a file");
         CHECK(h_fs_OpenFile(&h, "rom:/data/a", MODE_WRITE) == RES_FAIL && h_fs_CreateFile("rom:/data/a", 1) == RES_PATH_EXISTS, "refuses writes; create answers \"exists\"");
         int32_t t = -1; CHECK(h_fs_GetEntryType(&t, "rom:/data/b") == RES_OK && t == ENT_DIR && h_fs_GetEntryType(&t, "rom:/data/c") == RES_OK && t == ENT_FILE, "entry types");
-        DirectoryEntry de[4]; int64_t cnt = 0;
+        DirectoryEntry de[8]; int64_t cnt = 0;
         CHECK(h_fs_OpenDirectory(&h, "rom:/data", DIRMODE_DIR | DIRMODE_FILE) == RES_OK && h_fs_DirCount(&cnt, h) == RES_OK && cnt == 3, "a directory of 3 entries (%lld)", (long long)cnt);
         CHECK(h_fs_ReadDirectory(&cnt, de, h, 4) == RES_OK && cnt == 3 && !strcmp(de[0].name, "a") && de[0].size == 5 && de[1].type == ENT_DIR && !strcmp(de[2].name, "c"), "lists a, b, c"); h_fs_CloseDirectory(h);
         CHECK(h_fs_OpenDirectory(&h, "rom:/", DIRMODE_FILE) == RES_OK && h_fs_ReadDirectory(&cnt, de, h, 4) == RES_OK && cnt == 0, "the file filter hides directories"); h_fs_CloseDirectory(h);
@@ -699,6 +699,17 @@ int main(void) {
         CHECK(seen == 4, "with the right types and sizes"); h_fs_CloseDirectory(h);
         CHECK(read_fs("rom:\\data\\a", got, sizeof got) && !strcmp(got, "mod") && read_fs("rom:\\data\\c", got, sizeof got) && !strcmp(got, "xy"), "backslash paths reach the overlay folder and the image");
         h = 0; cnt = -1; CHECK(h_fs_OpenDirectory(&h, "rom:\\data", DIRMODE_DIR | DIRMODE_FILE) == RES_OK && h_fs_DirCount(&cnt, h) == RES_OK && cnt == 4, "and list the merged directory (%lld)", (long long)cnt); h_fs_CloseDirectory(h);
+        int own_program = DM_GAME_PROGRAM_ID & 0xff, other_program = (own_program + 1) & 0xff;
+        char own_key[48], other_key[48];
+        snprintf(own_key, sizeof own_key, "DM_ROMFS_PROGRAM_%d", own_program);
+        snprintf(other_key, sizeof other_key, "DM_ROMFS_PROGRAM_%d", other_program);
+        setenv(own_key, ip, 1); setenv(other_key, ip, 1);
+        CHECK(h_fs_MountRomIdx("own", own_program, NULL, 0) == RES_OK &&
+              read_fs("own:/data/a", got, sizeof got) && !strcmp(got, "mod"), "indexed current program gets the RomFS overlay under an alias");
+        g_nmnt = 0;
+        CHECK(h_fs_MountRomIdx("rom", other_program, NULL, 0) == RES_OK &&
+              read_fs("rom:/data/a", got, sizeof got) && !strcmp(got, "hello"), "another program's RomFS stays separate even under the rom mount name");
+        unsetenv(own_key); unsetenv(other_key);
         unsetenv("DM_ROMFS_OVERLAY"); g_nmnt = 0;
         snprintf(fn, sizeof fn, "%s/2.img", root); CHECK(!link(ip, fn), "stage a DLC image"); setenv("DM_AOC_DIR", root, 1);
         size_t cache = 0;
@@ -737,6 +748,7 @@ int main(void) {
             CHECK(read_fs("aoc2:/data/a", got, sizeof got) && !strcmp(got, "MOD1"), "DLC overlay: first folder wins over second and .img (%s)", got);
             CHECK(read_fs("aoc2:/data/only2", got, sizeof got) && !strcmp(got, "TWO"), "DLC overlay: second folder adds files");
             CHECK(read_fs("aoc2:/data/c", got, sizeof got) && !strcmp(got, "xy"), "DLC overlay: falls back to .img base");
+            CHECK(h_fs_OpenFile(&h, "aoc2:/data/a", MODE_WRITE) == RES_FAIL, "DLC overlay files are read-only");
             int32_t et = -1;
             CHECK(h_fs_GetEntryType(&et, "aoc2:/data/only2") == RES_OK && et == ENT_FILE, "DLC overlay: GetEntryType sees overlay file");
             h = 0; cnt = 0;

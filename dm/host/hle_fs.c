@@ -360,7 +360,7 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
     return RES_OK;
 }
 static Result mount_ex(const char *name, const char *dir, int ro, int txn, int soft) {
-    return mount_impl(name, dir, ro, txn, soft, txn, 0, !strcmp(name, "rom") ? getenv("DM_ROMFS_OVERLAY") : NULL);
+    return mount_impl(name, dir, ro, txn, soft, txn, 0, NULL);
 }
 static Result mount(const char *name, const char *dir, int ro) { return mount_ex(name, dir, ro, 0, 0); }
 
@@ -619,7 +619,11 @@ HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", 
 HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "fsp-srv; rom of program index n → DM_ROMFS_PROGRAM_<n> (DM_ROMFS for 0)", Result, h_fs_MountRomIdx, const char *name, int idx, void *cache, size_t sz) {
     char key[64]; snprintf(key, sizeof key, "DM_ROMFS_PROGRAM_%d", idx);
     const char *dir = getenv(key);
-    if (dir && *dir) { dm_thread_service_request(); return mount(name, dir, 1); }
+    if (dir && *dir) {
+        dm_thread_service_request();
+        const char *overlay = idx == (int)(DM_GAME_PROGRAM_ID & 0xff) ? getenv("DM_ROMFS_OVERLAY") : NULL;
+        return mount_impl(name, dir, 1, 0, 0, 0, 0, overlay);
+    }
     // This program's own index (the low byte of its program ID: 1 for a Switch 2 Edition's program 1) is its own RomFS, DM_ROMFS: Xenoblade Chronicles X: Definitive
     // Edition's Switch 2 Edition (0400453019AA8001) mounts "rom" plainly and "romo" with index 1 (its sts and stso archives, one RomFS in a dump that packs program 1 as the base)
     if (!idx || idx == (int)(DM_GAME_PROGRAM_ID & 0xff)) return h_fs_MountRom(name, cache, sz);

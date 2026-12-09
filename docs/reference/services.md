@@ -424,7 +424,7 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** a loose-file mod for an add-on content (DLC) changes nothing when placed in `DM_ROMFS_OVERLAY`: the game reads that file from a mount created by `nn::fs::MountAddOnContent`, which had no overlay layer.
 - **Cause:** `DM_ROMFS_OVERLAY` attaches only to `MountRom`, while `MountAddOnContent` mounted `DM_AOC_DIR/<index>` (folder or `.img`) with an empty overlay list.
-- **Fix:** `MountAddOnContent` reads `DM_AOC_OVERLAY_<index>=<dir>[:<dir>…]` (`hle_fs.c`, `aoc_overlay_env`) and passes it into `mount_impl` under the mount and path locks, including when a released add-on slot is reused after `Unmount`. Overlay folders are searched in order before the add-on's own folder or `.img`, for `OpenFile`, `GetEntryType`, and merged `OpenDirectory` listings, just as `DM_ROMFS_OVERLAY` is for `MountRom`. A front end that enables DLC mods sets `DM_AOC_OVERLAY_<index>` beside `DM_ROMFS_OVERLAY`.
+- **Fix:** `MountAddOnContent` reads `DM_AOC_OVERLAY_<index>=<dir>[:<dir>…]` and passes it into `mount_impl` under the mount and path locks. A remount refreshes the overlay on a reused slot. `OpenFile`, `GetEntryType`, and merged `OpenDirectory` listings search overlay folders in order before the add-on's own folder or `.img`. `DM_ROMFS_OVERLAY` applies to the running program's RomFS.
 - **Check:** `t_fs` covers `MountAddOnContent` with `DM_AOC_OVERLAY_<n>` on both `.img` and folder add-on mounts: multi-folder precedence, overlay-only files, merged directory listings, isolation between indices, and `Unmount` + remount with changed or cleared overlay.
 - **Found on:** PR [#3153](https://github.com/seedds/nxnative/pull/3153) (split from ARH1 archive virtualization).
 
