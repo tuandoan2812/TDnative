@@ -212,6 +212,7 @@ DM_NUP_CACHE_MB	developer	Diagnostics			text			both
 DM_NUP_DISK_MB	developer	Diagnostics			text			both							
 DM_NUP_FD	developer	Diagnostics			text			both							
 DM_NUP_STAT_S	developer	Diagnostics			text			both							
+DM_NVN_ACQ_BLOCKING	developer	Performance			text			both			acquire_wait				
 DM_NVN_ALLOCPROF	internal	Diagnostics			text			both						Mac or iOS only	
 DM_NVN_API	developer	Graphics			text			both							
 DM_NVN_BARRIER	developer	Graphics			text			both							

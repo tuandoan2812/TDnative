@@ -939,6 +939,8 @@ static int row_apply(module_t *m, unsigned cw, unsigned ch) {
     if (rows[r].off + 8 > m->size || rows[r].off < m->text_end) { LOG("[RED] window_row: main+%#llx is not in main's data; the resolution stays the game's", (unsigned long long)rows[r].off); return 1; }
     if (p[0] != rows[r].w || p[1] != rows[r].h) { LOG("[RED] window_row: main+%#llx holds %ux%u, not the game's %ux%u; the resolution stays the game's", (unsigned long long)rows[r].off, p[0], p[1], rows[r].w, rows[r].h); return 1; }
     if (cw > rows[r].mw || ch > rows[r].mh) { LOG("resolution: %ux%u, the game's own (DM_WINDOW_SIZE=%ux%u is larger than %ux%u: the game's targets are sized for its own modes)", rows[r].w, rows[r].h, cw, ch, rows[r].mw, rows[r].mh); return 1; }
+    // The size is written in even pixels: a side below 2 would become 0
+    if (cw < 2 || ch < 2) { LOG("[RED] DM_WINDOW_SIZE=%ux%u: each side must be at least 2; the resolution stays the game's %ux%u", cw, ch, rows[r].w, rows[r].h); return 1; }
     p[0] = cw & ~1u; p[1] = ch & ~1u;
     LOG("resolution: %ux%u (DM_WINDOW_SIZE; main+%#llx, the game's own %ux%u)", p[0], p[1], (unsigned long long)rows[r].off, rows[r].w, rows[r].h);
     return 1;
