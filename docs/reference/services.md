@@ -1729,6 +1729,13 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** Use the same tier for both Switch 2 queries and allow `DM_DISPLAY_RES` to select the docked limit. A title’s `render_cfg` remains authoritative and Switch 1 enumeration remains 1080p.
 - **Found on:** Android host and tool checks.
 
+### Paired games cannot discover a shared local-wireless session
+
+- **Symptom:** Cross-version local-wireless scans can miss a partner game.
+- **Cause:** The automatic ID was resolved to the program ID even when both games shared a LocalCommunicationId in their control data.
+- **Fix:** Read the first valid NACP local communication ID for automatic Scan and CreateNetwork requests. Use the program ID when the entry is unavailable.
+- **Found on:** [Pokémon Scarlet and Violet](https://github.com/seedds/nxnative/commit/64e919d5e).
+
 ### Local wireless public Scan uses the automatic communication ID
 
 - **Symptom:** an LDN guest can advertise or scan for the sentinel `-1`, or public Scan can miss a room when its BSSID filter bit is set.
