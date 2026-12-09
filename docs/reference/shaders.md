@@ -1254,6 +1254,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** no game symptom; upstream's Jetson Orin sm_87 probes (2,857 rounding differences in 9,216 lanes before, none after on an M4 Pro).
 - **Check:** upstream's `test_dmsh_ampere_orin.py`, a Metal test with its Orin fixture, not in this tree.
 
+### Perspective interpolation expands directed multiplication into several instructions
+
+- **Symptom:** Ocarina of Time pixel shaders grow after rebuilding the translator with directed rounding.
+- **Cause:** The compiler’s IPA perspective-divide sequence uses FMUL.RZ. Eager emulation obscures the interpolation pattern and adds general rounding code.
+- **Fix:** Defer unscaled FMUL.RZ to SSA and narrow only the verified centre and offset interpolation patterns. Keep directed rounding for ordinary multiplies and all pre-multiplies by 1/(2π), so equivalent depth and colour passes round consistently. Signed-zero min/max keeps NVIDIA’s ordering.
+- **Found on:** [Banana Native issue #890](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/890), [upstream IPA matcher](https://github.com/seedds/nxnative/commit/e381c5b6d), and [trig follow-up](https://github.com/seedds/nxnative/commit/70eeb9afd).
+
 ### I2F from a 64-bit integer rounds once
 
 - **Symptom:** `I2F` from a signed or unsigned 64-bit register pair to f32 can give the wrong float; a negative integer close to zero can lose its whole value to cancellation.
@@ -2321,6 +2328,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Cause:** the translator makes a physical-storage-buffer pointer from a buffer address held as two 32-bit words through a 64-bit integer (`%u64 = OpBitcast %ulong %uvec2`, `%p = OpConvertUToPtr %ptr %u64`), so the module declares the `Int64` capability for that one type. A device without `shaderInt64` refuses every pipeline of such a module.
 - **Fix:** general (`vka_spvpatch.c` `vka_spv_no_int64`, called from `vka_shader.c` `lib_words` when `V.int64` is 0). A module whose only 64-bit integer use is that pair is rewritten as `%p = OpBitcast %ptr %uvec2`, which SPIR-V 1.5 allows, and its 64-bit types, their bitcasts and the capability are dropped. The module moves to SPIR-V 1.5, so it also takes the 1.4 rules: each entry point lists every global variable it uses, and the `BufferBlock` storage buffers become `Block` in the `StorageBuffer` class, with every pointer into them. Every variant and retype is made from the rewritten words. A module that uses 64-bit integers another way is left as it is and logged once in red. A device with `shaderInt64` (Turnip) loads the library's words unchanged. No chain version or library changes.
 - **Found on:** [Kirby and the Forgotten Land](../../dm/games/01004D300C5AE000/README.md#found-on-this-game): 7,739 of its library's modules declare `Int64`, all in this shape. All of them are rewritten and pass `spirv-val --target-env vulkan1.3`. AYN Thor (Adreno 740), Qualcomm's driver 676.53.
+
+### Compute preamble resets race later workgroups on Vulkan
+
+- **Symptom:** A scenery or grass list loses entries when workgroups append before invocation zero resets its counter.
+- **Cause:** A single compute dispatch does not order Vulkan workgroups. The guest shader assumes the invocation-zero preamble runs before other workgroups.
+- **Fix:** Recognise constant first-invocation SSBO stores in StructuredIr. The Vulkan replay records all eligible writes before a nonempty direct dispatch, then disables just those guarded stores through the compute support buffer. Indirect dispatches, grids the first-invocation guard does not cover, and incomplete bindings keep the shader's own stores. A guest uniform read before the store keeps the original shader path because it may alias the storage destination. Shader libraries built before this metadata continue to run.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#compute-preamble-stores), from the scenery and GrassCullGrid shaders identified by upstream.
 
 ## Optional page candidates for compute-mesh raw loads
 

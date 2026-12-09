@@ -322,3 +322,8 @@ In the order they block. Line numbers are those of `dm/gfx/vk_android/vka_tex.c`
 - [Upload staging grows within one Vulkan submission (Android)](../../../docs/reference/memory.md#upload-staging-grows-within-one-vulkan-submission-android): its boot ran out of memory on the phone (resolved; the images are the next wall).
 - [Cleared images the GPU never writes hold memory of their own (Android)](../../../docs/reference/memory.md#cleared-images-the-gpu-never-writes-hold-memory-of-their-own-android): its four 16384² R8 terrain targets, sampled but never written in the roaming scene; 1,024 MiB less image memory on the phone (resolved, zs0 / zs1).
 - [The host stops at a module its pack does not have (Android)](../../../docs/reference/packing.md#the-host-stops-at-a-module-its-pack-does-not-have-android): 1.0.0 has no `subsdk1`; the host loads the modules the pack names (`pack.tsv`).
+
+
+### Compute preamble stores
+
+The scenery-list shaders `2ce9071c2f22d74f` and `5fea9b7ddb30e8a8` initialise four words. The GrassCullGrid shaders `a52144763f3f4d33` and `9d65b36d2c14177f` reset an append counter at word 2. Android's Vulkan shader build recognises these preambles in the 1.9.0 sample. Gameplay verification is pending. See [Compute preamble resets](../../../docs/reference/shaders.md#compute-preamble-resets-race-later-workgroups-on-vulkan).

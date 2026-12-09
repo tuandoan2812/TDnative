@@ -1416,7 +1416,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
 // the scratch lock: ~10 KB of writes a draw, ~80 MB a frame in DKB's level), so no two draws' pushes were ever the same and the push dedupe (push_same) never matched them.
 // Graphics stages only: an indirect dispatch's counts are copied into its c0 by the GPU (vka_dispatch). A span lives until the submission's fence (vka_scratch_retire at
 // its commit), so the memo is forgotten at each submission's start (vka_draw_sub_begin)
-typedef struct { VkBuffer buf; VkDeviceSize off; } c0_at;
+typedef struct { VkBuffer buf; VkDeviceSize off; vka_span first_store_support; } c0_at;
 static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
 static struct { int valid; uint64_t gen; vka_span s; } g_gm;
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
@@ -1596,6 +1596,9 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                            memcpy(s.ptr, g_support.ptr, VKA_SUPPORT_SIZE); memcpy(s.ptr, &d->alpha_ref, 4);
                            g_sm_ref.valid = 1; memcpy(&g_sm_ref.ref, &d->alpha_ref, 4); g_sm_ref.s = s; }
                     *bi = (VkDescriptorBufferInfo){s.buf, s.off, VKA_SUPPORT_SIZE};
+                } else if (st == 5 && c0 && c0->first_store_support.buf) {
+                    const vka_span *support = &c0->first_store_support;
+                    *bi = (VkDescriptorBufferInfo){support->buf, support->off, VKA_SUPPORT_SIZE};
                 } else *bi = (VkDescriptorBufferInfo){g_support.buf, g_support.off, VKA_SUPPORT_SIZE};
                 break;
             case VKA_R_DRV: { uint64_t td_ = g_prof ? cntvct() : 0;
@@ -3652,6 +3655,60 @@ static void dsr_watch(void) {
         VRED("NDSR: docked SR idx %d is written and no NDSR network was dispatched in %llu frames: its network may be missing from the shader library (a black scene; "
              "\"compute shader ... missing\" lines), or the game takes another path", dm_docked_sr_idx(), (unsigned long long)(f - first));
 }
+typedef struct {
+    VkBuffer buf;
+    VkDeviceSize off;
+    uint32_t value;
+} first_store_write;
+
+static unsigned first_store_prepare(const vka_dstate *d, const p_dispatch *dp, const vka_shader *cs,
+                                    first_store_write writes[DMSH_VK_FIRST_STORE_MAX], c0_at *c0) {
+    unsigned count = cs->e->first_store_count;
+    if (!count || dp->ind || dp->x <= 0 || dp->y <= 0 || dp->z <= 0) return 0;
+    // The one-dimensional guard proves CTA.x and lane.x only.
+    const uint16_t *local = cs->e->local;
+    if (local[1] == 1 && local[2] == 1 && (dp->y != 1 || dp->z != 1)) return 0;
+    if ((uint64_t)dp->x * local[0] > UINT32_MAX || (uint64_t)dp->y * local[1] > UINT32_MAX ||
+        (uint64_t)dp->z * local[2] > UINT32_MAX) return 0;
+
+    const uint8_t *records = vka_shlib_first_stores(cs->lib, cs->e);
+    for (unsigned i = 0; i < count; i++) {
+        dmsh_vk_first_store store;
+        memcpy(&store, records + i * DMSH_VK_FIRST_STORE_SIZE, sizeof store);
+        vka_range range = d->b.ssbo[5][store.reg];
+        VkDeviceSize offset = (VkDeviceSize)store.word * 4;
+        uint64_t align = cs->lib->h->ssbo_align;
+        uint64_t bias = align ? range.addr & (align - 1) : 0;
+        VkDescriptorBufferInfo dest;
+        if (!range.addr || (range.addr & 3) || offset + 4 > range.size || range.size > UINT64_MAX - bias ||
+            !ssbo_desc(range.addr - bias, range.size + bias, &dest) ||
+            bias + offset + 4 > dest.range || (dest.offset & 3))
+            return 0;
+        writes[i] = (first_store_write){dest.buffer, dest.offset + bias + offset, store.value};
+    }
+
+    vka_span support;
+    if (!vka_scratch(VKA_SUPPORT_SIZE, V.ub_align, &support)) return 0;
+    float already_written = 1.0f;
+    memcpy(support.ptr, g_support.ptr, VKA_SUPPORT_SIZE);
+    memcpy(support.ptr, &already_written, sizeof already_written);
+    c0->first_store_support = support;
+    return count;
+}
+
+static void first_store_record(const first_store_write *writes, unsigned count) {
+    if (!count) return;
+    vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    for (unsigned i = 0; i < count; i++) {
+        if (i) vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vk.vkCmdUpdateBuffer(g_cb, writes[i].buf, writes[i].off, sizeof writes[i].value, &writes[i].value);
+    }
+    vka_barrier_stages(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+}
+
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!d->inited) vka_dstate_reset(d);
@@ -3790,6 +3847,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
           if (rc) vka_tbuf_refresh_force(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);
           else vka_tbuf_refresh(g_wk.r[5][i].tid, g_wk.r[5][i].dim, g_cb);   // buffer textures read as images: their copies (vka_tbuf.c; no pass is open)
       } }
+    first_store_write writes[DMSH_VK_FIRST_STORE_MAX];
+    unsigned first_count = first_store_prepare(d, dp, sh[5], writes, &c0);
     if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_COMPUTE, &c0)) { g_skipped++; return; }
     if (dp->ind && c0.buf) {   // the group counts the GPU wrote, into c0's dispatch words before the dispatch reads them (nvn_mtl.m g_c0_dim_buf); NVN2 reads them at c0 + 4 too
         vka_disp_settle(g_cb);   // (a copy: after the dispatches before it, as before; "Dispatch order")
@@ -3812,6 +3871,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (skip) { vka_barrier(g_cb); g_dispatches++; return; }
     if (vka_gp_active) vka_gp_note('c', sh[5]->key, 0, dp->ind ? 0 : (uint64_t)(dp->x > 0 ? dp->x : 0) * (uint64_t)(dp->y > 0 ? dp->y : 0) * (uint64_t)(dp->z > 0 ? dp->z : 0));
     vka_rw_pre(g_cb);   // DM_VK_RANGE_WATCH
+    first_store_record(writes, first_count);
     vka_crumb(g_cb, CR_DISPATCH, sh[5]->key);   // DM_VK_CRUMBS=2
     vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     if (dp->ind) vk.vkCmdDispatchIndirect(g_cb, ib, io);
