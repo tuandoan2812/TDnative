@@ -170,6 +170,14 @@ void dm_guest_frame_tick(void);        // Called on every present (hle_nvn.c): w
 uint64_t dm_nvn_frame_count(void);
 uint64_t dm_nvn_sub_cpu_ns(void);     // Cumulative CPU nanoseconds of submit (excluding present)
 void dm_backtrace(uint64_t fp);
+// Strip a saved link register's instruction PAC without assuming the kernel's address width.
+static inline uint64_t dm_return_address(uint64_t address) {
+#if defined(__aarch64__)
+    // XPACLRI is a HINT (a no-op on CPUs without pointer authentication).
+    __asm__("mov x30, %0\n\thint #7\n\tmov %0, x30" : "+r"(address) : : "x30");
+#endif
+    return address;
+}
 void crash_watch_progress(uint32_t tick, const char *stage);
 void crash_watch_frame(void);
 void crash_watch_pregame_done(void);
