@@ -203,7 +203,7 @@ void vka_rp_prog_forget(const prog_t *p);   // a finalized program leaves every 
 void vka_rp_set_queue_origin(int on);
 int vka_worker_on(void);                              // DM_VK_WORKER (default 1): submissions are replayed on the replay worker thread
 uint64_t vka_present_reserve(void);
-uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], int origin_ll);
+uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], int origin_ll, uint64_t frame);   // frame: vka_frame() when the game presented
 uint64_t vka_hang_ns(void);                         // how long a fence may make no progress before it is a hang (DM_VK_HANG_S, default 6 s)
 int vka_hung(void);
 void vka_ind_check(void); int vka_ind_split(void);   // DM_VK_IND_PEEK=4 (vka_draw.c): a part's indirect arguments checked as the GPU will read them; passes in parts of their own
@@ -223,8 +223,10 @@ void vka_qtrace(int kind, uint64_t q, uint64_t fence, uint64_t x, uint32_t a, ui
 int vka_qtrace_on(void);
 void vka_qtrace_dump(int hang);   // hang: from the hang report; 0: asked for (DM_VK_QS_TRACE_DUMP)
 // GPU breadcrumbs (vka_exec.c, DM_VK_CRUMBS): the GPU writes a number into host memory at each point; after a lost device the last number written says how far it got
-enum { CR_PART_BEGIN = 1, CR_PART_END, CR_DISPATCH, CR_PASS_END, CR_GATE };   // (CR_GATE: past a gate's wait, level 1)
+#include "vka_crumbs.h"   // CR_*, CRP_*
 void vka_crumb(VkCommandBuffer cb, int kind, uint64_t key);
+void vka_crumb_present_ctx(uint64_t ticket, uint64_t frame, uint64_t fence);   // the present thread: the present about to be recorded (its ticket, the game's frame, its picture's submission)
+void vka_crumb_present(VkCommandBuffer cb, int pos, const char *stage);   // DM_VK_CRUMBS>=1: a crumb in the present's own lane (CRP_START, CRP_STAGE, CRP_END); outside a render pass
 int vka_crumbs_level(void);
 void vka_after(uint64_t fence, void (*fn)(void *), void *arg);   // deferred destruction: fn(arg) once fence is done
 
