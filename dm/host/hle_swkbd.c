@@ -227,9 +227,13 @@ HLE_FORCE("_ZN2nn5swkbd14InlineKeyboard4CalcEv", "inline keyboard per-frame upda
         const char *script = getenv("DM_KBD");
         if (script) { snprintf(text, sizeof text, "%s", script); r = 1; }
         else {
-            char init_utf8[501 * 3 + 1] = "";
-            if (a->length > 0) swkbd_u16_to_u8(a->str, (size_t)a->length, init_utf8, sizeof init_utf8);
+            // Calc runs on the guest stack. Keep the prefill buffer off it.
+            enum { INIT_CAP = 501 * 3 + 1 };
+            char *init_utf8 = malloc(INIT_CAP);
+            if (!init_utf8) die("inline keyboard prefill allocation");
+            swkbd_u16_to_u8(a->str, (size_t)a->length, init_utf8, INIT_CAP);
             guest_clock_freeze_for(2, 1); r = front_text_input("", "", "", init_utf8, max, text, sizeof text); guest_clock_freeze_for(2, 0);
+            free(init_utf8);
         }
     }
     LOG("swkbd: inline keyboard %p → %s%s%s", kb, r > 0 ? "OK '" : enter ? "cancel" : "no enter callback, cancel", r > 0 ? text : "", r > 0 ? "'" : "");
