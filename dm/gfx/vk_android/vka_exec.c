@@ -814,7 +814,7 @@ static void parts_peek(unsigned k) {
 // and the ones recorded after it are printed (vka_exec_hang_report): an observation, which does not show where the GPU stopped (docs/reference/rendering.md "Present crumbs"). Level 2 costs two
 // barriers a dispatch and a pass (timing changes; the barriers order nothing the game needs)
 enum { CRUMB_N = 4096, PCRUMB_N = 256 };   // the replay's lane, and the present's own (its words follow the replay's in the same buffer)
-static crumb_t g_crumb[CRUMB_N], g_pcrumb[PCRUMB_N]; static uint32_t g_crumb_id, g_pcrumb_id, g_crumb_unres = 1;   // g_crumb_unres: the first id recorded since the last commit
+static crumb_t g_crumb[CRUMB_N], g_pcrumb[PCRUMB_N]; static uint64_t g_crumb_id, g_pcrumb_id, g_crumb_unres = 1;   // g_crumb_unres: the first id recorded since the last commit
 static pthread_mutex_t g_crumb_mu = PTHREAD_MUTEX_INITIALIZER;   // the ids and the entries of both lanes: the replay and the present thread write them, the hang report (any thread) copies them
 static uint64_t g_crumb_fence; static int g_crumb_open; static vka_span g_crumb_buf; static int g_crumb_lv = -1;   // g_crumb_fence: the fence of the submission being committed (sub_commit clears g_cur_fence first), g_crumb_open while its end crumb is recorded
 // The present has its own lane: its command buffers are recorded on the present thread, and reach the queue in an order of their own against the replay's submissions, so
@@ -833,10 +833,10 @@ int vka_crumbs_level(void) {
     }
     return __atomic_load_n(&g_crumb_lv, __ATOMIC_RELAXED);
 }
-static void crumb_fill(VkCommandBuffer cb, uint32_t word, uint32_t id) {
+static void crumb_fill(VkCommandBuffer cb, uint32_t word, uint32_t value) {
     VkMemoryBarrier b0 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &b0, 0, NULL, 0, NULL);
-    vk.vkCmdFillBuffer(cb, g_crumb_buf.buf, g_crumb_buf.off + (VkDeviceSize)word * 4, 4, id);
+    vk.vkCmdFillBuffer(cb, g_crumb_buf.buf, g_crumb_buf.off + (VkDeviceSize)word * 4, 4, value);
     VkMemoryBarrier b1 = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b1, 0, NULL, 0, NULL);
 }
@@ -844,28 +844,28 @@ void vka_crumb(VkCommandBuffer cb, int kind, uint64_t key) {   // outside a rend
     if (!cb || vka_hung() || vka_crumbs_level() < (kind == CR_DISPATCH || kind == CR_PASS_END ? 2 : 1)) return;
     unsigned k = (g_slot_i - 1) % NSLOT;
     pthread_mutex_lock(&g_crumb_mu);
-    uint32_t id = ++g_crumb_id; if (!id) id = ++g_crumb_id;
+    uint64_t id = ++g_crumb_id;
     crumb_rec(g_crumb, CRUMB_N, id, crumb_fence_for(g_cur_fence, g_crumb_fence, g_crumb_open), S.serial, g_job_frame_set ? g_job_frame : g_frame, kind, g_slot_parts[k], key);
     pthread_mutex_unlock(&g_crumb_mu);
-    crumb_fill(cb, id % CRUMB_N, id);
+    crumb_fill(cb, (uint32_t)(id % CRUMB_N), (uint32_t)id);
 }
 void vka_crumb_present_ctx(uint64_t ticket, uint64_t frame, uint64_t fence) { if (vka_crumbs_level() < 1) return; g_pc_ticket = ticket; g_pc_frame = frame; g_pc_fence = fence; }
 void vka_crumb_present(VkCommandBuffer cb, int pos, const char *stage) {   // the present thread only
     if (!cb || vka_hung() || vka_crumbs_level() < 1) return;
     pthread_mutex_lock(&g_crumb_mu);
-    uint32_t id = ++g_pcrumb_id; if (!id) id = ++g_pcrumb_id;
+    uint64_t id = ++g_pcrumb_id;
     crumb_present_rec(g_pcrumb, PCRUMB_N, id, g_pc_ticket, g_pc_frame, pos, stage, g_pc_fence);
     pthread_mutex_unlock(&g_crumb_mu);
-    crumb_fill(cb, CRUMB_N + id % PCRUMB_N, id);
+    crumb_fill(cb, CRUMB_N + (uint32_t)(id % PCRUMB_N), (uint32_t)id);
 }
-static void crumb_line(const char *what, uint32_t id, const crumb_t *c) {
+static void crumb_line(const char *what, uint64_t id, const crumb_t *c) {
     char t[300]; crumb_text(t, sizeof t, id, what, c);
     VRED("GPU hang: %s", t);
 }
 static void crumb_lines(const crumb_snap_t *s, const crumb_t *ring, const uint32_t *w, uint32_t n, uint32_t before, uint32_t after) {
-    uint32_t last = s->last;
-    for (uint32_t i = last > before ? last - before : 1; i <= last && last; i++) if (i >= s->lo && w[i % n] == i) crumb_line(i == last ? "the last observed" : "observed", i, &ring[i % n]);
-    for (uint32_t i = last ? last + 1 : s->lo, k = 0; i <= s->hi && k < after; i++, k++) crumb_line("not observed", i, &ring[i % n]);
+    uint64_t last = s->last;
+    for (uint64_t i = last > before ? last - before : 1; i <= last && last; i++) if (i >= s->lo && crumb_seen(w, n, i)) crumb_line(i == last ? "the last observed" : "observed", i, &ring[i % n]);
+    for (uint64_t i = last ? last + 1 : s->lo, k = 0; i <= s->hi && k < after; i++, k++) crumb_line("not observed", i, &ring[i % n]);
 }
 void vka_crumbs_dump(void) {   // once a run (hang_declare)
     if (__atomic_load_n(&g_crumb_lv, __ATOMIC_ACQUIRE) <= 0) return;
@@ -875,14 +875,14 @@ void vka_crumbs_dump(void) {   // once a run (hang_declare)
     crumb_snap_t s = crumb_snap(ring, w, g_crumb, m, CRUMB_N, g_crumb_id), p = crumb_snap(pring, pw, g_pcrumb, m + CRUMB_N, PCRUMB_N, g_pcrumb_id);
     pthread_mutex_unlock(&g_crumb_mu);
     if (s.hi) {
-        VRED("GPU hang: breadcrumbs (DM_VK_CRUMBS=%d): the last crumb observed in host memory is %u of %u recorded (a lost device leaves mapped memory undefined, so this is what could be read, not proof of what ran)", g_crumb_lv, s.last, s.hi);
+        VRED("GPU hang: breadcrumbs (DM_VK_CRUMBS=%d): the last crumb observed in host memory is %llu of %llu recorded (a lost device leaves mapped memory undefined, so this is what could be read, not proof of what ran)", g_crumb_lv, (unsigned long long)s.last, (unsigned long long)s.hi);
         crumb_lines(&s, ring, w, CRUMB_N, 4, 24);
     }
     if (p.hi) {
         char v[500];
-        VRED("GPU hang: present breadcrumbs: the last crumb observed is %u of %u recorded (the present's own lane; the numbers do not compare with the ones above)", p.last, p.hi);
+        VRED("GPU hang: present breadcrumbs: the last crumb observed is %llu of %llu recorded (the present's own lane; the numbers do not compare with the ones above)", (unsigned long long)p.last, (unsigned long long)p.hi);
         crumb_lines(&p, pring, pw, PCRUMB_N, 3, 8);
-        uint32_t next = p.last ? p.last + 1 : p.lo;
+        uint64_t next = p.last ? p.last + 1 : p.lo;
         crumb_present_summary(v, sizeof v, p.last ? &pring[p.last % PCRUMB_N] : NULL, next <= p.hi ? &pring[next % PCRUMB_N] : NULL);
         VRED("GPU hang: present breadcrumbs: %s", v);
     }

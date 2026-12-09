@@ -63,14 +63,23 @@ int main(void) {
         for (uint32_t i = 1; i <= 6; i++) { crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 7); if (i <= 5) mem[i % 4] = i; }   // 6 is recorded and has not run
         crumb_snap_t sn = crumb_snap(copy, w, live, mem, 4, 6);
         for (uint32_t i = 7; i <= 9; i++) { crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 8); mem[i % 4] = i; }   // 9 takes the slot of 5
-        CHECK(sn.lo == 3 && sn.hi == 6 && sn.last == 5 && w[5 % 4] == 5, "lo %u hi %u last %u", sn.lo, sn.hi, sn.last);
-        for (uint32_t i = sn.lo; i <= sn.hi; i++) CHECK(copy[i % 4].key == 100 + i, "crumb %u has present %llu", i, (unsigned long long)copy[i % 4].key);
+        CHECK(sn.lo == 3 && sn.hi == 6 && sn.last == 5 && w[5 % 4] == 5, "lo %llu hi %llu last %llu", (unsigned long long)sn.lo, (unsigned long long)sn.hi, (unsigned long long)sn.last);
+        for (uint64_t i = sn.lo; i <= sn.hi; i++) CHECK(copy[i % 4].key == 100 + i, "crumb %llu has present %llu", (unsigned long long)i, (unsigned long long)copy[i % 4].key);
         crumb_text(b, sizeof b, 5, "the last observed", &copy[5 % 4]);
         CHECK(strstr(b, "breadcrumb 5 ") && strstr(b, "present 105, frame 55"), "%s", b);
         uint32_t old[4] = {4, 1, 2, 3};   // ids 1-4 are the only words, the ring has moved on to 9..12: none of them counts
         for (uint32_t i = 9; i <= 12; i++) crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 9);
         sn = crumb_snap(copy, w, live, old, 4, 12);
-        CHECK(sn.lo == 9 && sn.last == 0, "an overwritten crumb counted: lo %u last %u", sn.lo, sn.last);
+        CHECK(sn.lo == 9 && sn.last == 0, "an overwritten crumb counted: lo %llu last %llu", (unsigned long long)sn.lo, (unsigned long long)sn.last);
+        uint32_t astray[4] = {0, 12, 0, 0};   // 12 in the slot of 9: not its own, so not observed
+        sn = crumb_snap(copy, w, live, astray, 4, 12);
+        CHECK(sn.last == 0, "a crumb counted from another slot: last %llu", (unsigned long long)sn.last);
+        // Past 2^32 (about ten hours at 2,000 crumbs a frame and 60 fps): the words hold the low 32 bits, 0 for 2^32 itself, and the order goes on
+        uint64_t top = (1ull << 32) + 1;
+        for (uint64_t i = top - 3; i <= top; i++) { crumb_present_rec(live, 4, i, i, 1, CRP_START, "start", 9); mem[i % 4] = (uint32_t)(i < top ? i : i - 4); }   // the last has not run
+        sn = crumb_snap(copy, w, live, mem, 4, top);
+        CHECK(sn.lo == top - 3 && sn.last == 1ull << 32 && copy[sn.last % 4].key == 1ull << 32, "past 2^32: lo %llu last %llu", (unsigned long long)sn.lo, (unsigned long long)sn.last);
+        CHECK(crumb_assign(live, 4, 1, top, 5) == 4, "the backfill past 2^32");
     }
     // The fence backfill scans only the ids the ring still holds (ids from..to far beyond its size)
     {
