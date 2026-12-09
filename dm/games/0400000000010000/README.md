@@ -6,7 +6,7 @@ Experimental Android profile for the standalone Switch 2 application. The archiv
 
 - The full split scanned 4,988 RomFS files and `main`. It recovered 66,059 unique NVN2 shaders (26,894 vertex, 39,049 pixel, 113 compute, and 3 geometry). The keys were verified against all records in the extracted package. The Switch 1 profile shares none of these keys.
 - The shader map records first appearances in `ShaderData` (52,392), `EffectData` (10,060), `SystemData` (3,500), `main` (83), and `LayoutData` (24). The split recorded 25,878 BNSH variation pairs and 13,699 supplemental BAHS pipeline pairs.
-- A selected Vulkan build of 2,824 shaders from the opening sequence and their interface partners passed `spirv-val --target-env vulkan1.3` for every module. The phone runs exercised the on-demand layer from an empty cache and used this selected library for repeatable gameplay checks.
+- A selected Vulkan build of 2,824 shaders from the opening sequence and their interface partners passed `spirv-val --target-env vulkan1.3` for every module. The phone runs exercised the on-demand layer from an empty cache and used this selected library (profile input digest `2032a1776430`) for repeatable gameplay checks.
 
 ## Runtime status
 

@@ -32,7 +32,7 @@ Back to the [guides](README.md).
 ## Super Mario Odyssey - Nintendo Switch 2 Edition (`0400000000010000`)
 
 - The 1.4.1 base dump reached Cap Kingdom on an AYN Thor with the system driver and Turnip. The profile uses the game's own 60 fps target. Opening gameplay on the Thor ran below that target.
-- The first launch builds shaders from the dump. The opening can render incompletely while those shaders are being prepared.
+- With **Shaders while playing** enabled by default, the launcher builds missing shaders from the dump during play. Parts of the opening can be missing while the shaders compile. **Build all** targets the full 66,059-shader map. The phone tests covered on-demand startup and gameplay with a 2,824-shader opening library.
 - Details for contributors are in [the game note](../../dm/games/0400000000010000/README.md).
 
 ## Splatoon Raiders (`0400380020056000`)
