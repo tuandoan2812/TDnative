@@ -131,6 +131,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_t2tpath
 	$(B)/t_android_wbfollow
 	$(B)/t_nvn_levelof
+	$(B)/t_nvn_dlssrange
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
 	$(B)/t_android_pworder
@@ -617,6 +618,10 @@ run: $(B)/t_android_t2tpath
 $(B)/t_nvn_levelof: t_nvn_levelof.c ../../gfx/nvn/nvn_tex.c ../../gfx/nvn/nvn_tex.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_levelof.c ../../gfx/nvn/nvn_tex.c
 run: $(B)/t_nvn_levelof
+# The DLSS input sizes GetOptimalSettings answers, with and without the profile's dlss_input_range (nvn_dlss_range.h; hle_nvn.c)
+$(B)/t_nvn_dlssrange: t_nvn_dlssrange.c ../../gfx/nvn/nvn_dlss_range.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_dlssrange.c
+run: $(B)/t_nvn_dlssrange
 run: nvn-replay-storage
 .PHONY: nvn-replay-storage
 nvn-replay-storage: $(B)/t_nvn_cmdarena $(B)/t_android_texcontent
@@ -713,6 +718,13 @@ $(B)/t_android_fgpace: t_android_fgpace.c $(VKA)/vka_fg_pace.h $(VKA)/lsfg/lsfg.
 
 $(B)/t_android_pace: t_android_pace.c $(VKA)/vka_pace.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_pace.c -lm
+# The desired present time with frame generation on the panel's refreshes, in a timing model (vka_fgtime.h; vka_present.c present_one). make fgtime, in `run`
+.PHONY: fgtime
+fgtime: $(B)/t_android_fgtime
+	$(B)/t_android_fgtime
+run: fgtime
+$(B)/t_android_fgtime: t_android_fgtime.c $(VKA)/vka_fgtime.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I.. -o $@ t_android_fgtime.c -lm
 # The deferred acquire wait's state machine (nvn_acq.h; hle_nvn.c nvnWindowAcquireTexture / nvnSyncWait), with fake pacing and two threads
 $(B)/t_android_acqwait: t_android_acqwait.c ../../gfx/nvn/nvn_acq.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c -lpthread

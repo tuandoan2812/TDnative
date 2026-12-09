@@ -232,6 +232,7 @@ DM_NVN_DEPTHOVR	developer	Diagnostics			text			both
 DM_NVN_DIRECT_UPLOAD	developer	Graphics			text			both							
 DM_NVN_DIRTYCHECK	developer	Diagnostics			text			both							
 DM_NVN_DISPATCH_OWN	developer	Graphics			text			both							
+DM_NVN_DLSS_LOWER_DIV	developer	Diagnostics			text			both							
 DM_NVN_DUAL_WANT	developer	Diagnostics			text			both							
 DM_NVN_ENC_LABEL	developer	Diagnostics			text			both							
 DM_NVN_ENC_THREAD	internal	Performance			text			both						Mac or iOS only	
@@ -585,6 +586,8 @@ DM_VK_EVENT_WAIT	developer	Graphics			text			both
 DM_VK_FB_PIN	developer	Diagnostics			text			both							
 DM_VK_FD_ALIAS	developer	Graphics			text			both							
 DM_VK_FG	developer	Graphics			text			both							
+DM_VK_FG_GRID	developer	Graphics			text			both							
+DM_VK_FG_KEEP_RATE	developer	Graphics			text			both							
 DM_VK_FG_OWNFMT	developer	Diagnostics			text			both							
 DM_VK_FG_REFRESH_CAP	developer	Graphics			text			both							
 DM_VK_FOUT_COMPS	developer	Graphics			text			both							
