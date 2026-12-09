@@ -109,8 +109,21 @@ static void test_seeds(void) {
     (void)seeds;
 }
 
+static void test_tessellation_modes(void) {
+    uint32_t hull[0x78 / 4] = {0}, domain[0x78 / 4] = {0};
+    uint32_t *h = hull + 0x58 / 4, *d = domain + 0x58 / 4;
+    h[0] = 0x0007; h[1] = 0x8e7c; h[2] = 1; h[3] = 0x0900;
+    h[4] = h[5] = h[6] = h[7] = 1;
+    d[0] = 0x0004; d[4] = d[6] = 1;
+    CHECK(vka_tess_mode(NULL, (const uint8_t *)hull) == 0, "NVN1 keeps its built modes");
+    CHECK(vka_tess_mode((const uint8_t *)domain, NULL) == VKA_TESS_NV2, "NVN2 defaults");
+    unsigned mode = vka_tess_mode((const uint8_t *)domain, (const uint8_t *)hull);
+    CHECK(mode == (VKA_TESS_NV2 | VKA_TESS_CW | 4), "domain triangles and disabled points override hull; spacing and winding come from hull");
+    CHECK(vka_tess_mode_valid(mode) && !vka_tess_mode_valid(VKA_TESS_NV2 | 3), "valid and invalid prewarm tessellation modes");
+}
+
 int main(void) {
-    test_records(); test_file(); test_seeds();
+    test_records(); test_file(); test_seeds(); test_tessellation_modes();
     if (g_fail) { printf("t_android_pwlist: %d failures\n", g_fail); return 1; }
     printf("t_android_pwlist: ok\n");
     return 0;
