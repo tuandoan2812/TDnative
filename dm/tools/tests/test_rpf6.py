@@ -124,6 +124,31 @@ class Archive(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no root directory'):
             rpf6.Rpf(self.path, bytes(range(32)))
 
+    def test_rejects_repeated_entries(self):
+        archive(self.path, encrypted=False)
+        path = Path(self.path)
+        data = bytearray(path.read_bytes())
+        struct.pack_into('>II', data, 16 + 2 * 20 + 8, 0x80000002, 1)
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, 'more than once'):
+            rpf6.Rpf(path, None)
+
+    def test_checks_table_bounds_before_reading(self):
+        archive(self.path, encrypted=False)
+        path = Path(self.path)
+        data = bytearray(path.read_bytes())
+        struct.pack_into('>I', data, 4, 0xffffffff)
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, 'archive bounds'):
+            rpf6.Rpf(path, None)
+
+    def test_extraction_paths_stay_under_the_selected_directory(self):
+        root = Path(self.tmp.name).resolve()
+        self.assertEqual(rpf6.extract_path(root, 'dir/file'), root / 'dir/file')
+        for name in ('../outside', str(root.parent / 'outside')):
+            with self.assertRaisesRegex(ValueError, 'escapes'):
+                rpf6.extract_path(root, name)
+
     def test_directory_past_the_table_is_an_error(self):
         archive(self.path, encrypted=False)
         d = bytearray(Path(self.path).read_bytes())

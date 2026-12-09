@@ -24,6 +24,7 @@
 # Usage: rpf6.py <main NSO> <file.rpf> [--extract <dir>] lists (or extracts) the files.
 import os, struct, sys, re
 from itertools import chain
+from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
 from romfs import open
 from uepak import aes_decrypt
@@ -138,32 +139,42 @@ class Rpf:
         if h is None: raise ValueError(f'{path}: no RPF6 archive')
         self.path, self.key, (n, names_at, enc) = path, key, h
         with open(path, 'rb') as f:
-            f.seek(16); t = f.read((n * 20 + 15) // 16 * 16)
+            end = f.seek(0, 2)
+            table_size = (n * 20 + 15) // 16 * 16 if enc else n * 20
+            if not n or not 16 + table_size <= names_at <= end:
+                raise ValueError(f'{path}: entry table or names offset runs past the archive bounds')
+            f.seek(16); t = f.read(table_size)
             f.seek(names_at); nt = f.read()
         if enc: t, nt = decrypt(key, t), decrypt(key, nt)
         if not is_root(t): raise ValueError(f'{path}: the first entry is no root directory (wrong key?)')
         self.raw = [struct.unpack_from('>5I', t, 20 * i) for i in range(n)]
         names = {joaat(s.decode()): s.decode() for s in re.findall(rb'[\x20-\x7e]{1,255}(?=\0)', nt)}
         self.files = []   # (path, offset, stored length, length (None for a resource), compressed, resource flags (None for a plain file))
-        def walk(i, prefix):
+        pending, seen = [(0, '')], set()
+        while pending:
+            i, prefix = pending.pop()
+            if i in seen: raise ValueError(f'{path}: directory tree refers to entry {i} more than once')
+            seen.add(i)
             h, a, b, c, _ = self.raw[i]
             name = names.get(h, f'#{h:08x}')
             if b & 0x80000000:
                 first, count = b & 0x7fffffff, c
                 if first + count > n: raise ValueError(f'{path}: directory entry {i} runs past the table')
-                for j in range(first, first + count): walk(j, prefix + name + '/' if i else '')
+                subdir = prefix + name + '/' if i else ''
+                pending.extend((j, subdir) for j in range(first + count - 1, first - 1, -1))
             elif c & 0x80000000: self.files.append((prefix + name, (b & 0x7fffff00) * 8, a & 0x7fffffff, None, bool(c & 0x40000000), c))
             else: self.files.append((prefix + name, (b & 0x7fffffff) * 8, a & 0x7fffffff, c & 0x3fffffff, bool(c & 0x40000000), None))
-        walk(0, '')
 
     def read(self, f, entry, zstd):
         name, off, stored, size, comp, rflags = entry
         f.seek(off); d = f.read(stored)
         if len(d) != stored: raise ValueError(f'{self.path}/{name}: cut off ({len(d)} of {stored} bytes)')
         if rflags is not None:   # a resource: RSC5 or RSC85 header, then its data
-            if d[:4] not in (RSC5, RSC85): raise ValueError(f'{self.path}/{name}: a resource entry, but no RSC5 / RSC85 header at {off:#x}')
+            header_size = 16 if d[:4] == RSC85 else 12
+            if d[:4] not in (RSC5, RSC85) or len(d) < header_size:
+                raise ValueError(f'{self.path}/{name}: missing or truncated RSC5 / RSC85 header at {off:#x}')
             if struct.unpack_from('<I', d, 8)[0] != rflags: raise ValueError(f'{self.path}/{name}: the resource header\'s flags differ from the entry\'s')
-            d = d[16 if d[:4] == RSC85 else 12:]
+            d = d[header_size:]
         if not comp and rflags is None: return d
         u = unpack(d, zstd)
         if u is None and comp and size is not None:   # raw deflate, as on the consoles (audio_switch.rpf's .dat / .dat15 / .dat46 config files): kept only at the entry's length
@@ -188,12 +199,25 @@ def unpack(d, zstd):
         except zlib.error: return None
     return None
 
+def extract_path(out, member):
+    root = Path(out).resolve()
+    path = (root / member).resolve()
+    if path == root or not path.is_relative_to(root):
+        raise ValueError(f'{member!r}: member path escapes the extraction directory')
+    return path
+
+
 if __name__ == '__main__':
     if len(sys.argv) < 3: sys.exit(__doc__ or 'usage: rpf6.py <main NSO> <file.rpf> [--extract <dir>]')
-    key = find_key(sys.argv[1], sys.argv[2])
-    if key is None: sys.exit(f'[RED] no window of main opens {sys.argv[2]}')
-    r = Rpf(sys.argv[2], key)
-    out = sys.argv[sys.argv.index('--extract') + 1] if '--extract' in sys.argv else None
+    _, main, archive, *options = sys.argv
+    if options and (len(options) != 2 or options[0] != '--extract'):
+        sys.exit('usage: rpf6.py <main NSO> <file.rpf> [--extract <dir>]')
+    h = header(archive)
+    if h is None: sys.exit(f'[RED] {archive}: no RPF6 archive')
+    key = find_key(main, archive) if h[2] else None
+    if h[2] and key is None: sys.exit(f'[RED] no window of main opens {archive}')
+    r = Rpf(archive, key)
+    out = options[1] if options else None
     if out:
         from shader_split import zstd_mod
         z = zstd_mod()
@@ -201,5 +225,7 @@ if __name__ == '__main__':
         for e in r.files:
             print(f'{"rsc" if e[3] is None else e[3]:>10} {"z" if e[4] else "-"} {e[0]}')
             if out:
-                p = os.path.join(out, e[0]); os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p, 'wb') as g: g.write(r.read(f, e, z))
+                p = extract_path(out, e[0])
+                p.parent.mkdir(parents=True, exist_ok=True)
+                data = r.read(f, e, z)
+                with p.open('xb') as g: g.write(data)
