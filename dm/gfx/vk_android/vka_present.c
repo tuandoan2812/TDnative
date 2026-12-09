@@ -780,7 +780,7 @@ typedef struct {
     int fit_w, fit_h;      // game frame's crop size for a generated image, zero uses the image's own size
     int first, own;        // first image of the game frame, and whether src holds a guest image reference
     int origin_ll;
-    uint64_t cr_ticket, frame;   // DM_VK_CRUMBS: the game frame's ticket (a generated image has none of its own) and the replay's frame when it was handed over
+    uint64_t cr_ticket, cr_fence, frame;   // DM_VK_CRUMBS: the game frame's ticket and its picture's submission (a generated image keeps them; its own ticket and fence differ), and the frame when the game presented
 } pq_item;
 static pq_item g_pq[PQ];
 static uint64_t g_pq_in, g_pq_read, g_pq_done, g_pq_fill;   // tickets: reserved, taken by the present thread, shown; filled (a ticket is reserved by the game's present, filled when the replay reaches it: vka_worker.c)
@@ -951,7 +951,7 @@ static int present_one(const pq_item *it) {
     VkCommandBuffer cb = g_fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     vk.vkBeginCommandBuffer(cb, &bi);
-    vka_crumb_present_ctx(it->cr_ticket, it->frame, it->fence);
+    vka_crumb_present_ctx(it->cr_ticket, it->frame, it->cr_fence);
     vka_crumb_present(cb, CRP_START, "start");   // DM_VK_CRUMBS>=1: the present's own lane (vka_exec.c): top, between its stages, bottom
     if (it->src && !it->own) vka_crumb_present(cb, CRP_STAGE, "generated frame");
     const char *pstage = "blit";
@@ -1134,7 +1134,7 @@ static void *present_main(void *arg) {
         vka_img *gen[VKA_FG_MAX]; double hold = 0, out_period = 0;   // frame generation: the images shown before this frame, each for hold seconds
         // (vka_fg_frame's work starts with a barrier: with DM_VK_PRESENT_ORDER it waits for the frame by the queue's order too, and its submission no longer blocks
         // the queue lock until the frame ends, which held the replay's next submissions back)
-        vka_crumb_present_ctx(it.cr_ticket, it.frame, it.fence);   // DM_VK_CRUMBS: the present's crumbs name it
+        vka_crumb_present_ctx(it.cr_ticket, it.frame, it.cr_fence);   // DM_VK_CRUMBS: the present's crumbs name it
         int ng = g_surf && !it.own ? vka_fg_frame(it.t.serial, it.has_crop ? it.crop : NULL, it.period, it.fence && present_order(it.fence) ? 0 : it.fence, (int)it.t.d.format, gen, &hold, &out_period, game_t, acquire_wait, game_wait) : 0;
         double game_period = it.period;
         g_fg_on = out_period > 0;
@@ -1178,7 +1178,7 @@ uint64_t vka_present_reserve(void) {
     pthread_mutex_unlock(&g_pmu);
     return tk;
 }
-uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], int origin_ll) {
+uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const int crop[4], int origin_ll, uint64_t frame) {
     vka_layer_poll();   // (a layer the packer made while the game runs: vka_shader.c)
     vka_perf_frame(period_s);
     pthread_mutex_lock(&g_pmu);
@@ -1188,8 +1188,8 @@ uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const in
     // The last submission handed to the queue, not the last fence reserved: a submission another thread is still recording (its fence taken at the top of mtl_sub_commit) would
     // be queued after this copy, which then waits for it forever (a wait-before-signal on one queue). On the Adreno 840 phone that froze the queue while the first level loaded
     // (fence N+2 never reached at N, android-perf c1ff15fa, three runs), and the compositor waiting on the frame restarted the system server
-    if (vka_crumbs_level() > 0) { it->cr_ticket = tk; it->frame = vka_frame(); }
     uint64_t fence = vka_fence_queued();
+    it->cr_ticket = tk; it->cr_fence = fence; it->frame = frame;
     it->ticket = tk; it->fence = fence; it->src = NULL; it->hold = 0; it->fit_w = it->fit_h = 0; it->own = 0;
     g_filled[tk % PRING].n = tk; g_filled[tk % PRING].ns = now_ns();
     uint64_t res = vka_fence_last();
@@ -1205,13 +1205,14 @@ uint64_t vka_present_fill(uint64_t tk, const tex_t *t, double period_s, const in
 // the image over, already queued); crop as in vka_present_fill. The item holds a reference to the image until the present thread has taken its own. Returns the ticket
 // (mtl_present_wait), on the game's thread
 uint64_t vka_present_guest(vka_img *im, double period_s, const int crop[4], uint64_t fence) {
+    uint64_t frame = vka_frame();   // before the reserve, which can wait
     vka_layer_poll(); vka_perf_frame(period_s);
     uint64_t tk = vka_present_reserve();
     pthread_mutex_lock(&g_pmu);
     if (!g_thread_up || tk <= g_pq_fill) { pthread_mutex_unlock(&g_pmu); return tk; }
     pq_item *it = &g_pq[(tk - 1) % PQ];
     memset(&it->t, 0, sizeof it->t); it->period = period_s; it->has_crop = crop != NULL; if (crop) memcpy(it->crop, crop, sizeof it->crop);
-    if (vka_crumbs_level() > 0) { it->cr_ticket = tk; it->frame = vka_frame(); }
+    it->cr_ticket = tk; it->cr_fence = fence; it->frame = frame;
     it->ticket = tk; it->fence = fence; it->src = vka_tex_ref(im); it->own = 1; it->origin_ll = 0; it->hold = 0; it->fit_w = it->fit_h = 0;
     g_pq_fill = tk;
     pthread_cond_broadcast(&g_pcv);

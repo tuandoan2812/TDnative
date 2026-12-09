@@ -1,5 +1,5 @@
 // GPU breadcrumbs, the pure half (vka_exec.c "GPU breadcrumbs", DM_VK_CRUMBS; checked by dm/host/tests/t_android_crumbs.c): what each number the GPU writes stands for,
-// the text of a crumb in the hang report, the fence a crumb belongs to, and the verdict on the present's crumbs. No Vulkan, so it runs on the Mac
+// the text of a crumb in the hang report, the fence a crumb belongs to, the report's copy of a lane, and its summary of the present's crumbs. No Vulkan, so it runs on the Mac
 #ifndef VKA_CRUMBS_H
 #define VKA_CRUMBS_H
 #include <stdint.h>
@@ -53,21 +53,32 @@ static inline void crumb_text(char *out, size_t n, uint32_t id, const char *what
              (unsigned long long)c->q, (unsigned long long)c->frame, c->part);
 }
 
-// What the last crumb observed in host memory says about the present (last: NULL when none was observed; next: the one recorded after it, NULL when there is none). It is an
-// observation made after a lost device, not proof of what ran: Vulkan leaves mapped memory undefined after a loss, and a crumb is written when the GPU reaches the fill,
-// which may lag the stage after it (docs/reference/rendering.md "Present crumbs")
-static inline void crumb_present_verdict(char *out, size_t n, const crumb_t *last, const crumb_t *next) {
-    if (!last) { snprintf(out, n, "no present crumb was observed in host memory: either no present's command buffer reached the GPU, or its writes are not visible after the loss"); return; }
-    if (last->pos == CRP_END)
-        snprintf(out, n, "the last present crumb observed is present %llu's end (frame %llu)%s: its command buffer probably ran to the end, so a stop after it lies in the queue's signals, the swapchain's present or later work",
-                 (unsigned long long)last->key, (unsigned long long)last->frame, next ? "; the next present's crumbs were not observed" : "");
-    else if (last->pos == CRP_GEN_END)
-        snprintf(out, n, "the last present crumb observed is the end of frame generation's command buffer for present %llu (frame %llu): its passes probably ran, the present's own copy that follows has not been observed; this is not a finished present",
-                 (unsigned long long)last->key, (unsigned long long)last->frame);
-    else {
-        char at[64]; if (last->pos == CRP_START) snprintf(at, sizeof at, "its start"); else snprintf(at, sizeof at, "stage %s", last->stage ? last->stage : "?");
-        snprintf(out, n, "the last present crumb observed is present %llu (frame %llu) after %s: the GPU probably stopped inside the present's work after it, up to %s", (unsigned long long)last->key, (unsigned long long)last->frame, at,
-                 next && next->pos == CRP_END ? "its end" : next && next->stage ? next->stage : "the next crumb");
-    }
+// One lane as the hang report reads it: the crumbs' meaning and the words the GPU wrote, copied together. The caller holds the lock the writers take for each new number and
+// its entry (vka_exec.c g_crumb_mu). A number reaches the GPU only after its entry is in place, so no word in the copy is newer than hi, and each number lo..hi has its own
+// entry in ring. Formatted from the live ring, a number could be printed with the entry of the one that took its slot meanwhile
+typedef struct { uint32_t lo, hi, last; } crumb_snap_t;   // the numbers the ring still holds, and the newest of them found in the words (0: none)
+static inline crumb_snap_t crumb_snap(crumb_t *ring, uint32_t *words, const crumb_t *live, const volatile uint32_t *mem, uint32_t n, uint32_t hi) {
+    crumb_snap_t s = {hi > n ? hi - n + 1 : 1, hi, 0};
+    memcpy(ring, live, n * sizeof *ring);
+    for (uint32_t i = 0; i < n; i++) { uint32_t v = words[i] = mem[i]; if (v >= s.lo && v <= hi && v > s.last) s.last = v; }
+    return s;
+}
+
+// The report's last line on the present lane: the last crumb observed in host memory and the next one recorded (last: NULL when none was observed; next: NULL when there is
+// none). It names no place where the GPU stopped, because the crumbs cannot show one: work recorded after a crumb can run before the crumb is visible, and Vulkan leaves
+// mapped memory undefined after a device loss (docs/reference/rendering.md "Present crumbs")
+static inline void crumb_present_at(char *out, size_t n, const crumb_t *c) {
+    char at[64];
+    if (c->pos == CRP_START) snprintf(at, sizeof at, "start%s", c->stage && !strcmp(c->stage, "frame generation") ? " of frame generation" : "");
+    else if (c->pos == CRP_END) snprintf(at, sizeof at, "end");
+    else if (c->pos == CRP_GEN_END) snprintf(at, sizeof at, "end of frame generation");
+    else snprintf(at, sizeof at, "stage %s", c->stage ? c->stage : "?");
+    snprintf(out, n, "present %llu (frame %llu), %s", (unsigned long long)c->key, (unsigned long long)c->frame, at);
+}
+static inline void crumb_present_summary(char *out, size_t n, const crumb_t *last, const crumb_t *next) {
+    char a[128] = "none", b[128] = "none";
+    if (last) crumb_present_at(a, sizeof a, last);
+    if (next) crumb_present_at(b, sizeof b, next);
+    snprintf(out, n, "last observed: %s; next recorded: %s. This does not show where the GPU stopped: later work can run before a crumb is visible, and a lost device can leave this memory undefined", a, b);
 }
 #endif

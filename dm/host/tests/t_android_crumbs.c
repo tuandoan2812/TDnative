@@ -1,4 +1,4 @@
-// GPU breadcrumbs (dm/gfx/vk_android/vka_crumbs.h): the present's crumbs, their text and verdict, and the fence a part-start crumb belongs to
+// GPU breadcrumbs (dm/gfx/vk_android/vka_crumbs.h): the present's crumbs, their text and summary, the report's copy of a lane, and the fence a part-start crumb belongs to
 #include <stdio.h>
 #include <string.h>
 #include "../../gfx/vk_android/vka_crumbs.h"
@@ -20,16 +20,16 @@ int main(void) {
     CHECK(strstr(b, "present stage upscale") && strstr(b, "present 2295") && strstr(b, "frame 2294"), "%s", b);
     crumb_text(b, sizeof b, 4, "the last written", &ring[4]);
     CHECK(strstr(b, "present end") && strstr(b, "(the last written)"), "%s", b);
-    // The verdict: the GPU stopped inside the present (after its stage), after its end, or no present reached it
-    crumb_present_verdict(v, sizeof v, &ring[2], &ring[3]);
-    CHECK(strstr(v, "observed is present 2295") && strstr(v, "after stage upscale") && strstr(v, "frame 2294"), "%s", v);
-    crumb_present_verdict(v, sizeof v, &ring[1], &ring[2]);
-    CHECK(strstr(v, "observed is present 2295") && strstr(v, "after its start"), "%s", v);
-    crumb_present_verdict(v, sizeof v, &ring[4], NULL);
-    CHECK(strstr(v, "present 2295's end") && strstr(v, "queue's signals"), "%s", v);
-    crumb_present_verdict(v, sizeof v, NULL, &ring[1]);
-    CHECK(strstr(v, "no present crumb") && strstr(v, "observed") && !strstr(v, "never"), "%s", v);   // an observation of host memory after a loss, not proof the GPU never started
-    CHECK(strstr(v, "never started") == NULL, "%s", v);
+    // The summary names the last crumb observed and the next recorded, and no place where the GPU stopped
+    crumb_present_summary(v, sizeof v, &ring[2], &ring[3]);
+    CHECK(strstr(v, "last observed: present 2295 (frame 2294), stage upscale") && strstr(v, "next recorded: present 2295 (frame 2294), stage overlay"), "%s", v);
+    CHECK(strstr(v, "does not show where the GPU stopped") && !strstr(v, "probably"), "%s", v);
+    crumb_present_summary(v, sizeof v, &ring[1], &ring[2]);
+    CHECK(strstr(v, "last observed: present 2295 (frame 2294), start;"), "%s", v);
+    crumb_present_summary(v, sizeof v, &ring[4], NULL);
+    CHECK(strstr(v, "(frame 2294), end;") && strstr(v, "next recorded: none") && !strstr(v, "probably"), "%s", v);
+    crumb_present_summary(v, sizeof v, NULL, &ring[1]);
+    CHECK(strstr(v, "last observed: none") && strstr(v, "next recorded: present 2295") && !strstr(v, "never"), "%s", v);
     // A part-start crumb: its submission's fence is not known when the part starts (reserved at commit), so it carries none until the commit sets it; never the
     // previous submission's (the 0.3.51 log of issue 93: "part start, submission 8084" for the first part of 8086)
     CHECK(crumb_fence_for(0, 8086, 0) == 0, "a crumb between submissions took the previous fence");
@@ -48,9 +48,6 @@ int main(void) {
     CHECK(strstr(b, "submission 8087") && strstr(b, "1920x1080"), "%s", b);
     crumb_text(b, sizeof b, 7, "written", &ring[7]);
     CHECK(strstr(b, "submission 7000"), "a reserved fence was overwritten: %s", b);   // crumb_assign sets only those without one
-    // Wording: what is read after a lost device is the last crumb observed, not what the GPU wrote or finished
-    crumb_present_verdict(v, sizeof v, &ring[4], NULL);
-    CHECK(strstr(v, "observed") && !strstr(v, "GPU finished") && !strstr(v, "wrote") && !strstr(v, "never"), "%s", v);
     // Frame generation's command buffer ends before the present's copy: its end crumb is not a finished present
     memset(ring, 0, sizeof ring);
     crumb_present_rec(ring, 16, 1, 9, 8, CRP_START, "frame generation", 5);
@@ -58,8 +55,23 @@ int main(void) {
     crumb_present_rec(ring, 16, 3, 9, 8, CRP_START, "start", 5);
     crumb_text(b, sizeof b, 2, "the last written", &ring[2]);
     CHECK(strstr(b, "frame generation end") && !strstr(b, "present end"), "%s", b);
-    crumb_present_verdict(v, sizeof v, &ring[2], &ring[3]);
-    CHECK(!strstr(v, "queue's signals") && strstr(v, "frame generation") && strstr(v, "observed"), "%s", v);
+    crumb_present_summary(v, sizeof v, &ring[2], &ring[3]);
+    CHECK(strstr(v, "end of frame generation") && strstr(v, "next recorded: present 9 (frame 8), start."), "%s", v);
+    // The report's copy of a lane: a present recorded after it takes the slot of the last crumb observed, and the copy still names the old one (review of #879)
+    {
+        crumb_t live[4], copy[4]; uint32_t mem[4] = {0}, w[4]; memset(live, 0, sizeof live);
+        for (uint32_t i = 1; i <= 6; i++) { crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 7); if (i <= 5) mem[i % 4] = i; }   // 6 is recorded and has not run
+        crumb_snap_t sn = crumb_snap(copy, w, live, mem, 4, 6);
+        for (uint32_t i = 7; i <= 9; i++) { crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 8); mem[i % 4] = i; }   // 9 takes the slot of 5
+        CHECK(sn.lo == 3 && sn.hi == 6 && sn.last == 5 && w[5 % 4] == 5, "lo %u hi %u last %u", sn.lo, sn.hi, sn.last);
+        for (uint32_t i = sn.lo; i <= sn.hi; i++) CHECK(copy[i % 4].key == 100 + i, "crumb %u has present %llu", i, (unsigned long long)copy[i % 4].key);
+        crumb_text(b, sizeof b, 5, "the last observed", &copy[5 % 4]);
+        CHECK(strstr(b, "breadcrumb 5 ") && strstr(b, "present 105, frame 55"), "%s", b);
+        uint32_t old[4] = {4, 1, 2, 3};   // ids 1-4 are the only words, the ring has moved on to 9..12: none of them counts
+        for (uint32_t i = 9; i <= 12; i++) crumb_present_rec(live, 4, i, 100 + i, 50 + i, CRP_START, "start", 9);
+        sn = crumb_snap(copy, w, live, old, 4, 12);
+        CHECK(sn.lo == 9 && sn.last == 0, "an overwritten crumb counted: lo %u last %u", sn.lo, sn.last);
+    }
     // The fence backfill scans only the ids the ring still holds (ids from..to far beyond its size)
     {
         crumb_t big[8]; memset(big, 0, sizeof big);
