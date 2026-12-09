@@ -1255,6 +1255,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** no game symptom; upstream's Jetson Orin sm_87 probes (signed nearest-even: 16 differences in 1,024 lanes before, none after) and synthetic boundary cases in all four modes.
 - **Check:** upstream's `test_dmsh_ampere_orin.py`, a Metal test with its Orin fixture, not in this tree.
 
+### Ampere double ALU and long deferred-write blocks
+
+- **Symptom:** Some Switch 2 shaders stop at F2F with a double operand, I2F from a constant buffer, or more than 256 pending deferred writes.
+- **Cause:** The Ampere decoder lacks the double forms and non-register I2F pairs, and SSA reserves a fixed number of shadow registers.
+- **Fix:** Decode the double opcodes and source pairs and size SSA maps from the shadow registers in each function. The translator uses its existing DoubleToFloat retry to lower FP64 arithmetic to FP32 for Vulkan. This permits translation on devices without shaderFloat64 and loses double precision.
+- **Found on:** [Tears of the Kingdom Switch 2 Edition ALU](https://github.com/seedds/nxnative/commit/90d577afa) and [movie upscaler](https://github.com/seedds/nxnative/commit/622f58fea).
+
 ### F2FP packs BF16 and applies RELU and RZ
 
 - **Symptom:** `F2FP.BF16.PACK_AB` returns a pair of F16 values, `F2FP.RELU.PACK_AB` keeps negative values, and a toward-zero pack can round away from zero or turn a finite value into infinity.
