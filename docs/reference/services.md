@@ -1768,5 +1768,5 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 
 - **Symptom:** Daily-event games can see a user clock change after a host restart or reboot.
 - **Cause:** The steady clock used boot-relative uptime with a source ID that remained fixed.
-- **Fix:** Anchor the steady clock on its first use in each process to UTC seconds since 2000, then advance it with monotonic time. The new source ID makes preexisting snapshots fall back to their network timestamps. The fixed-time mode keeps its previous clock basis.
+- **Fix:** Anchor the steady clock on its first use in each process to UTC seconds since 2000, then advance it with elapsed time that includes device suspend. The new source ID makes preexisting snapshots fall back to their network timestamps. The fixed-time mode keeps its previous clock basis.
 - **Found on:** Upstream nxnative's [Tomodachi Life report](https://github.com/seedds/nxnative/commit/89db2fb59).

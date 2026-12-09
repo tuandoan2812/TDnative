@@ -2,44 +2,70 @@
 // Layout follows the public Horizon ABI: PosixTime = int64 seconds; CalendarTime = {s16 year, s8 month/day/hour/minute/second};
 // CalendarAdditionalInfo = {u32 day of week, u32 day of year, char time zone name[8], u32 DST, s32 UTC offset in seconds}.
 #include "hle.h"
-#include <stdatomic.h>
 #include <time.h>
 
 typedef struct { int16_t year; int8_t month, day, hour, minute, second; int8_t pad; } CalendarTime;
 typedef struct { uint32_t wday, yday; char tzname[8]; uint32_t dst; int32_t offset; } CalendarAdditionalInfo;
 
 // DM_FIXED_TIME=seconds (for deterministic comparison): the user clock always returns this value (and main.c pins the host time zone to UTC)
+static int64_t fixed_seconds;
+static void init_fixed_time(void) {
+    const char *e = getenv("DM_FIXED_TIME");
+    fixed_seconds = e ? strtoll(e, NULL, 0) : -1;
+    if (fixed_seconds >= 0) LOG("DM_FIXED_TIME=%lld: the user clock returns a fixed value", (long long)fixed_seconds);
+}
 static int64_t fixed_time(void) {
-    static int64_t v = -2;
-    if (v == -2) { const char *e = getenv("DM_FIXED_TIME"); v = e ? strtoll(e, 0, 0) : -1;
-                   if (v >= 0) LOG("DM_FIXED_TIME=%lld: the user clock returns a fixed value", (long long)v); }
-    return v;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, init_fixed_time);
+    return fixed_seconds;
+}
+static int64_t elapsed_clock_ns(void) {
+#ifdef __ANDROID__
+    // Include time spent in system suspend, just as the wall clock does.
+    return (int64_t)plat_clock_ns(CLOCK_BOOTTIME);
+#else
+    return (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+#endif
 }
 // DM_TIME=YYYY-MM-DDTHH:MM[:SS] / DM_TIME_OFFSET=<±seconds>: a custom user clock, as Eden's "set the time" does. The clock runs from
 // there instead of the host's: DM_TIME anchors it to the host's monotonic clock (it advances as much as the run lasts), DM_TIME_OFFSET
 // follows the host clock at that offset. DM_FIXED_TIME= keeps precedence (a replay needs the same calendar time every run).
-static void user_clock(int64_t *sec, int64_t *nsec) {
-    static int mode = -2; static int64_t arg, base_ns;   // -1 host clock, 0 offset, 1 fixed start
-    if (mode == -2) {
-        const char *of = getenv("DM_TIME_OFFSET"), *t = getenv("DM_TIME");
-        mode = -1; arg = 0;
-        if (of && *of) { mode = 0; arg = (int64_t)strtoll(of, NULL, 0); LOG("DM_TIME_OFFSET=%lld: the user clock runs %+lld s off the host clock", (long long)arg, (long long)arg); }
-        else if (t && *t) {
-            struct tm tm; memset(&tm, 0, sizeof tm); tm.tm_sec = 0;
-            if (sscanf(t, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) >= 5) {
-                tm.tm_year -= 1900; tm.tm_mon -= 1;
-                // local wall-clock time, as Eden's "set the time" means it: the fields are read in the host's zone (DM_TZ, else the
-                // system's), not in UTC. timegm gives the fields as UTC; the zone's offset at that instant moves them back
-                mode = 1; arg = (int64_t)timegm(&tm);
-                { struct tm lt; time_t e = (time_t)arg; if (localtime_r(&e, &lt)) arg -= (int64_t)lt.tm_gmtoff; }
-                base_ns = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
-                LOG("DM_TIME=%s: the user clock starts there and advances (epoch %lld, local time)", t, (long long)arg);
-            } else LOG("[RED] DM_TIME=%s: want YYYY-MM-DDTHH:MM[:SS]", t);
-        }
+static struct {
+    int mode;   // 0 host clock with optional offset, 1 custom start
+    int64_t arg, base_ns;
+} user_time;
+static void init_user_clock(void) {
+    const char *of = getenv("DM_TIME_OFFSET"), *t = getenv("DM_TIME");
+    if (of && *of) {
+        user_time.arg = (int64_t)strtoll(of, NULL, 0);
+        LOG("DM_TIME_OFFSET=%lld: the user clock runs %+lld s off the host clock", (long long)user_time.arg, (long long)user_time.arg);
+    } else if (t && *t) {
+        struct tm tm; memset(&tm, 0, sizeof tm); tm.tm_sec = 0;
+        if (sscanf(t, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) >= 5) {
+            tm.tm_year -= 1900; tm.tm_mon -= 1;
+            // local wall-clock time, as Eden's "set the time" means it: the fields are read in the host's zone (DM_TZ, else the
+            // system's), not in UTC. timegm gives the fields as UTC; the zone's offset at that instant moves them back
+            time_t epoch = timegm(&tm);
+            struct tm local;
+            user_time.mode = 1;
+            user_time.arg = (int64_t)epoch;
+            if (localtime_r(&epoch, &local)) user_time.arg -= (int64_t)local.tm_gmtoff;
+            user_time.base_ns = elapsed_clock_ns();
+            LOG("DM_TIME=%s: the user clock starts there and advances (epoch %lld, local time)", t, (long long)user_time.arg);
+        } else LOG("[RED] DM_TIME=%s: want YYYY-MM-DDTHH:MM[:SS]", t);
     }
-    if (mode == 1) { int64_t ns = (int64_t)plat_clock_ns(CLOCK_MONOTONIC) - base_ns; *sec = arg + ns / 1000000000; *nsec = ns % 1000000000; return; }
+}
+static void user_clock(int64_t *sec, int64_t *nsec) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, init_user_clock);
+    if (user_time.mode == 1) {
+        int64_t ns = elapsed_clock_ns() - user_time.base_ns;
+        *sec = user_time.arg + ns / 1000000000;
+        *nsec = ns % 1000000000;
+        return;
+    }
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
-    *sec = (int64_t)ts.tv_sec + (mode == 0 ? arg : 0); *nsec = ts.tv_nsec;
+    *sec = (int64_t)ts.tv_sec + user_time.arg; *nsec = ts.tv_nsec;
 }
 static int64_t user_now(void) { int64_t s, ns; user_clock(&s, &ns); return s; }
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }
@@ -51,17 +77,21 @@ static const int64_t ns_per_second = 1000000000;
 static pthread_once_t steady_once = PTHREAD_ONCE_INIT;
 static int64_t steady_base_ns;
 static void init_steady(void) {
-    int64_t before = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    int64_t before = elapsed_clock_ns();
     int64_t wall = (int64_t)plat_clock_ns(CLOCK_REALTIME);
-    int64_t after = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    int64_t after = elapsed_clock_ns();
     int64_t since_epoch = wall - STEADY_EPOCH * ns_per_second;
     steady_base_ns = (since_epoch > 0 ? since_epoch : 0) - (before + (after - before) / 2);
 }
 static int64_t steady_value(int64_t mono_ns, int64_t fixed) {
     if (fixed >= 0) return mono_ns;
-    pthread_once(&steady_once, init_steady);
     int64_t ns = mono_ns + steady_base_ns;
     return ns > 0 ? ns : 0;
+}
+static int64_t steady_sample_ns(int64_t fixed) {
+    if (fixed >= 0) return (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    pthread_once(&steady_once, init_steady);
+    return elapsed_clock_ns();
 }
 static void write_steady_point(uint8_t *out, int64_t seconds, int64_t fixed) {
     memcpy(out, &seconds, 8);
@@ -69,8 +99,7 @@ static void write_steady_point(uint8_t *out, int64_t seconds, int64_t fixed) {
 }
 HLE_FORCE("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE", "steady clock from a fixed epoch and host monotonic time", Result, h_time_SteadyNow, uint8_t *out) {
     int64_t fixed = fixed_time();
-    if (fixed < 0) pthread_once(&steady_once, init_steady);
-    int64_t ns = steady_value((int64_t)plat_clock_ns(CLOCK_MONOTONIC), fixed);
+    int64_t ns = steady_value(steady_sample_ns(fixed), fixed);
     write_steady_point(out, ns / ns_per_second, fixed);
     return RES_OK;
 }
@@ -98,8 +127,7 @@ HLE_FORCE("_ZN2nn4time43GetAdjustableUserSystemClockCurrentTimespecEP8timespec",
 // → std::terminate). The host's monotonic clock is the steady clock here, so clock_gettime and the steadiness agree
 static int h_time_mono_timespec(int64_t *ts) {
     int64_t fixed = fixed_time();
-    if (fixed < 0) pthread_once(&steady_once, init_steady);
-    int64_t ns = steady_value((int64_t)plat_clock_ns(CLOCK_MONOTONIC), fixed);
+    int64_t ns = steady_value(steady_sample_ns(fixed), fixed);
     ts[0] = ns / ns_per_second; ts[1] = ns % ns_per_second;
     return 0;
 }
@@ -114,9 +142,8 @@ HLE_FORCE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", "C li
 // After upstream nxnative (PR #3065)
 typedef struct { int64_t user_ns, steady_ns; } time_sample;
 static time_sample sample_clocks(int64_t fixed) {
-    if (fixed < 0) pthread_once(&steady_once, init_steady);
-    int64_t before = (int64_t)plat_clock_ns(CLOCK_MONOTONIC), s, ns; user_clock(&s, &ns);
-    int64_t after = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    int64_t before = steady_sample_ns(fixed), s, ns; user_clock(&s, &ns);
+    int64_t after = steady_sample_ns(fixed);
     return (time_sample){s * 1000000000 + ns, steady_value(before + (after - before) / 2, fixed)};
 }
 static time_sample read_clock_context(uint8_t *out, int64_t fixed) {
