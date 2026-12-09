@@ -1,0 +1,26 @@
+name: Sync BananaNative Upstream
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout TDnative
+        uses: actions/checkout@v4
+        with:
+          ref: Android
+          fetch-depth: 0
+
+      - name: Sync from BananaNative
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git
+          git fetch upstream Android
+          git merge upstream/Android --no-edit
+          git push origin Android
