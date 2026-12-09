@@ -13,7 +13,7 @@ jobs:
       - name: Checkout TDnative
         uses: actions/checkout@v4
         with:
-          ref: Android
+          ref: android
           fetch-depth: 0
 
       - name: Sync from BananaNative
@@ -21,6 +21,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git
-          git fetch upstream Android
-          git merge upstream/Android --no-edit
-          git push origin Android
+          git fetch upstream android
+          git merge upstream/android --no-edit
+          git push origin android
