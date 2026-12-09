@@ -1114,15 +1114,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 }
             }
 
-            // The root pack lists prepared sibling programs. Older packs can resolve their child pack directly.
+            // Only use sibling packs published by this root pack. An older Prepare can leave extra directories.
             Map<Integer, String> programRomfs = new LinkedHashMap<>();
             Pack rootPack = program == 0 ? pack : Pack.read(basePack);
             programRomfs.putAll(rootPack.romfsProgramPaths(game));
             programRomfs.putAll(pack.romfsProgramPaths(game));
             if (program > 0) programRomfs.putIfAbsent(0, rootPack.romfsPath(game));
             long activeId = Long.parseUnsignedLong(progId, 16);
-            for (int i = 0; i < 256; i++) {
-                if (i == program) continue;
+            for (int i : rootPack.siblingPrograms(program)) {
                 File siblingDir = i == 0 ? basePack : new File(basePack, "p" + i);
                 if (!new File(siblingDir, "pack.tsv").isFile()) continue;
                 Pack sibling;
@@ -1136,6 +1135,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                     String path = sibling.romfsPath(game);
                     if (path != null) programRomfs.put(i, path);
                 }
+                if (programRomfs.get(i) == null) continue;
                 File library = ShaderLibs.hostLibrary(siblingDir, sibling.titleId, BuildConfig.NX_DMSH_VK_CHAIN,
                         BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
                 if (library != null) env.add("DM_VK_SIBLING_SHLIB_" + i + "=" + sibling.titleId + "\t" + library.getPath());
