@@ -193,21 +193,21 @@ HLE_FORCE("_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE", "display HDR
 // A game with a render_cfg row (dm/host/hle_render.c): the level that holds the player's output, at least the graphics quality's minimum. Weak default for builds without it
 HLE_FORCE("_ZN2nn2vi31QueryDisplayBufferMaxResolutionEPNS0_19BufferMaxResolutionEPKNS0_7DisplayE", "the display's largest buffer: render_cfg, the handheld screen or the console's DM_DISPLAY_RES tier", Result, h_vi_MaxRes, uint32_t *res, const void *disp) {
     (void)disp; if (res) *res = vi_max_tier(); return RES_OK; }
-__attribute__((weak)) int nvn_vrr_available(void) { return 0; }
-__attribute__((weak)) void nvn_vrr_set(int fps) { (void)fps; }
-HLE_FORCE("_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE", "display VRR: opt-in presentation timing", Result, h_vi_VrrSupported, uint8_t *on, const void *disp) {
-    (void)disp; if (on) *on = (uint8_t)nvn_vrr_available(); return RES_OK; }
+__attribute__((weak)) int nvn_extended_pacing_available(void) { return 0; }
+__attribute__((weak)) void nvn_extended_pacing_set(int fps) { (void)fps; }
+HLE_FORCE("_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE", "display VRR: the host has no verified panel VRR capability", Result, h_vi_VrrSupported, uint8_t *on, const void *disp) {
+    (void)disp; if (on) *on = 0; return RES_OK; }
 HLE_FORCE("_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb", "display VRR capability: disabling clears the extended interval", Result, h_vi_SetVrr, void *disp, unsigned on) {
-    (void)disp; if (!(on & 0xff)) nvn_vrr_set(0); return RES_OK; }
+    (void)disp; if (!(on & 0xff)) nvn_extended_pacing_set(0); return RES_OK; }
 // The extended swap interval expresses a presentation rate as (1, fps).
 HLE_FORCE("_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii", "layer extended swap interval", Result, h_vi_ExtSwap,
           void *layer, int a, int b) {
     (void)layer;
-    if (a == 1 && b > 0 && b <= 120 && nvn_vrr_available()) nvn_vrr_set(b);
-    else nvn_vrr_set(0);
+    if (a == 1 && b > 0 && b <= 120 && nvn_extended_pacing_available()) nvn_extended_pacing_set(b);
+    else nvn_extended_pacing_set(0);
     return RES_OK; }
 HLE_FORCE("_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE", "layer extended swap interval cleared", Result, h_vi_ExtSwapClear, void *layer) {
-    (void)layer; nvn_vrr_set(0); return RES_OK; }
+    (void)layer; nvn_extended_pacing_set(0); return RES_OK; }
 HLE_FORCE("_ZN2nn2vi35SetLayerNextHdrContentGamutMetadataEPNS0_5LayerENS0_15HdrContentGamutE", "layer HDR metadata: SDR output, nothing to apply", Result, h_vi_HdrGamut, void *layer, int g) {
     (void)layer; (void)g; return RES_OK; }
 HLE_FORCE("_ZN2nn2vi39SetLayerNextHdrToSdrToneMappingMetadataEPNS0_5LayerENS0_14HdrToneMappingE", "layer HDR metadata: SDR output, nothing to apply", Result, h_vi_HdrToneMap, void *layer, int m) {
