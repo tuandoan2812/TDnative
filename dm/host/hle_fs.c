@@ -22,6 +22,7 @@
 #define HLE_FORCE HLE_FORCE_BIG
 
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1
+#define RES_MOUNT_NAME_EXISTS 0x7802u // fs module 2, description 60
 #define RES_PATH_EXISTS    0x402u      // fs module 2, description 2
 #define RES_RENAME_OTHER_FS 0x2F2402u    // fs module 2, description 6034
 #define RES_TARGET_NOT_FOUND 0x7D402u   // fs module 2, description 1002
@@ -265,6 +266,11 @@ static Result mount_impl(const char *name, const char *dir, int ro, int txn, int
     int back = -1;
     for (int i = 0; i < g_nmnt; i++) {
         if (mnt_named(&g_mnt[i], name)) {
+            // A second writable save mount cannot take ownership of an active name.
+            if (txn) {
+                pthread_mutex_unlock(&g_lock);
+                return RES_MOUNT_NAME_EXISTS;
+            }
             // A releasable mount under a name in use: the same target again is harmless, another one is refused (MountNameAlreadyExists), as on Horizon
             if (releasable || save) {
                 const char *backing = g_mnt[i].commit[0] ? g_mnt[i].commit : g_mnt[i].dir;
