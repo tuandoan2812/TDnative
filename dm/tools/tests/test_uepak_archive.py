@@ -54,6 +54,25 @@ class Decode(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'ray module ranges or frequency'):
             shader_split.ue_shaders(archive([(ray, ray, 6)]), '/archive')
 
+        def inline_table(record, frequency):
+            return struct.pack('<I20xII', 1, 1, len(record)) + record + struct.pack('<IB', len(ray), frequency)
+
+        compressed = b'\x8c\x0a' + bytes(8)
+        with patch.object(shader_split, 'oodle_supposed', return_value=ray):
+            found = []
+            shader_split.ue_inline_shaders(inline_table(compressed, 8), '/inline', found)
+            self.assertEqual(found, [])
+            with self.assertRaisesRegex(SystemExit, 'LSLG ray frequency 6, expected 8'):
+                shader_split.ue_inline_shaders(inline_table(compressed, 6), '/inline', found)
+
+        # A table detected by its first Oodle record can also hold stored ray records.
+        first = struct.pack('<I', len(compressed)) + compressed + struct.pack('<IB', len(ray), 8)
+        second = struct.pack('<I', len(ray)) + ray + struct.pack('<IB', len(ray), 6)
+        table = struct.pack('<I40xI', 2, 2) + first + second
+        with patch.object(shader_split, 'oodle_supposed', return_value=ray):
+            with self.assertRaisesRegex(SystemExit, 'LSLG ray frequency 6, expected 8'):
+                shader_split.ue_inline_shaders(table, '/inline', [])
+
     def test_unscheduled_iostore_files_bypass_loose_shader_scan(self):
         import shader_split
         with tempfile.TemporaryDirectory() as tmp:

@@ -3465,8 +3465,11 @@ def ue_inline_shaders(d, label, out):
     first literals, which are the record's LSLG: the token (and its literal length bytes) right in front, the length before them, and a block that decodes to exactly the raw size after it.
     The engine combines vertex and pixel shaders per draw (separable_pairs)"""
     import zlib, lz4.block
-    def take(s, at, *, probe=False):
-        if s[:4] == b'LSLG' and s[4:6] in uepak.LSLG_RT_FREQUENCY:
+    def take(s, at, *, probe=False, frequency=None):
+        rt_frequency = uepak.LSLG_RT_FREQUENCY.get(bytes(s[4:6])) if s[:4] == b'LSLG' else None
+        if rt_frequency is not None:
+            if frequency is not None and frequency != rt_frequency:
+                red(f'{label}: the shader record at {at:#x} has LSLG ray frequency {frequency}, expected {rt_frequency}')
             if uepak.lslg_rt_records(s) is not None:
                 return True  # Vulkan's shader package contains raster and compute stages.
             if probe: return False
@@ -3526,7 +3529,9 @@ def ue_inline_shaders(d, label, out):
         s = first.pop(at, None)
         if s is None: s = d[at:at + n] if n == raw else oodle(bytes(d[at:at + n]), raw)
         if s[:4] == b'LSLG':
-            if n != raw: take(s, at)   # one stored as it is, its length in front, the scan for LSLG above took already
+            # The loose scan has no frequency. Check ray records again when the table supplies it.
+            if n != raw or bytes(s[4:6]) in uepak.LSLG_RT_FREQUENCY:
+                take(s, at, frequency=f)
             continue
         rec = uepak.sage_record(s)
         if not rec: red(f'{label}: the shader record at {at:#x} (frequency {f}) is not a record of the known layout')
