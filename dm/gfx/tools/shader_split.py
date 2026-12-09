@@ -3905,6 +3905,16 @@ def unsized(d, where):
     print(f'[RED] {where}: a size-prefixed frame that did not open ({why}): the file is read as it is', flush=True)   # a container that stays closed holds its shaders unread
     return d
 
+def unity_has_nvn2_header(code):
+    """Compute objects use renderer 29 for both NVN layouts. Inspect the declared stage offsets."""
+    start = struct.calcsize(UNITY_NVN2_HEADER)
+    if len(code) < start:
+        return False
+    header = struct.unpack_from(UNITY_NVN2_HEADER, code)
+    return any(off >= 0 and nvn2_ctl(code[start + off:start + off + NVN2_KEY_CTL])
+               for off, nctl in zip(header[9:18], header[18:27]) if nctl >= NVN2_KEY_CTL)
+
+
 def unity_program(code, where, stage=None, *, nvn2=False):
     """Unity's Switch program code → [(stage, control, code)]; stage = the subprogram's stage from m_ParsedForm, which only the pre-2019.3 layout needs"""
     if not nvn2 and len(code) >= 0x14 and code[0x10:0x14] == CTL_MAGIC:   # before 2019.3: 0x10 header + control section + code area, one stage
@@ -3975,8 +3985,7 @@ def unity_compute(x, base, trees):
                         # unity_program raised on it, and the whole file went as unreadable, its 152 Shader objects with it
                         if not u['code']: empty.append(where); continue
                         code = u['code']
-                        start = struct.calcsize(UNITY_NVN2_HEADER)
-                        nvn2 = v.get('targetRenderer') == 29 and nvn2_ctl(code[start:start + NVN2_KEY_CTL])
+                        nvn2 = v.get('targetRenderer') == 29 and unity_has_nvn2_header(code)
                         out.extend((where, st, ctl, cd) for st, ctl, cd in unity_program(code, where, 'cs', nvn2=nvn2))
         if empty: print(f'unity compute: {len(empty)} kernel variant(s) without code left out (first: {empty[0]})', flush=True)   # counted, not silent
     except unityfs.NoTree as e:

@@ -18,9 +18,9 @@ def shader(stage):
     return stage, bytes(ctl), bytes(code)
 
 
-def program(*slots):
+def program(*slots, padding=0):
     header = [0] * 9 + [-1] * 9 + [0] * 19
-    payload = bytearray()
+    payload = bytearray(padding)
     for slot, (_, ctl, code) in slots:
         header[9 + slot] = len(payload)
         header[18 + slot] = len(ctl)
@@ -40,6 +40,13 @@ class UnityNvn2Tests(unittest.TestCase):
     def test_compute_reads_ninth_slot(self):
         compute = shader('cs')
         self.assertEqual(split.unity_program(program((8, compute)), 'fixture', nvn2=True), [compute])
+
+    def test_detects_nvn2_compute_after_padding(self):
+        compute = shader('cs')
+        blob = program((8, compute), padding=16)
+        self.assertTrue(split.unity_has_nvn2_header(blob))
+        self.assertEqual(split.unity_program(blob, 'fixture', 'cs', nvn2=True), [compute])
+        self.assertFalse(split.unity_has_nvn2_header(bytes(0x100)))
 
     def test_rejects_truncated_stage_block(self):
         with self.assertRaisesRegex(SystemExit, 'stage 8 block out of bounds'):
