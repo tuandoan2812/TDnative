@@ -207,7 +207,7 @@ if VARIANT:   # a game variant's cuts on top of the build's own (VARIANT_CUTS); 
         assert not have & {c[0] for c in vc}, f"variant {VARIANT} cuts overlap the build's own CUTS at {sorted(have & {c[0] for c in vc})}"
         cuts += vc; print(f'{NAME}: variant {VARIANT}: {len(vc)} cuts added')
 if BUILD_ID not in PATCHES['CUTS']:
-    from nso_match import resolve
+    from nso_match import resolve, sdk_rule_module
     profile = os.path.basename(os.environ.get('DM_GAME', '').rstrip('/'))
     # the repository profile's build rows (a derived profile replaces them with its own version's): the builds of this module the game was brought up on, and what they had cut
     known, rows, own = [], [], set()
@@ -223,7 +223,7 @@ if BUILD_ID not in PATCHES['CUTS']:
             if bid and bid != BUILD_ID and PATCHES['CUTS'].get(bid): known.append((bid, c[2], len(PATCHES['CUTS'][bid])))
     outcomes, sdk_outcomes = [], []
     cuts += resolve(IMG, TEXT_END, PATCHES['MATCH_CUTS'].get(profile, {}).get(NAME, []), outcomes=outcomes)
-    cuts += resolve(IMG, TEXT_END, PATCHES['SDK_MATCH_CUTS'].get(NAME, []), outcomes=sdk_outcomes, red=False)
+    cuts += resolve(IMG, TEXT_END, PATCHES['SDK_MATCH_CUTS'].get(sdk_rule_module(NAME, IMG), []), outcomes=sdk_outcomes, red=False)
     if BUILD_ID not in own and (known or outcomes or sdk_outcomes):   # a build the game was brought up on lost nothing
         os.makedirs(outdir, exist_ok=True)
         with open(os.path.join(outdir, NAME + '.match.tsv'), 'w', encoding='utf-8', newline='\n') as f:

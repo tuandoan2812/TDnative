@@ -3465,14 +3465,33 @@ def ue_inline_shaders(d, label, out):
     first literals, which are the record's LSLG: the token (and its literal length bytes) right in front, the length before them, and a block that decodes to exactly the raw size after it.
     The engine combines vertex and pixel shaders per draw (separable_pairs)"""
     import zlib, lz4.block
-    def take(s, at):
+    def take(s, at, *, probe=False):
+        if s[:4] == b'LSLG' and s[4:6] in uepak.LSLG_RT_FREQUENCY:
+            if uepak.lslg_rt_records(s) is not None:
+                return True  # Vulkan's shader package contains raster and compute stages.
+            if probe: return False
+            red(f'{label}: the shader record at {at:#x} has invalid LSLG ray module ranges')
         rec = uepak.lslg(s)
-        if not rec: red(f'{label}: the shader record at {at:#x} is not an LSLG record of the known layout')
-        tag, ctl, code = rec; st = UE_TAG.get(tag)
-        if not st: red(f'{label}: the shader record at {at:#x} has stage tag {tag}')
-        why = check(label, st, ctl, code)
-        if why: red(f'{label}: shader at {at:#x} ({st}): {why}')
-        out.append((f'{label}#UE{at:x}', st, ctl, code))
+        if rec:
+            tag, ctl, code = rec
+            st = UE_TAG.get(tag)
+        else:
+            sage = uepak.sage_record(s) if s[:4] == b'LSLG' else None
+            if sage is None:
+                if probe: return False
+                red(f'{label}: the shader record at {at:#x} is not an LSLG record of the known layout')
+            _, ctl, code = sage
+            tag = s[4:6].decode('latin1')
+            st = nvn2_stage(ctl, code)
+        if not st or st != UE_TAG.get(tag):
+            if probe: return False
+            red(f'{label}: the shader record at {at:#x} has stage tag {tag} (control says {st})')
+        why = check(label, st, ctl, code) if code else 'empty code area'
+        if why:
+            if probe: return False
+            red(f'{label}: shader at {at:#x} ({st}): {why}')
+        out.append((f'{label}#UE{at:x}', st, bytes(ctl), bytes(code)))
+        return True
     for m in ZLIB_HEAD.finditer(d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
         if not 2 <= n <= len(d) - i: continue
@@ -3482,7 +3501,7 @@ def ue_inline_shaders(d, label, out):
         if z.eof and not z.unused_data and s[:4] == b'LSLG': take(s, i)
     for m in re.finditer(b'LSLG', d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
-        if 2 <= n <= len(d) - i and uepak.lslg(d[i:i + n]): take(d[i:i + n], i); continue
+        if 2 <= n <= len(d) - i and take(d[i:i + n], i, probe=True): continue
         for j in range(i - 1, max(i - 6, 4) - 1, -1):   # an LZ4 block whose first literals start here: token at j, then (literal length 15 and up) its length bytes
             t, ext = d[j] >> 4, d[j + 1:i]
             if (t < 15 and ext) or (t == 15 and not (ext and ext[-1] < 0xff and all(x == 0xff for x in ext[:-1]))): continue
@@ -3500,7 +3519,7 @@ def ue_inline_shaders(d, label, out):
     def proved(row):
         at, n, raw, _ = row
         s = d[at:at + n] if n == raw else oodle_supposed(bytes(d[at:at + n]), raw)
-        if s is None or (n == raw and not (uepak.lslg(s) or uepak.sage_record(s))): return False
+        if s is None or (n == raw and not (uepak.lslg(s) or uepak.sage_record(s) or (s[:4] == b'LSLG' and s[4:6] in uepak.LSLG_RT_FREQUENCY and uepak.lslg_rt_records(s)))): return False
         first[at] = s
         return True
     for at, n, raw, f in uepak.shader_map_entries(d, proved):
@@ -3527,7 +3546,7 @@ def ue_inline_shaders(d, label, out):
             raw, stored = struct.unpack_from('<QI', d, at - 12)
             if not uepak.LSLG_MIN_SIZE <= raw <= 1 << 26 or not 8 <= stored < raw or stored > len(d) - at: continue
             decoded = oodle_supposed(d[at:at + stored], raw)
-            if decoded is not None and uepak.lslg(decoded): take(decoded, at)
+            if decoded is not None and decoded[:4] == b'LSLG': take(decoded, at, probe=True)
 
 
 def arh_entries(d):
@@ -4578,12 +4597,20 @@ def iter_ue_shaders(d, label, decode=None):
             if decode is None: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
             try: s = uepak.lz4_record(s, raw)
             except uepak.NotLz4: s = decode(s, raw)
+        rt_frequency = uepak.LSLG_RT_FREQUENCY.get(bytes(s[4:6])) if s[:4] == b'LSLG' else None
+        if rt_frequency is not None:
+            if fr != rt_frequency or uepak.lslg_rt_records(s) is None:
+                red(f'{label}: shader {i} has invalid LSLG ray module ranges or frequency {fr}')
+            continue
         rec = uepak.lslg(s)
         if not rec:
             sage = uepak.sage_record(s)
             if not sage: red(f'{label}: shader {i} is neither an LSLG record nor an NVN2 one')
             _, ctl, code = sage; st = nvn2_stage(ctl, code)
-            if st not in {0: ('vs',), 1: ('ms',), 2: ('ts',), 3: ('ps',), 4: ('gs',), 5: ('cs',)}.get(fr, ()): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
+            # Tagged Sage also occurs in UE4, where hull and domain occupy frequencies 1 and 2.
+            expected = UE_TAG.get(s[4:6].decode('latin1')) if s[:4] == b'LSLG' else None
+            frequencies = (uepak.FREQ if expected else {0: 'vs', 1: 'ms', 2: 'ts', 3: 'ps', 4: 'gs', 5: 'cs'})
+            if st != frequencies.get(fr) or (expected and st != expected): red(f'{label}: shader {i} is a {st} shader but has frequency {fr}')
             why = check(label, st, ctl, code)
             if why: red(f'{label}: shader {i} ({st}): {why}')
             yield f'{label}#UE{i}', st, bytes(ctl), bytes(code)
@@ -4833,6 +4860,18 @@ def scan_file_in(args):
             return rel, uniq_keys(found), var_pairs(found), {}
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
+    if len(args) == 2:
+        if ext == '.utoc' and head[:16] == uepak.TOC_MAGIC:
+            return rel, {}, set(), {}
+        if ext == '.ucas' and (os.path.exists(stem + '.utoc') or os.path.exists(re.sub(r'_s[0-9]+$', '', stem) + '.utoc')):
+            return rel, {}, set(), {}
+        if ext == '.pak':
+            try:
+                with open(path, 'rb') as f: uepak.footer(f)
+            except (OSError, ValueError, struct.error):
+                pass
+            else:
+                return rel, {}, set(), {}
     found = Shaders(); trees = {}
     if len(args) > 2 and args[2][0] == FALCOM_PKA:
         if args[2][1] is None: red(args[2][2])
