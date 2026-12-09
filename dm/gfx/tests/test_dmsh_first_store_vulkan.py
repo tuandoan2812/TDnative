@@ -10,7 +10,7 @@ import unittest
 from test_dmsh_maxwell_fmz import EXIT, PT, RZ, code, op, opcodes, sts
 
 
-def preamble(shift=5, compare=5):
+def preamble(shift=5, compare=5, live_uniform=False):
     # One workgroup dimension. Only CTA 0, lane 0 can take @!P0.
     cta = op(0xf0c8, 48) | 0x25 << 20 | 1
     tid = op(0xf0c8, 48) | 0x21 << 20 | 2
@@ -20,6 +20,12 @@ def preamble(shift=5, compare=5):
     base_low = op(0x4c10, 48, rd=10, a=RZ) | (0x310 // 4) << 20 | 1 << 47
     base_high = op(0x4c10, 48, rd=11, a=RZ) | (0x314 // 4) << 20 | 1 << 43
     reset = 0xeed8 << 48 | 4 << 48 | 1 << 45 | 4 << 20 | 8 << 16 | 10 << 8 | RZ
+    if live_uniform:
+        # LDC R12, c[3][R2 + 4] before the reset. At invocation zero this can
+        # alias the storage word the reset writes. Keep the read in the shader.
+        load = op(0xef94, 48, rd=12, a=2) | 3 << 36 | 4 << 20
+        return code(cta, tid, cta_scaled, neg_tid, test, base_low, base_high,
+                    load, reset, sts(12, 0), sts(12, 4), EXIT)
     return code(cta, tid, cta_scaled, neg_tid, test, base_low, base_high, reset, sts(3, 0), EXIT)
 
 
@@ -56,3 +62,11 @@ class FirstStoreVulkan(unittest.TestCase):
             self.assertNotIn('first_store', ordinary)
             self.assertNotIn('first_store', enabled)
             self.assertEqual(new_ops, base_ops)
+
+    def test_guest_uniform_read_before_store_keeps_the_shader_path(self):
+        shader = preamble(live_uniform=True)
+        ordinary, base_ops = self.translate(shader, False)
+        enabled, new_ops = self.translate(shader, True)
+        self.assertIn(3, [b['slot'] for b in ordinary['cbufs']])
+        self.assertNotIn('first_store', enabled)
+        self.assertEqual(new_ops, base_ops)

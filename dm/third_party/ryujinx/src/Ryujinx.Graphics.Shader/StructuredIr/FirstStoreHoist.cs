@@ -126,6 +126,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             }
 
             Cb1Reader cb1 = new(cBuffers, gpuAccessor);
+            var fixedBindings = (Driver: c0Binding, Shader: cb1.Binding);
             AstBlock mainBlock = sInfo.Functions[0].MainBlock;
 
             Dictionary<AstOperand, IAstNode> singleDef = new();
@@ -148,7 +149,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                     if (asg.Destination is not AstOperand dest ||
                         dest.Type != OperandType.LocalVariable ||
                         dest.AddressTaken ||
-                        !IsPreamblePure(asg.Source, 0))
+                        !IsPreamblePure(asg.Source, fixedBindings, 0))
                     {
                         stopNode = cur;
                         break;
@@ -189,7 +190,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 
                         if (hasElse)
                         {
-                            if (!IsPureLocalAssignBlock(blk) || !IsPureLocalAssignBlock(nextBlk))
+                            if (!IsPureLocalAssignBlock(blk, fixedBindings) || !IsPureLocalAssignBlock(nextBlk, fixedBindings))
                             {
                                 return Array.Empty<ShaderFirstStore>();
                             }
@@ -199,14 +200,14 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                             continue;
                         }
 
-                        if (blk.Count > 0 && IsPureLocalAssignBlock(blk))
+                        if (blk.Count > 0 && IsPureLocalAssignBlock(blk, fixedBindings))
                         {
                             ApplyLocalAssignBlock(blk, singleDef, firstValues, localSizes, required, cb1);
                             cur = Next(blk);
                             continue;
                         }
 
-                        if (TryExtractStoreBlock(blk, bindingToReg, singleDef, firstValues, localSizes, required, cb1, c0Binding, out List<ShaderFirstStore> bstores))
+                        if (TryExtractStoreBlock(blk, bindingToReg, singleDef, firstValues, localSizes, required, cb1, fixedBindings, out List<ShaderFirstStore> bstores))
                         {
                             stores.AddRange(bstores);
                             storeBlocks.Add(blk);
@@ -225,14 +226,14 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                             break;
                         }
 
-                        if (hasElse && IsPureLocalAssignBlock(blk) && IsPureLocalAssignBlock(nextBlk))
+                        if (hasElse && IsPureLocalAssignBlock(blk, fixedBindings) && IsPureLocalAssignBlock(nextBlk, fixedBindings))
                         {
                             ApplyLocalAssignBlock(nextBlk, singleDef, firstValues, localSizes, required, cb1);
                             cur = Next(nextBlk);
                             continue;
                         }
 
-                        if (!hasElse && IsPureLocalAssignBlock(blk))
+                        if (!hasElse && IsPureLocalAssignBlock(blk, fixedBindings))
                         {
                             cur = Next(blk);
                             continue;
@@ -275,7 +276,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             return stores.ToArray();
         }
 
-        private static bool IsPureLocalAssignBlock(AstBlock block)
+        private static bool IsPureLocalAssignBlock(AstBlock block, (int Driver, int Shader) fixedBindings)
         {
             foreach (IAstNode node in block)
             {
@@ -288,7 +289,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                     asg.Destination is not AstOperand dest ||
                     dest.Type != OperandType.LocalVariable ||
                     dest.AddressTaken ||
-                    !IsPreamblePure(asg.Source, 0))
+                    !IsPreamblePure(asg.Source, fixedBindings, 0))
                 {
                     return false;
                 }
@@ -349,7 +350,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             int[] localSizes,
             int required,
             Cb1Reader cb1,
-            int c0Binding,
+            (int Driver, int Shader) fixedBindings,
             out List<ShaderFirstStore> stores)
         {
             stores = new List<ShaderFirstStore>();
@@ -372,7 +373,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                         dest.Type != OperandType.LocalVariable ||
                         dest.AddressTaken ||
                         dest.Defs.Count != 1 ||
-                        !IsPreamblePure(asg.Source, 0))
+                        !IsPreamblePure(asg.Source, fixedBindings, 0))
                     {
                         return false;
                     }
@@ -433,7 +434,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
                 }
 
                 IAstNode offset = Unwrap(op.GetSource(2), localDefs, 0);
-                if (!TryVulkanStoreOffset(offset, reg, c0Binding, localDefs, cb1, out IAstNode bytes) ||
+                if (!TryVulkanStoreOffset(offset, reg, fixedBindings.Driver, localDefs, cb1, out IAstNode bytes) ||
                     !TryEvalUnderFirst(bytes, localDefs, localFirst, localSizes, required, cb1, 0, out int byteOffset) ||
                     byteOffset < 0 || (byteOffset & 3) != 0 || byteOffset / 4 > ushort.MaxValue)
                 {
@@ -1032,16 +1033,16 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             return false;
         }
 
-        private static bool IsPreamblePure(IAstNode node, int depth)
+        private static bool IsPreamblePure(IAstNode node, (int Driver, int Shader) fixedBindings, int depth)
         {
             if (depth >= MaxDepth)
             {
                 return false;
             }
 
-            if (node is AstOperand)
+            if (node is AstOperand operand)
             {
-                return true;
+                return operand.Type != OperandType.ConstantBuffer;
             }
 
             if (node is not AstOperation op)
@@ -1052,7 +1053,17 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             Instruction baseInst = op.Inst & Instruction.Mask;
             if (baseInst == Instruction.Load)
             {
-                if (op.StorageKind is not (StorageKind.Input or StorageKind.ConstantBuffer))
+                // Guest uniform buffers can alias the storage words the host writes.
+                // Only the replay's driver buffer and the embedded shader literals are immutable here.
+                if (op.StorageKind == StorageKind.ConstantBuffer)
+                {
+                    if (op.GetSource(0) is not AstOperand { Type: OperandType.Constant, Value: >= 0 } binding ||
+                        (binding.Value != fixedBindings.Driver && binding.Value != fixedBindings.Shader))
+                    {
+                        return false;
+                    }
+                }
+                else if (op.StorageKind != StorageKind.Input)
                 {
                     return false;
                 }
@@ -1143,7 +1154,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 
             for (int i = 0; i < op.SourcesCount; i++)
             {
-                if (!IsPreamblePure(op.GetSource(i), depth + 1))
+                if (!IsPreamblePure(op.GetSource(i), fixedBindings, depth + 1))
                 {
                     return false;
                 }

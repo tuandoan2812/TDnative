@@ -2326,7 +2326,7 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 - **Symptom:** A scenery or grass list loses entries when workgroups append before invocation zero resets its counter.
 - **Cause:** A single compute dispatch does not order Vulkan workgroups. The guest shader assumes the invocation-zero preamble runs before other workgroups.
-- **Fix:** Recognise constant first-invocation SSBO stores in StructuredIr. The Vulkan replay records all eligible writes before a nonempty direct dispatch, then disables just those guarded stores through the compute support buffer. Indirect dispatches, grids the first-invocation guard does not cover, and incomplete bindings keep the shader's own stores. Shader libraries built before this metadata continue to run.
+- **Fix:** Recognise constant first-invocation SSBO stores in StructuredIr. The Vulkan replay records all eligible writes before a nonempty direct dispatch, then disables just those guarded stores through the compute support buffer. Indirect dispatches, grids the first-invocation guard does not cover, and incomplete bindings keep the shader's own stores. A guest uniform read before the store keeps the original shader path because it may alias the storage destination. Shader libraries built before this metadata continue to run.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#compute-preamble-stores), from the scenery and GrassCullGrid shaders identified by upstream.
 
 ## Optional page candidates for compute-mesh raw loads
