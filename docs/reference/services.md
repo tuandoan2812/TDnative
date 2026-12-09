@@ -1763,3 +1763,10 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** the error HLE had no upgrade-version overload, and its application error handler logged only the name of the SDK call.
 - **Fix:** register the upgrade-specific applet hook for 2162-0102. For valid version-2 application error arguments, read the code number and combine it with the printable category declared in the active control NACP. Otherwise log the number by itself when the argument layout is known.
 - **Found on:** [Super Mario Bros. Wonder: Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) for the upgrade error upstream. A synthetic formatter fixture checks the category boundaries.
+
+### A host reboot changes the user clock context
+
+- **Symptom:** Daily-event games can see a user clock change after a host restart or reboot.
+- **Cause:** The steady clock used boot-relative uptime with a source ID that remained fixed.
+- **Fix:** Anchor the steady clock on its first use in each process to UTC seconds since 2000, then advance it with elapsed time that includes device suspend. The new source ID makes preexisting snapshots fall back to their network timestamps. The fixed-time mode keeps its previous clock basis.
+- **Found on:** Upstream nxnative's [Tomodachi Life report](https://github.com/seedds/nxnative/commit/89db2fb59).

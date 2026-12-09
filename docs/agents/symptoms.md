@@ -547,6 +547,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - Cross-version local-wireless scans can miss a partner game. → [Paired games cannot discover a shared local-wireless session](../reference/services.md#paired-games-cannot-discover-a-shared-local-wireless-session)
 - an LDN guest can advertise or scan for the sentinel `-1`, or public Scan can miss a room when its BSSID filter bit is set. → [Local wireless public Scan uses the automatic communication ID](../reference/services.md#local-wireless-public-scan-uses-the-automatic-communication-id)
 - an outdated Switch 2 upgrade add-on can bring up an error without its Horizon code, and application errors can omit the publisher's error category in the Android log. → [Upgrade and application error codes in the Android log](../reference/services.md#upgrade-and-application-error-codes-in-the-android-log)
+- Daily-event games can see a user clock change after a host restart or reboot. → [A host reboot changes the user clock context](../reference/services.md#a-host-reboot-changes-the-user-clock-context)
 
 ## Movies
 
