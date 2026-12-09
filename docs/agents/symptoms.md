@@ -1131,6 +1131,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android, Turnip) pond water appears black while the surrounding terrain, floating plants and reflections still draw. → [Precision of fragment depth used by an equal-depth lighting pass](../reference/rendering.md#precision-of-fragment-depth-used-by-an-equal-depth-lighting-pass)
 - handheld output shows scrambled tiles after an NVN downsample. → [Multisample resolve into a smaller Vulkan image](../reference/rendering.md#multisample-resolve-into-a-smaller-vulkan-image)
 - A render pass, standalone clear or inline uniform update can cause the Vulkan queue to wait on unrelated work. → [Full barriers around replay writes on Android](../reference/rendering.md#full-barriers-around-replay-writes-on-android)
+- A mipmapped sampler with a higher minimum than maximum can sample the wrong mip or be refused by Vulkan. → [Inverted sampler LOD range selects the wrong mip](../reference/rendering.md#inverted-sampler-lod-range-selects-the-wrong-mip)
 
 ## Shaders
 

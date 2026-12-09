@@ -2165,3 +2165,10 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** Replay used full memory barriers at those boundaries and copied each inline uniform update outside a pass individually.
 - **Fix:** Scope dependencies to the stages that performed the writes. Keep the game-barrier tracker conservative when an earlier write could be outside the scoped source. Batch inline uniform updates outside a pass, flushing before GPU work or a submission boundary. Use `DM_VK_BAR_SCOPED=0` for full barriers and `DM_VK_UB_DEFER_OUTSIDE=0` for immediate copies.
 - **Found on:** [Splatoon Raiders](../../dm/games/0400380020056000/README.md).
+
+### Inverted sampler LOD range selects the wrong mip
+
+- **Symptom:** A mipmapped sampler with a higher minimum than maximum can sample the wrong mip or be refused by Vulkan.
+- **Cause:** Maxwell clamps in an order that gives the minimum precedence. Vulkan requires the two clamps to be ordered.
+- **Fix:** Set the host maximum to at least the minimum, and use the same effective range for feedback-loop mip pinning. Keep the guest-visible clamps as supplied.
+- **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md), the Luncheon Kingdom lava distortion samplers reported in [upstream nxnative](https://github.com/seedds/nxnative/commit/d1ef5d7b8).
