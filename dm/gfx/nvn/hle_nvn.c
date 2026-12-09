@@ -640,18 +640,20 @@ NVN(nvnMemoryPoolGetBufferAddress, NVNbufferAddress, const NVNmemoryPool *p) {
 static nvn_dpool_tab g_tpt, g_spt;
 static pthread_mutex_t g_dpool_mu = PTHREAD_MUTEX_INITIALIZER;
 static NVNboolean dpool_init(dpool_t *pool, const NVNmemoryPool *storage, ptrdiff_t off, int n, int tex) {
-    *pool = (dpool_t){(const pool_t *)storage, off, 0};
     nvn_dpool_tab *table = tex ? &g_tpt : &g_spt;
     pthread_mutex_lock(&g_dpool_mu);
     int base = nvn_dpool_add(table, pool, n, tex);
-    int total = table->next;
+    if (base >= 0) {
+        *pool = (dpool_t){(const pool_t *)storage, off, n};
+        if (tex) mtl_set_tex_pool_n(table->next);
+    } else if (pool && nvn_dpool_slot(table, pool, 0) < 0) {
+        *pool = (dpool_t){0};
+    }
     pthread_mutex_unlock(&g_dpool_mu);
     if (base < 0) {
         LOG("[RED] %s pool of %d entries refused", tex ? "texture" : "sampler", n);
         return 0;
     }
-    pool->n = n;
-    if (tex) mtl_set_tex_pool_n(total);
     return 1;
 }
 
@@ -659,18 +661,20 @@ static int dpool_base(nvn_dpool_tab *t, const void *pool) { pthread_mutex_lock(&
 static void dpool_release(nvn_dpool_tab *t, const void *pool) { pthread_mutex_lock(&g_dpool_mu); nvn_dpool_release(t, pool); pthread_mutex_unlock(&g_dpool_mu); }
 int nvn_dpool_base(const void *pool, int tex) { return dpool_base(tex ? &g_tpt : &g_spt, pool); }   // the replay's bound pools (nvn_mtl.m state_op)
 static int dpool_slot(const dpool_t *pool, int id, int tex) {
-    if (!pool || id < 0 || id >= pool->n) {
+    pthread_mutex_lock(&g_dpool_mu);
+    int slot = nvn_dpool_slot(tex ? &g_tpt : &g_spt, pool, id);
+    pthread_mutex_unlock(&g_dpool_mu);
+    if (slot < 0) {
         static _Atomic int logged;
         if (!atomic_exchange(&logged, 1)) LOG("[RED] %s pool registration outside the pool at slot %d", tex ? "texture" : "sampler", id);
-        return -1;
     }
-    return nvn_dpool_base(pool, tex) + id;
+    return slot;
 }
 // The Android frame replayer (dm/gfx/vk_android/vka_replay.c), which runs in the host library without the game: a captured descriptor pool's bases, as its Initialize gave them
 void nvn_dpool_base_set(const void *pool, int tex_base, int samp_base) {
     pthread_mutex_lock(&g_dpool_mu);
-    if (g_tpt.n < NVN_NDPOOL) g_tpt.e[g_tpt.n++] = (nvn_dpool_ent){pool, tex_base, 0};
-    if (g_spt.n < NVN_NDPOOL) g_spt.e[g_spt.n++] = (nvn_dpool_ent){pool, samp_base, 0};
+    if (g_tpt.n < NVN_NDPOOL) g_tpt.e[g_tpt.n++] = (nvn_dpool_ent){.pool = pool, .base = tex_base};
+    if (g_spt.n < NVN_NDPOOL) g_spt.e[g_spt.n++] = (nvn_dpool_ent){.pool = pool, .base = samp_base};
     pthread_mutex_unlock(&g_dpool_mu);
 }
 // The pools each command buffer last bound are kept in its own host state (cmd_t tex_base / samp_base). They used to be a 64-entry list of command buffers that was never cleared:

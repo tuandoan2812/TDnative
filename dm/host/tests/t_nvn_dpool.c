@@ -44,6 +44,14 @@ int main(void) {
     nvn_dpool_tab split = {0};
     CHECK(nvn_dpool_add(&split, &c, 256, 1) == 0, "small base-zero texture pool refused");
     CHECK(nvn_dpool_add(&split, &d, (1 << 20) - 256, 1) == -1, "second pool took the all-ones texture ID");
+    CHECK(nvn_dpool_slot(&split, &d, 0) == -1, "refused pool resolved to the first pool");
+    const int usable = (1 << 20) - 257;
+    CHECK(nvn_dpool_add(&split, &d, usable, 1) == 256, "last usable range refused");
+    CHECK(nvn_dpool_add(&split, &d, usable + 1, 1) == -1, "reinitialization took the reserved texture ID");
+    CHECK(nvn_dpool_slot(&split, &d, usable - 1) == (1 << 20) - 2, "failed reinitialization lost the live range");
+    CHECK(nvn_dpool_slot(&split, &d, usable) == -1, "registered into padding");
+    nvn_dpool_release(&split, &d);
+    CHECK(nvn_dpool_slot(&split, &d, 0) == -1, "finalized pool resolved to the first pool");
     nvn_dpool_tab samplers = {0};
     CHECK(nvn_dpool_add(&samplers, &a, -1, 0) == -1, "negative size accepted");
     CHECK(nvn_dpool_add(&samplers, &b, 4097, 0) == -1, "oversize sampler pool accepted");
