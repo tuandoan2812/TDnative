@@ -982,8 +982,33 @@ static void vmode_tick(const lock_t *L, int r, int target, const char *src) {
     }
 }
 
+// A structurally verified waiter already consumes a new vblank stamp before its elapsed-time check.
+static void unity_native_vblank(void) {
+    if (!g_nmod || !g_mod[0].unity_nvn_count || !g_mod[0].unity_nvn_period) return;
+    const module_t *m = &g_mod[0];
+    uint32_t count, bits;
+    uint64_t a = (uint64_t)(uintptr_t)m->base;
+    if (!rd(a + m->unity_nvn_count, &count, sizeof count) || count != 1 ||
+        !rd(a + m->unity_nvn_period, &bits, sizeof bits)) return;
+    static uint32_t restored;
+    unsigned *period = (unsigned *)(uintptr_t)(a + m->unity_nvn_period);
+    unsigned wanted = 0;
+    if (dm_fps_target()) {
+        if (bits || !restored) return;
+        wanted = restored;
+    } else {
+        float seconds;
+        memcpy(&seconds, &bits, sizeof seconds);
+        if (!(seconds >= 1.0f / 120 && seconds <= 0.1f)) return;
+    }
+    dm_guest_write_prepare(period, sizeof *period);
+    if (__atomic_compare_exchange_n(period, &bits, wanted, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        restored = wanted ? 0 : bits;
+}
+
 void dm_fps_lock_tick(void) {
     fps_limit_wait();
+    unity_native_vblank();
     atomic_fetch_add_explicit(&g_presents, 1, memory_order_relaxed);   // sead_rate's frame count
     dynamic_resolution_tick();   // separate from the FPS cap
     half_tick();   // before the rows: its module may not be main, and it needs none of them

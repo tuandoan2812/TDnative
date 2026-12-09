@@ -3000,6 +3000,18 @@ static int link_ready(const win_t *o) {   // link_wait would return at once
     int hz = g_display_mode && !fps_present_cap() && g_hz > 60 ? g_hz : 0, rate = mtl_link_rate(), rem;
     return hz ? mtl_link_ready_ticks(link_ticks(hz, rate, &rem)) : mtl_link_ready_tick(present_itv(o));
 }
+__attribute__((weak)) int mtl_vrr_available(void) { return 0; }
+static _Atomic int g_vrr_fps;
+
+int nvn_vrr_available(void) {
+    const char *mode = getenv("DM_VRR");
+    return mode && !strcmp(mode, "force") && mtl_vrr_available();
+}
+
+void nvn_vrr_set(int fps) {
+    atomic_store(&g_vrr_fps, fps > 0 && fps <= 120 ? fps : 0);
+}
+
 static uint64_t present_period(const win_t *o) {
     present_cfg(o);
     int was = atomic_load(&g_game_itv), want = o->interval > 0 ? o->interval : 1;
@@ -3008,6 +3020,8 @@ static uint64_t present_period(const win_t *o) {
         if (want < 2) atomic_store(&g_itv2_since, 0);
         else if (was < 2) atomic_store(&g_itv2_since, now_ns() | 1);   // | 1: the start is never 0
     }
+    int vrr_fps = atomic_load(&g_vrr_fps);
+    if (vrr_fps && !fps_present_cap()) return 1000000000ull / (uint64_t)vrr_fps;
     int itv = present_itv(o), hz = g_hz;
     return hz > 0 ? (uint64_t)itv * 1000000000ull / (uint64_t)hz : 0;
 }
