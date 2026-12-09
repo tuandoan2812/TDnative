@@ -1067,7 +1067,7 @@ NVN(nvnProgramFinalize, void, NVNprogram *p) {
 // ctl: an NVN2 stage's control section (its first 0xd8 bytes), copied at nvnProgramSetShaders (the guest's section is valid only during that call), for the Android shader layer
 // (vka_shader.c: a shader the library lacks is built from its control section and code); ctl_ok bit i = stage i has one
 #define PROG_CTL_LEN 0xd8
-typedef struct { uint8_t key[6][8]; uint8_t ok; uint8_t ctl_ok; uint8_t ctl[6][PROG_CTL_LEN]; } prog_keys_t;
+typedef struct { uint8_t key[6][8]; uint8_t ok; uint8_t ctl_ok; uint16_t replay_tess[2]; uint8_t ctl[6][PROG_CTL_LEN]; } prog_keys_t;
 static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static plat_ptrmap_t *g_pk;   // a dedicated table (keys not shared with other side tables)
 static prog_keys_t *pk_get(const void *p, int make) {
     pthread_mutex_lock(&g_pk_mu);
@@ -1129,7 +1129,15 @@ int prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
 }
 const uint8_t *nvn_prog_ctl(const prog_t *p, unsigned st) { prog_keys_t *k = st < 6 ? pk_get(p, 0) : NULL; return k && (k->ctl_ok >> st & 1) ? k->ctl[st] : NULL; }
 // The Android frame replayer (vka_replay.c): a captured program's stage keys (its shader data is not in the capture)
-void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok) { prog_keys_t *k = pk_get(p, 1); memcpy(k->key, key, sizeof k->key); k->ok = ok; }
+void nvn_prog_keys_set(const prog_t *p, const uint8_t key[6][8], uint8_t ok, const uint8_t tess[4]) {
+    prog_keys_t *k = pk_get(p, 1);
+    memcpy(k->key, key, sizeof k->key); k->ok = ok;
+    memcpy(k->replay_tess, tess, sizeof k->replay_tess);
+}
+uint16_t nvn_prog_replay_tess(const prog_t *p, unsigned stage) {
+    prog_keys_t *k = stage == 3 || stage == 4 ? pk_get(p, 0) : NULL;
+    return k ? k->replay_tess[stage - 3] : 0;
+}
 NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData *sd) {
     prog_t *o = (prog_t *)p;
     if (n < 0 || n > 6) { LOG("[RED] ProgramSetShaders stage count %d", n); return 0; }

@@ -796,10 +796,16 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
 // class_twin, converts them). Made on top of what the pipeline would use: the library variant, the vertex input or pixel output retype, the folded specialization constants.
 // Made once per key; VK_NULL_HANDLE when it cannot be made (logged once per shader): the caller keeps the module without it
 // Vulkan takes the merged NVN2 tessellator modes from the evaluation module.
+uint16_t vka_program_tess_decl(const prog_t *p, unsigned stage) {
+    if (!p) return 0;
+    const uint8_t *ctl = nvn_prog_ctl(p, stage);
+    return ctl ? vka_tess_decl(ctl) : nvn_prog_replay_tess(p, stage);
+}
 static int tess_words(uint32_t **words, size_t *bytes, unsigned mode) {
     size_t count = *bytes / sizeof(uint32_t), end_modes = 0, point = 0;
     uint32_t *w = *words, entry = 0;
-    if (count < 5) return 0;
+    if (!mode || !vka_tess_mode_valid(mode) || count < 5 || *bytes % sizeof *w) return 0;
+    unsigned primitive = 0, spacing = 0, order = 0;
     for (size_t i = 5; i < count;) {
         unsigned n = w[i] >> 16, op = w[i] & 0xffff;
         if (!n || n > count - i) return 0;
@@ -807,18 +813,23 @@ static int tess_words(uint32_t **words, size_t *bytes, unsigned mode) {
         if (op == 16 && n >= 3 && w[i + 1] == entry && entry) {
             unsigned execution_mode = w[i + 2];
             end_modes = i + n;
-            if (execution_mode == 22 || execution_mode == 24 || execution_mode == 25)
+            if (execution_mode == 22 || execution_mode == 24 || execution_mode == 25) {
+                if (n != 3 || primitive++) return 0;
                 w[i + 2] = (const unsigned[]){22, 24, 25}[mode & VKA_TESS_PRIMITIVE];
-            else if (execution_mode >= 1 && execution_mode <= 3)
+            } else if (execution_mode >= 1 && execution_mode <= 3) {
+                if (n != 3 || spacing++) return 0;
                 w[i + 2] = mode & 4 ? 2 : mode & 16 ? 3 : 1;
-            else if (execution_mode == 4 || execution_mode == 5)
+            } else if (execution_mode == 4 || execution_mode == 5) {
+                if (n != 3 || order++) return 0;
                 w[i + 2] = mode & VKA_TESS_CW ? 4 : 5;
-            else if (execution_mode == 10 && n == 3)
+            } else if (execution_mode == 10) {
+                if (n != 3 || point) return 0;
                 point = i;
+            }
         }
         i += n;
     }
-    if (!end_modes) return 0;
+    if (!primitive || !spacing || !order) return 0;
     if (point && !(mode & VKA_TESS_POINT)) {
         memmove(w + point, w + point + 3, (count - point - 3) * sizeof *w);
         *bytes -= 3 * sizeof *w;
