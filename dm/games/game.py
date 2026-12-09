@@ -138,6 +138,21 @@ FG_TUNE = {'ratio': (0.0, 1.0, False), 'tol': (0.0, 255.0, False), 'edge': (1.0,
            'uisguard': (0, 2, True), 'cut_res': (0.0, 255.0, False), 'cut_corr': (0.0, 1.0, False), 'cut_mv': (0.0, 4.0, False)}   # (low, high, integer); cut_mv: a fraction of the render width
 
 
+def twb_rows(g):
+    """tiled_wb_target <W>x<H> <NVN format> <texture flags> as game_profile.h lines (validated): the one texture signature whose GPU renders are written back by default
+    (vka_tex.c g_twb_tgt, DM_VK_TILED_WB_TARGET); without the row, no lines (nothing matched)"""
+    v = g.values('tiled_wb_target')
+    if not v: return []
+    use = f'{g.id}: tiled_wb_target: one row, <W>x<H> (at most 1280x720) <format> <texture flags> (hex, without LINEAR, SPARSE or LINEAR_RENDER_TARGET): {v}'
+    if len(v) > 1 or len(v[0]) != 3: sys.exit(use)
+    size, fmt, flags = v[0]
+    m = re.fullmatch(r'([1-9]\d{0,3})x([1-9]\d{0,3})', size)
+    if not m or int(m[1]) > 1280 or int(m[2]) > 720: sys.exit(use)
+    if not re.fullmatch(r'0x[0-9a-f]{1,4}', fmt) or int(fmt, 16) == 0 or not re.fullmatch(r'0x[0-9a-f]{1,4}', flags) or int(flags, 16) & 0x70: sys.exit(use)
+    return [f'#define DM_GAME_TWB_TARGET_W {int(m[1])}', f'#define DM_GAME_TWB_TARGET_H {int(m[2])}',
+            f'#define DM_GAME_TWB_TARGET_FORMAT {int(fmt, 16):#x}', f'#define DM_GAME_TWB_TARGET_FLAGS {int(flags, 16):#x}']
+
+
 def fg_rows(g):
     """the fg_* rows as game_profile.h lines (validated): none of them, no lines (the core defaults, vka_fgprof.c)"""
     rows = [(k, v) for k, v in g.rows if k.startswith('fg_')]
@@ -741,6 +756,7 @@ def header_one(g):
          f'#define DM_GAME_PERF_BOOST {int(pm == "boost")}',
          f'#define DM_GAME_LANGUAGES {q(" ".join(langs))}',
          *([f'#define DM_GAME_DLSS_INPUT_LOWER_DIV {dlo}', f'#define DM_GAME_DLSS_INPUT_UPPER_DIV {dhi}'] if dlr else []),   # without the key no lines (hle_nvn.c: 0 0, the optimal size alone)
+         *twb_rows(g),   # the block-linear write-back target (vka_tex.c), Android; without the row no lines (nothing matched)
          f'#define DM_GAME_TEX_FLUSH_UPLOAD {int(tfu == "on")}',
          f'#define DM_GAME_TEX_COPY_STAGING_BUILD {q(tcm[1] if tcm else "")}',
          f'#define DM_GAME_TEX_COPY_STAGING_PC {tcm[2] if tcm else 0}',

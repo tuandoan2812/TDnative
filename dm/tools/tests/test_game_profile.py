@@ -587,6 +587,38 @@ class PlacePartMb(unittest.TestCase):   # place_part_mb (vka_mem.c part_min, vka
             self.assertIn('place_part_mb must be', out, rows)
 
 
+class TiledWbTarget(unittest.TestCase):   # tiled_wb_target (vka_tex.c g_twb_tgt, DM_VK_TILED_WB_TARGET's default 1): four lines only with the row
+    text = FrameGen.text
+
+    def test_rows(self):
+        rc, out, h = self.text('tiled_wb_target\t320x180\t0x25\t0x4\n')
+        self.assertEqual((rc, out), (0, ''))
+        for line in ('W 320', 'H 180', 'FORMAT 0x25', 'FLAGS 0x4'): self.assertIn(f'#define DM_GAME_TWB_TARGET_{line}\n', h)
+        rc, out, h = self.text('tiled_wb_target\t1280x720\t0x3f\t0xc\n')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertIn('#define DM_GAME_TWB_TARGET_FLAGS 0xc\n', h)
+        rc, out, h = self.text('')
+        self.assertEqual((rc, out), (0, ''))
+        self.assertNotIn('DM_GAME_TWB_TARGET', h)
+        for rows in ('tiled_wb_target\t1281x180\t0x25\t0x4\n', 'tiled_wb_target\t320x721\t0x25\t0x4\n', 'tiled_wb_target\t0x180\t0x25\t0x4\n',
+                     'tiled_wb_target\t320x180\t25\t0x4\n', 'tiled_wb_target\t320x180\t0x0\t0x4\n', 'tiled_wb_target\t320x180\t0x25\n',
+                     'tiled_wb_target\t320x180\t0x25\t0x14\n', 'tiled_wb_target\t320x180\t0x25\t0x24\n', 'tiled_wb_target\t320x180\t0x25\t0x44\n',
+                     'tiled_wb_target\t320x180\t0x25\t0x4\ntiled_wb_target\t320x180\t0x25\t0x4\n'):
+            rc, out, _ = self.text(rows)
+            self.assertNotEqual(rc, 0, rows)
+            self.assertIn('tiled_wb_target: one row', out, rows)
+
+    def test_shipped(self):   # no in-tree profile has the row yet: every shipped game's header is unchanged
+        sys.path.insert(0, str(REPO / 'dm/games'))
+        import game
+        for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
+            self.assertEqual(game.twb_rows(game.load(p.parent.name)), [], p.parent.name)
+        src = (REPO / 'dm/gfx/vk_android').glob('*.c')   # one read; its default is 1 only with the row
+        reads = [l for p in src for l in p.read_text(encoding='utf-8').splitlines() if 'VKA_ENV("DM_VK_TILED_WB_TARGET"' in l]
+        self.assertEqual(len(reads), 1)
+        self.assertIn('g_twb_tgt.w ? 1 : 0)', reads[0])
+
+
 class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Mesa variables as NAME=value words, the header's string
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:
