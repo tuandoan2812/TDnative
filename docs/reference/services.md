@@ -887,6 +887,13 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** Search numbered SDK modules, decode offsets from SDK exports and use a verified offset table when needed.
 - **Found on:** Upstream nxnative. [`7744f7429`](https://github.com/seedds/nxnative/commit/7744f7429) [`6802c2935`](https://github.com/seedds/nxnative/commit/6802c2935)
 
+### Inline keyboard loses the first edit
+
+- **Symptom:** The first typed change disappears, and the input dialog opens without the game’s starting text.
+- **Cause:** The game expects a ChangedString callback with the starting text as Appear becomes visible.
+- **Fix:** Hold SetInputText’s UTF-16 text, echo it on Appear, and use it to seed the prompt. Clear it when the session closes.
+- **Found on:** [GRID Autosport](https://github.com/seedds/nxnative/commit/e32990aea).
+
 ### The inline keyboard as a resident library applet
 
 - **Symptom:** null read in `applet::CreateLibraryApplet` under `swkbd::InlineKeyboard::Initialize` (3D World, entering the save select after the character select).
