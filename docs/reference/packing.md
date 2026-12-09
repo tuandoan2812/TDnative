@@ -466,8 +466,15 @@
 
 - **Symptom:** The readers report an unknown codec when a NUP extent uses LZ4B.
 - **Cause:** Codec 2 stores independently compressed or raw LZ4 blocks.
-- **Fix:** Validate the offset table and decode the blocks needed for each read. Whole-file verification still checks the decoded SHA-256.
+- **Fix:** Validate the offset table and decode the blocks needed for each read. Native reads copy raw blocks from host scratch so a texture upload that re-protects the guest destination cannot turn the read into an `EFAULT`. Whole-file verification still checks the decoded SHA-256.
 - **Found on:** [Silksong Switch 2](https://github.com/seedds/nxnative/commit/3e15eba34).
+
+### An indexed NUP update appears to have no RomFS
+
+- **Symptom:** An update’s indexed ExeFS is visible and the update’s RomFS is missing.
+- **Cause:** Some containers leave the RomFS index unset and put the directory beside ExeFS under program/<index>.
+- **Fix:** Recover a RomFS index only if a unique program directory contains the indexed ExeFS. Prepare, launcher and direct mounts use the same rule.
+- **Found on:** [Xenoblade Chronicles 3 Switch 2 Edition](https://github.com/seedds/nxnative/commit/14d55c16a).
 
 ### A magic read of a .nup file decompressed all of it
 

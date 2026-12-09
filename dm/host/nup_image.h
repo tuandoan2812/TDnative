@@ -172,6 +172,51 @@ static uint64_t nup_u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return
 // An NX archive (nx_image.h, included at the end of this file): a file that begins with "NXAR" is opened there, whatever its name
 static romfs_img *nx_image_open_fd(int fd, uint64_t fsize, const char *file, const char *sel, char *why, size_t wn);
 
+// Only bounded directory records are needed to infer an omitted program RomFS.
+typedef struct {
+    const uint8_t *dirs, *kids, *pool;
+    uint64_t nd, nkids, pool_size;
+} nup_dirs;
+
+static int nup_dir_children(const nup_dirs *t, uint32_t id, uint64_t *first, uint64_t *count) {
+    if (id >= t->nd) return 0;
+    const uint8_t *d = t->dirs + 0x18ull * id;
+    *first = nup_u32(d + 8); *count = nup_u32(d + 12);
+    return *first <= t->nkids && *count <= t->nkids - *first;
+}
+
+static uint32_t nup_child_dir(const nup_dirs *t, uint32_t parent, const char *name) {
+    uint64_t first, count;
+    if (!nup_dir_children(t, parent, &first, &count)) return NUP_NONE;
+    size_t len = strlen(name);
+    uint32_t match = NUP_NONE;
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t id = nup_u32(t->kids + 4 * (first + i));
+        if (id >= t->nd) continue;
+        const uint8_t *d = t->dirs + 0x18ull * id;
+        uint32_t off = nup_u32(d);
+        if (nup_u32(d + 4) != len || off > t->pool_size || len > t->pool_size - off ||
+            memcmp(t->pool + off, name, len)) continue;
+        if (match != NUP_NONE) return NUP_NONE;
+        match = id;
+    }
+    return match;
+}
+
+static uint32_t nup_program_romfs(const nup_dirs *t, uint32_t root, uint32_t exefs) {
+    if (exefs >= t->nd) return NUP_NONE;
+    uint32_t programs = nup_child_dir(t, root, "program"), match = NUP_NONE;
+    uint64_t first, count;
+    if (!nup_dir_children(t, programs, &first, &count)) return NUP_NONE;
+    for (uint64_t i = 0; i < count; i++) {
+        uint32_t id = nup_u32(t->kids + 4 * (first + i));
+        if (nup_child_dir(t, id, "exefs") != exefs) continue;
+        if (match != NUP_NONE) return NUP_NONE;
+        match = id;
+    }
+    return nup_child_dir(t, match, "romfs");
+}
+
 // Opens spec as an image; NULL with errno set (EINVAL for a file that is not a valid NUP or a selector naming no package) and a reason in why.
 static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     char file[1100], sel[128]; uint8_t sb[0x80]; uint8_t *toc = NULL; romfs_img *m = NULL; nup_aux *aux = NULL; uint32_t *queue = NULL; uint8_t *seen = NULL;
@@ -210,7 +255,8 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     const uint8_t *pool = toc + pool_off;
 
     // The package
-    int64_t pick = -1; uint32_t best_ver = 0; int want_kind = -1; uint64_t want_tid = 0; uint32_t want_ver = 0; int aoc = -1;
+    nup_dirs dirs = {toc + o_dir, toc + o_kids, pool, nd, nkids, pool_size};
+    int64_t pick = -1; uint32_t best_ver = 0, root = NUP_NONE; int want_kind = -1; uint64_t want_tid = 0; uint32_t want_ver = 0; int aoc = -1;
     if (!sel[0]) want_kind = -2;   // the highest-version update, else the base
     else if (!strcmp(sel, "base")) want_kind = 0;
     else if (!strncmp(sel, "update/", 7) && sel[7] && strspn(sel + 7, "0123456789") == strlen(sel + 7)) { want_kind = 1; want_ver = (uint32_t)strtoul(sel + 7, NULL, 10); }
@@ -220,18 +266,19 @@ static romfs_img *nup_image_open(const char *spec, char *why, size_t wn) {
     for (uint32_t i = 0; i < npk; i++) {
         const uint8_t *p = toc + o_pk + 0x40ull * i; uint8_t kind = p[0x18];
         if (kind >= 5) NUP_BAD("package %u: unknown kind %u", i, kind);
-        if (nup_u32(p + 0x10) == NUP_NONE) continue;   // no RomFS
+        uint32_t romfs = nup_u32(p + 0x10);
+        if (romfs == NUP_NONE && kind <= 1) romfs = nup_program_romfs(&dirs, nup_u32(p + 8), nup_u32(p + 12));
+        if (romfs == NUP_NONE) continue;
         uint64_t tid = nup_u64(p); uint32_t ver = nup_u32(p + 0x14);
-        if (want_kind == -2) { if (kind == 1 && (pick < 0 || toc[o_pk + 0x40 * pick + 0x18] != 1 || ver > best_ver)) { pick = i; best_ver = ver; }
-                               else if (kind == 0 && pick < 0) pick = i; }
+        if (want_kind == -2) { if (kind == 1 && (pick < 0 || toc[o_pk + 0x40 * pick + 0x18] != 1 || ver > best_ver)) { pick = i; best_ver = ver; root = romfs; }
+                               else if (kind == 0 && pick < 0) { pick = i; root = romfs; } }
         else if (kind == 2 && want_kind == 2 && (aoc >= 0 ? (int)(tid & 0xfff) == aoc : tid == want_tid)) {
             // an add-on: its newest version (a container can hold an add-on and a later version of it; Horizon installs only the newest, which replaces the older)
-            if (pick < 0 || ver > best_ver) { pick = i; best_ver = ver; }
+            if (pick < 0 || ver > best_ver) { pick = i; best_ver = ver; root = romfs; }
         }
-        else if (kind == want_kind && want_kind != 2 && (want_kind == 0 || (want_kind == 1 && ver == want_ver))) { pick = i; break; }
+        else if (kind == want_kind && want_kind != 2 && (want_kind == 0 || (want_kind == 1 && ver == want_ver))) { pick = i; root = romfs; break; }
     }
     if (pick < 0) NUP_BAD("no package %s with a RomFS", sel[0] ? sel : "(update or base)");
-    uint32_t root = nup_u32(toc + o_pk + 0x40 * pick + 0x10);
     if (root >= nd) NUP_BAD("package romfs_dir out of range");
 
     // Breadth-first walk from the RomFS root: entry 0 is the root, each directory's children are one run of entries (romfs_image_open's shape)

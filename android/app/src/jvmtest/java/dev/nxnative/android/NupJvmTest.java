@@ -135,7 +135,7 @@ public final class NupJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args[0].equals("port")) {
+        if (args[0].equals("lz4b")) {
             Nup nup = Nup.open(new File(args[1]));
             Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
             Nup.Node data = nup.lookup(selected, "romfs/payload");
@@ -147,6 +147,18 @@ public final class NupJvmTest {
             java.security.MessageDigest hash = java.security.MessageDigest.getInstance("SHA-256");
             nup.hashTo(data, hash);
             check(Arrays.equals(hash.digest(), java.security.MessageDigest.getInstance("SHA-256").digest(expected)), "stream the LZ4B hash");
+            System.out.println("ok " + n);
+            return;
+        }
+        if (args[0].equals("program-romfs")) {
+            File file = new File(args[1]);
+            Nup nup = Nup.open(file);
+            Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
+            Nup.Node data = nup.lookup(selected, "romfs/payload");
+            check(data != null && Arrays.equals(nup.read(data, -1), "update program RomFS".getBytes(StandardCharsets.UTF_8)), "recover the update's program RomFS");
+            String row = "1\t" + file.getName() + ":addon/" + AOC + "/romfs";
+            Pack pack = Pack.read(packDir(file.getParentFile(), "port-pack", file.getName() + ":update/458752/romfs", row));
+            check(file.getAbsolutePath().equals(pack.aocLinks(file).get("1.nup")), "a prepared upgrade DLC row finds its Switch 1 add-on");
             System.out.println("ok " + n);
             return;
         }

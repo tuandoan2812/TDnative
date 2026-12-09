@@ -206,6 +206,21 @@ class Nup:
             self.packages.append(Package(i, tid, root, exe, rom, ver, kind, pflags))
         if sum(p.kind == BASE for p in self.packages) > 1: raise Error(f'{path}: more than one base package')
         self._check_dirs(); self._check_files(); self._check_tree()
+        for p in self.packages:
+            if p.kind in (BASE, UPDATE) and p.romfs == NONE and p.exefs != NONE:
+                p.romfs = self._program_romfs(p)
+
+    def _program_romfs(self, package):
+        programs = self.lookup(package.root, 'program')
+        if programs is None or programs >= self.nd:
+            return NONE
+        matches = [d for d in self._dir_kids(programs)
+                   if d < self.nd and self.lookup(d, 'exefs') == package.exefs]
+        if len(matches) == 1:
+            romfs = self.lookup(matches[0], 'romfs')
+            if romfs is not None and romfs < self.nd:
+                return romfs
+        return NONE
 
     # ---- checks (SPEC §6.1) ----
     def _name_ok(self, off, ln):
