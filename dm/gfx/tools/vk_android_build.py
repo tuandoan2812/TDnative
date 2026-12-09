@@ -757,6 +757,7 @@ def finish(key, w, job, c1):
     refl = {'key': key, 'stage': stage, 'source': f'{name}#{k}', 'pc_paired': pc_of[key], 'c1': c1.hex(), 'local': job.get('local') or [1, 1, 1], 'shared': shared,
             'notes': res['notes'], 'vs_pad': pad, 'mesh': res.get('mesh'), 'ps_prim': prim, 'caps_dropped': dropped, 'caps_added': added, 'precise': n_precise, 'hmma_lds': hmma, 'ubo_tables': ubo_tables, 'drv_reads': drv_reads(binds, m), 'tf': job.get('tf'), **fa,
             'bindings': [{kk: v for kk, v in e.items() if kk not in ('id', 'tbind', 'index')} for e in binds]}
+    if res.get('first_store'): refl['first_store'] = res['first_store']
     if tex_pool: refl['tex_pool'] = tex_pool   # (only then: the records of a shader that fits stay as they were)
     loose = os.environ.get('DMSH_VK_LOOSE') == '1'
     return 'ok', '', (refl, [(variant, len(data), *pack_module(data), data if loose else None) for variant, data in mods])   # compressed here, in parallel
@@ -786,11 +787,17 @@ def entry_parts(key, refl, nmods):
                              -1 if e.get('reg') is None else e['reg'], e.get('off') or 0, KIND_NUM[e['skind']] if e.get('skind') else 0, dim_byte(e.get('dim')),
                              -1 if e.get('sreg') is None else e['sreg'], s, 0, e.get('bytes') or 0)
     c1 = bytes.fromhex(refl['c1'])
+    stores = refl.get('first_store', ())
+    if stores:
+        if refl['stage'] != 'cs' or len(stores) > VK['FIRST_STORE_MAX'] or any(not 0 <= s['reg'] < 16 for s in stores):
+            raise ValueError(f'{key}: invalid first-invocation stores')
+        c1 += b''.join(struct.pack('<HHI', s['reg'], s['word'], s['value']) for s in stores)
     vin_mask = sum(1 << int(l) for l in refl['vin']); vin_types = sum(t << (2 * int(l)) for l, t in refl['vin'].items())
     fout_mask = sum(1 << int(l) for l in refl['fout'] if int(l) < 8); fout_types = sum(t << (2 * int(l)) for l, t in refl['fout'].items() if int(l) < 8)
     lx, ly, lz = (list(refl['local']) + [1, 1, 1])[:3]
     entry = delta.ENTRY.pack(key_int(key), vin_types, STAGE[refl['stage']], nmods, refl['flags'], 0, 0, len(refl['bindings']), fout_types,
                              lx, ly, lz, fout_mask, refl.get('uint_mask', 0), refl['shared'], 0, len(c1), vin_mask)
+    if stores: entry = entry[:60] + struct.pack('<I', len(stores))
     return entry, bytes(binds), c1
 
 
@@ -1135,6 +1142,7 @@ def run_batch(batch, count=True):
         jobs[key], c1s[key] = NS['job_for'](key, name, record, bd)
         if STAGE_OF[key] == 'ds': tess_mode_read(key, record)
         jobs[key].update(ANSWERS)
+        if jobs[key]['stage'] == 'cs': jobs[key]['first_store'] = True
         if STAGE_OF[key] == 'ms': jobs[key]['gl_depth_spec'] = VK['SPEC_GL_DEPTH']
     r = translate([jobs[k] for k in batch], bd, batch[0])
     xerr = {}
