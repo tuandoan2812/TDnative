@@ -1254,6 +1254,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** no game symptom; upstream's Jetson Orin sm_87 probes (2,857 rounding differences in 9,216 lanes before, none after on an M4 Pro).
 - **Check:** upstream's `test_dmsh_ampere_orin.py`, a Metal test with its Orin fixture, not in this tree.
 
+### Perspective interpolation expands directed multiplication into several instructions
+
+- **Symptom:** Ocarina of Time pixel shaders grow after rebuilding the translator with directed rounding.
+- **Cause:** The compiler’s IPA perspective-divide sequence uses FMUL.RZ. Eager emulation obscures the interpolation pattern and adds general rounding code.
+- **Fix:** Defer unscaled FMUL.RZ to SSA and narrow only the verified centre and offset interpolation patterns. Keep directed rounding for ordinary multiplies and all pre-multiplies by 1/(2π), so equivalent depth and colour passes round consistently. Signed-zero min/max keeps NVIDIA’s ordering.
+- **Found on:** [Banana Native issue #890](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/890), [upstream IPA matcher](https://github.com/seedds/nxnative/commit/e381c5b6d), and [trig follow-up](https://github.com/seedds/nxnative/commit/70eeb9afd).
+
 ### I2F from a 64-bit integer rounds once
 
 - **Symptom:** `I2F` from a signed or unsigned 64-bit register pair to f32 can give the wrong float; a negative integer close to zero can lose its whole value to cancellation.
