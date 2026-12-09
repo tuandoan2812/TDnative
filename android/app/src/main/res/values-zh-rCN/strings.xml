@@ -264,6 +264,10 @@
     <string name="game_for_this_game_only_default">仅针对此游戏。默认跟随设置。</string>
     <string name="game_frame_generation_lossless_scaling_yo">插帧（Lossless Scaling，使用你自己的 Lossless.dll）</string>
     <string name="game_frame_generation_lsfg">插帧（LSFG）</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">内置插帧，适用于提供运动矢量和深度的游戏，画质高。不支持的游戏仍使用 LSFG。</string>
+    <string name="game_fg_native_help_no_lsfg">内置插帧，适用于提供运动矢量和深度的游戏，画质高。不支持的游戏没有插帧：此版本不包含 LSFG。</string>
     <string name="game_frames_per_game_frame">每个游戏帧生成的帧数</string>
     <string name="game_full">（完整）</string>
     <string name="game_full_game_speed">完整游戏速度</string>
@@ -816,6 +820,7 @@
     <string name="game_applies_from_the_next_frame">从下一帧起生效，并为此游戏保留（与游戏设置 › 放大器相同的设置）。</string>
     <string name="game_applies_from_the_next_frame_2">从下一帧起生效，并为此游戏保留（与游戏设置 › 屏幕缩放相同的设置）。</string>
     <string name="game_applies_at_the_next_start">下次启动时生效（本次运行不接受实时更改：DM_CTL 已关闭）。</string>
+    <string name="game_restart_for_fg_stability">重启游戏可获得最佳的插帧稳定性。</string>
     <string name="game_applies_at_once_kept_for">立即生效，并为此游戏保留（与游戏设置 › 高级相同的设置）。</string>
     <string name="game_shaders_the_game_lacks_are_3">游戏缺少的着色器会在运行时生成。开关位于游戏页面 › 高级 › 游玩时生成着色器（默认开启；更改在下次启动时生效）。</string>
     <string name="game_the_game_runs_on_behind">游戏仍在此面板后面运行；所有更改立即生效并保留，标注为下次启动的除外。</string>

@@ -266,6 +266,10 @@
     <string name="game_for_this_game_only_default">Apenas para este jogo. Padrão segue as Configurações.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Geração de quadros (Lossless Scaling, sua própria Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">Geração de quadros (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Geração de quadros integrada para jogos que fornecem vetores de movimento e profundidade, com alta qualidade de imagem. Jogos sem suporte continuam usando LSFG.</string>
+    <string name="game_fg_native_help_no_lsfg">Geração de quadros integrada para jogos que fornecem vetores de movimento e profundidade, com alta qualidade de imagem. Jogos sem suporte ficam sem geração de quadros: esta build não inclui LSFG.</string>
     <string name="game_frames_per_game_frame">Quadros por quadro do jogo</string>
     <string name="game_full">" (completo)"</string>
     <string name="game_full_game_speed">Velocidade total do jogo</string>
@@ -825,6 +829,7 @@
     <string name="game_applies_from_the_next_frame">Aplica a partir do próximo quadro, mantido para este jogo (mesma opção de Configurações do jogo › Upscaler).</string>
     <string name="game_applies_from_the_next_frame_2">Aplica a partir do próximo quadro, mantido para este jogo (mesma opção de Configurações do jogo › Escala da tela).</string>
     <string name="game_applies_at_the_next_start">Aplica na próxima inicialização (esta execução não aceita mudanças ao vivo: DM_CTL está desativado).</string>
+    <string name="game_restart_for_fg_stability">Reinicie o jogo para a melhor estabilidade da geração de quadros.</string>
     <string name="game_applies_at_once_kept_for">Aplica imediatamente, mantido para este jogo (mesma opção de Configurações do jogo › Avançado).</string>
     <string name="game_shaders_the_game_lacks_are_3">Shaders ausentes são compilados enquanto o jogo roda. A opção fica em página do jogo › Avançado › Shaders ao jogar (ativada por padrão; a alteração aplica na próxima inicialização).</string>
     <string name="game_the_game_runs_on_behind">O jogo continua rodando atrás deste painel; todas as alterações aplicam agora e são salvas, exceto as marcadas para a próxima inicialização.</string>

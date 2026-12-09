@@ -265,6 +265,10 @@
     <string name="game_for_this_game_only_default">Yalnızca bu oyun için. Varsayılan Ayarlar\'ı izler.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Kare üretimi (Lossless Scaling, kendi Lossless.dll dosyanız)</string>
     <string name="game_frame_generation_lsfg">Kare üretimi (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Hareket vektörleri ve derinlik sağlayan oyunlar için yerleşik kare üretimi, yüksek görüntü kalitesiyle. Desteklemeyen oyunlar LSFG kullanmaya devam eder.</string>
+    <string name="game_fg_native_help_no_lsfg">Hareket vektörleri ve derinlik sağlayan oyunlar için yerleşik kare üretimi, yüksek görüntü kalitesiyle. Desteklemeyen oyunlarda kare üretimi yoktur: bu sürümde LSFG bulunmuyor.</string>
     <string name="game_frames_per_game_frame">Oyun karesi başına kare</string>
     <string name="game_full">" (tam)"</string>
     <string name="game_full_game_speed">Tam oyun hızı</string>
@@ -821,6 +825,7 @@
     <string name="game_applies_from_the_next_frame">Bir sonraki kareden itibaren uygulanır, bu oyun için saklanır (Oyun ayarları › Yükseltici ile aynı ayar).</string>
     <string name="game_applies_from_the_next_frame_2">Bir sonraki kareden itibaren uygulanır, bu oyun için saklanır (Oyun ayarları › Ekran ölçekleme ile aynı ayar).</string>
     <string name="game_applies_at_the_next_start">Bir sonraki başlatmada uygulanır (bu çalıştırma canlı değişiklik almaz: DM_CTL kapalı).</string>
+    <string name="game_restart_for_fg_stability">Kare üretiminin en iyi kararlılığı için oyunu yeniden başlatın.</string>
     <string name="game_applies_at_once_kept_for">Hemen uygulanır, bu oyun için saklanır (Oyun ayarları › Gelişmiş ile aynı ayar).</string>
     <string name="game_shaders_the_game_lacks_are_3">Oyunda eksik olan gölgelendiriciler oyun çalışırken oluşturulur. Anahtar, oynarken oyun sayfası › Gelişmiş › Gölgelendiriciler altındadır (varsayılan olarak açık; değişiklik bir sonraki başlatmada uygulanır).</string>
     <string name="game_the_game_runs_on_behind">Oyun bu panelin arkasında çalışmaya devam eder; sonraki başlatma için işaretlenenler hariç her değişiklik hemen uygulanır ve saklanır.</string>

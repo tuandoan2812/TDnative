@@ -267,6 +267,10 @@
     <string name="game_for_this_game_only_default">Лише для цієї гри. «За замовчуванням» бере значення з Налаштувань.</string>
     <string name="game_frame_generation_lossless_scaling_yo">Генерація кадрів (Lossless Scaling, ваш власний Lossless.dll)</string>
     <string name="game_frame_generation_lsfg">Генерація кадрів (LSFG)</string>
+    <string name="game_fg_native">Native FG</string>
+    <string name="game_fg_lsfg">LSFG</string>
+    <string name="game_fg_native_help">Вбудована генерація кадрів для ігор, що надають вектори руху та глибину, з високою якістю зображення. Ігри без підтримки й надалі використовують LSFG.</string>
+    <string name="game_fg_native_help_no_lsfg">Вбудована генерація кадрів для ігор, що надають вектори руху та глибину, з високою якістю зображення. Ігри без підтримки не мають генерації кадрів: ця збірка не містить LSFG.</string>
     <string name="game_frames_per_game_frame">Кадрів на один ігровий кадр</string>
     <string name="game_full">" (повний)"</string>
     <string name="game_full_game_speed">Повна швидкість гри</string>
@@ -831,6 +835,7 @@
     <string name="game_applies_from_the_next_frame">Застосовується з наступного кадру, зберігається для цієї гри (той самий параметр, що й Налаштування гри › Апскейлер).</string>
     <string name="game_applies_from_the_next_frame_2">Діє з наступного кадру й зберігається для цієї гри (це те саме налаштування, що Налаштування гри › Масштабування екрана).</string>
     <string name="game_applies_at_the_next_start">Застосовується з наступного запуску (цей запуск не приймає змін на льоту: DM_CTL вимкнено).</string>
+    <string name="game_restart_for_fg_stability">Перезапустіть гру, щоб генерація кадрів працювала найстабільніше.</string>
     <string name="game_applies_at_once_kept_for">Застосовується одразу, зберігається для цієї гри (той самий параметр, що й Налаштування гри › Розширені).</string>
     <string name="game_shaders_the_game_lacks_are_3">Шейдери, яких бракує грі, збираються під час її роботи. Перемикач міститься на сторінці гри › Розширені › Шейдери під час гри (увімкнено за замовчуванням; зміна набуває чинності з наступного запуску).</string>
     <string name="game_the_game_runs_on_behind">Гра продовжує працювати за цією панеллю; кожна зміна застосовується одразу та зберігається, окрім позначених для наступного запуску.</string>

@@ -4,15 +4,15 @@
 // The recording thread copies each frame's picture without UI and UI layer (and the DLSS op's motion vectors) into a ring of FGP_NS slots of images of its own; the present
 // thread's frame generation reads them in its own submissions. A slot a submission reads is pinned for that submission's command slot (fk) until its fence is done
 // (vka_framegen.c polls the fences each frame); the recording thread neither rewrites nor resizes a pinned slot: it takes no copy that frame (counted in held), and the
-// frame is generated from the window texture as without snapshots. All calls under the caller's lock (vka_fgui.c g_mu).
+// frame is generated from the window texture as without snapshots. All calls under the caller's lock (vka_fgui.c g_mu; vka_fgmv.c g_mu for its op ring, NO slots).
 #ifndef VKA_FGPIN_H
 #define VKA_FGPIN_H
 #include <stdint.h>
 
-enum { FGP_NS = 6, FGP_NK = 4, FGP_MAX = 6 };   // ring slots; frame generation command slots; pins one command slot holds at most
-enum { FGP_SNAP = 0, FGP_MV = 1, FGP_RINGS = 2 };   // the rings: picture without UI and UI layer (one slot each frame); motion vectors
+enum { FGP_NS = 6, FGP_NK = 4, FGP_MAX = 6, FGP_SLOTS = 8 };   // ring slots; frame generation command slots; pins one command slot holds at most; slots a ring can have
+enum { FGP_SNAP = 0, FGP_MV = 1, FGP_RINGS = 2 };   // the rings: picture without UI and UI layer (one slot each frame); motion vectors (vka_fgmv.c: its op ring as ring 0)
 typedef struct {
-    int pins[FGP_RINGS][FGP_NS];   // per slot: the command slots that read it
+    int pins[FGP_RINGS][FGP_SLOTS];   // per slot: the command slots that read it
     struct { unsigned char ring[FGP_MAX], slot[FGP_MAX]; unsigned n; } fk[FGP_NK];   // per command slot: what it pinned (each slot once)
     uint64_t held[FGP_RINGS], full;   // rewrites not taken because the slot was pinned; pins refused because a command slot's list was full
 } fgp_state;

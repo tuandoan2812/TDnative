@@ -1595,6 +1595,7 @@ static void dlss_eval(const p_dlss *o) {
                  o->flags & 1 ? "HDR" : "LDR", o->flags & 0x40 ? "on" : "off", fwd ? "forward" : "reversed", o->pre_exposure, flip ? "flipped (1 - z)" : "as it is",
                  de[0] ? de : "auto", bad ? ": not auto, forward or reversed" : ""); }
     }
+    if (vka_fgmv_wanted()) vka_fgmv_op(g_cb, o);   // the motion-vector frame generator's op pass (any mode), with the whole op record (vka_fgmv.c)
     if (mode == 4) {   // FSR 3.1 (vka_fsr3.c): its inputs as a copy record's rectangles; FSR 1 / bilinear when it cannot run
         p_dlss_t2t f = {0};
         f.c.src = ct; f.c.dst = ot; f.c.sr = (NVNcopyRegion){sx, sy, 0, iw, ih, 1}; f.c.dr = (NVNcopyRegion){dx, dy, 0, ow, oh, 1};

@@ -61,9 +61,10 @@ static void keys_build(fgui_keys *n, const fgui_keys *was) {
     char b[64]; const vka_fgprof *FP = vka_fgprof_get();
     n->kpre = vka_env_str("DM_FG_UI_PRE", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_pre;
     n->kcomp = vka_env_str("DM_FG_UI_COMP", b, sizeof b) ? strtoull(b, NULL, 16) : FP->ui_layer;
-    int layer = vka_env_str("DM_FG_UI", b, sizeof b) && !strcmp(b, "layer");
+    int layer = vka_env_str("DM_FG_UI", b, sizeof b) && !strcmp(b, "layer"), mv = vka_fgmv_wanted();   // (vka_fgmv.c's own snapshot: its lock after keys_mu, never the other way)
+    if (mv) layer = 1;   // the motion-vector engine runs on the picture without UI
     n->on = (layer || VKA_ENV("DM_FG_UI_SNAP", 0)) && n->kpre && n->kcomp; n->lay = layer && n->on;
-    n->cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : 0;
+    n->cut = vka_env_str("DM_FG_CUT", b, sizeof b) ? !strcmp(b, "repeat") : mv && (FP->features & VKA_FGF_CUT);
     n->log = VKA_ENV("DM_FG_UI_T2T_LOG", 0);
     if (n->on != was->on) VLOG("fg ui: snapshots %s (pre-UI pass fragment %016llx, UI composite fragment %016llx)", n->on ? "on" : "off", (unsigned long long)n->kpre, (unsigned long long)n->kcomp);
     if (n->lay != was->lay) VLOG("fg ui: frame generation under the UI %s", n->lay ? "on (DM_FG_UI=layer)" : "off");
@@ -202,7 +203,7 @@ static void win_map(uint64_t serial) {
     for (uint64_t q = g_dn; q > 0 && q + NS > g_dn + 1; q--) { unsigned k = (unsigned)((q - 1) % NS); if (M[k].n == q - 1 && M[k].ok && M[k].frame == fr) { mq = q; break; } }
     unsigned i = 0; while (i < NW && Wm[i].serial != serial) i++;
     if (i == NW) i = g_wi++ % NW;
-    Wm[i].serial = serial; Wm[i].pre_q = pq; Wm[i].mv_q = mq;
+    Wm[i].serial = serial; Wm[i].pre_q = pq; Wm[i].mv_q = mq; Wm[i].op_q = vka_fgmv_op_q(fr);   // the frame's op pass (vka_fgmv.c)
     pthread_mutex_unlock(&g_mu);
     static int told; if (!told && (pq || mq)) { told = 1; VLOG("fg ui: window texture serial %llu written in frame %llu: snapshot %llu, motion vectors %llu", (unsigned long long)serial, (unsigned long long)fr, (unsigned long long)pq, (unsigned long long)mq); }
 }
@@ -220,7 +221,7 @@ int vka_fgui_take(uint64_t serial, vka_fgui_frame *u, unsigned fk) {
             unsigned k = (unsigned)((q - 1) % NS);
             if (S[k].n == q - 1 && S[k].has_pre && S[k].has_layer && fgp_pin(&g_pin, fk, FGP_SNAP, k)) {
                 u->pre = S[k].pre.im->img; u->layer = S[k].layer.im->img; u->pre_v = S[k].pre.v; u->layer_v = S[k].layer.v; u->w = S[k].pre.im->w; u->h = S[k].pre.im->h;
-                u->sfence = S[k].fence; u->pre_serial = S[k].pre_serial; u->layer_serial = S[k].layer_serial; u->has_ui = 1;
+                u->sfence = S[k].fence; u->pre_serial = S[k].pre_serial; u->layer_serial = S[k].layer_serial; u->pre_q = q; u->has_ui = 1;
             }
         }
         u->op_q = Wm[i].op_q;
@@ -239,15 +240,17 @@ int vka_fgui_take(uint64_t serial, vka_fgui_frame *u, unsigned fk) {
 void vka_fgui_unpin(unsigned fk) { pthread_mutex_lock(&g_mu); fgp_unpin(&g_pin, fk); atomic_store(&g_npin, fgp_pinned(&g_pin)); pthread_mutex_unlock(&g_mu); }
 unsigned vka_fgui_pinned(void) { return atomic_load_explicit(&g_npin, memory_order_relaxed); }   // pins held (vka_framegen.c polls its fences only then)
 
-// The present thread (vka_fgmv.c): the ring number (n + 1) of the pre-UI snapshot in image pre while it and its UI layer are readable with margin slots before the
-// recording thread rewrites it (margin 1: vka_fgui_take's test); 0: gone or being rewritten
-uint64_t vka_fgui_snap_q(VkImage pre, unsigned margin) {
-    uint64_t q = 0;
+// The present thread (vka_fgmv.c, a snapshot read in place again by a later submission): pin the pre-UI snapshot of ring number q (vka_fgui_frame pre_q) and its UI layer
+// for frame generation's command slot fk while the ring still holds them with margin slots before the recording thread comes back to them (margin 1: vka_fgui_take's
+// test). 0: gone, being rewritten, or fk's pin list is full. The slot is named by its ring number, not by its image (a driver may reuse a destroyed image's handle)
+int vka_fgui_pin_q(unsigned fk, uint64_t q, unsigned margin) {
+    int ok = 0;
     pthread_mutex_lock(&g_mu);
-    for (unsigned k = 0; k < NS; k++)
-        if (pre && S[k].pre.im && S[k].pre.im->img == pre && S[k].has_pre && S[k].has_layer && S[k].n + 1 + NS > g_n + margin) q = S[k].n + 1;
+    unsigned k = q ? fgp_slot(q) : 0;
+    if (fgp_live(q, g_n, margin) && S[k].n == q - 1 && S[k].has_pre && S[k].has_layer) ok = fgp_pin(&g_pin, fk, FGP_SNAP, k);
+    atomic_store(&g_npin, fgp_pinned(&g_pin));
     pthread_mutex_unlock(&g_mu);
-    return q;
+    return ok;
 }
 
 // Why this frame has no picture without UI for the motion-vector engine (its status reason; the present thread): w x h the window crop it would replace
@@ -392,6 +395,7 @@ static VkImageView view_of(VkImage img) {
 }
 // The chain is gone (vka_framegen.c teardown, after the queue went idle and the done submissions' pins went): the views of its inputs, and any pin left
 void vka_fgui_post_reset(void) {
+    vka_fg_unpin_done();   // (the queue is idle: every done submission's pins go first; vka_fgmv.c's teardown comes here too)
     pthread_mutex_lock(&g_mu); unsigned n = fgp_unpin_all(&g_pin); atomic_store(&g_npin, 0u); pthread_mutex_unlock(&g_mu);
     if (n) VRED("fg ui: %u snapshot pin(s) still held when frame generation stopped: released", n);
     for (unsigned i = 0; i < P.ivn; i++) vk.vkDestroyImageView(V.dev, P.iv[i].v, NULL);
