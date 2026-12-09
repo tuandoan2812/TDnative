@@ -213,7 +213,7 @@ class WindowTable(unittest.TestCase):   # window_table (loader.c window_table_ap
         for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
             self.assertEqual(game.load(p.parent.name).values('window_table'), [], p.parent.name)
 
-    def test_slot_rows(self):   # the slot form: q<idx>=<num>/<den>@<slot>, r<slot>=<idx>,…[%<pct>] (window_table.h fr, wtab_slot_pick)
+    def test_slot_rows(self):   # the slot form: q<idx>=<num>/<den>@<slot>, r<slot>=<idx>,…[%<pct>] (window_table.h fr, wtab_slot_pick; Profile.wtPick)
         base = WT.replace('\tdlss=0xfbb4b0:7,3:0xfb8e84', '\tres=720,864,1080,1440,1800\tq7=6/12@67\tq3=8/12@50\tq0=10/12@40'
                           '\tr100=7,3\tr75=7,3\tr67=3\tdisp=on')
         rng = 'dlss_input_range\t4\t1\n'

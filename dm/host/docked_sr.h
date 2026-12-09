@@ -94,7 +94,7 @@ static inline uint32_t dsr_f_bits(float f) { uint32_t b; memcpy(&b, &f, 4); retu
 static inline double dsr_level_f(unsigned level) { static const double f[5] = {1.3333333730697632, 1.2666666507720947, 1.1666666269302368, 1.0666667222976685, 1.0}; return level < 5 ? f[level] : 0; }
 static inline long long dsr_c4(long long n) { return n >= 0 ? (n + 3) / 4 * 4 : -((-n) / 4 * 4); }
 // The render side for crop side c at factor f, DRS level L, under the 9 models: the smallest and the largest. Each product is its own statement and FP contraction is off,
-// so the arithmetic is the reference's (game.py wt_level_sizes) bit for bit
+// so the arithmetic is the reference's (game.py wt_level_sizes, the launcher's Profile.wtLevelSizes) bit for bit
 static inline void dsr_level_sizes(unsigned c, float f, unsigned level, unsigned *mn, unsigned *mx) {
 #ifdef __clang__
 #pragma STDC FP_CONTRACT OFF

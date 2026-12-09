@@ -66,7 +66,7 @@ int main(void) {
         CHECK(!wtab_lever_words(0x100000, 0x100000 + (1ull << 28), 7, 7, 1, 2, lw) && !wtab_lever_words(0xfbb4b0, 0xfb8e86, 7, 3, 24, 53, lw), "padding out of reach or unaligned");
     }
     // ---- the quality rows (Xenoblade Chronicles 3's row as shipped): Resolution = T (primary), Upscaling quality = the docked index valid for T, crop = T / ratio ----
-    // The row is game.py's output for
+    // The same vectors are in the launcher's JVM test (LauncherJvmTest.windowTable): what the launcher offers is what the host takes. The row is game.py's output for
     // q7=6/12@67 q3=8/12@50 q0=10/12@40 r100=7,3 r75=7,3 r67=3
     static const wtab_row_t XQ = {"0123456789abcdef0123456789abcdef", 0x14eab3c, 7, {2560, 3840, 3072, 2560, 1920, 1536, 1280, 0}, {1440, 2160, 1728, 1440, 1080, 864, 720, 0},
                                   1, 2, 4, 1536, 864, 1280, 720, 0, 0, 0, 0, 1, 3, {{7, 6, 12, 67}, {3, 8, 12, 50}, {0, 10, 12, 40}},
@@ -121,7 +121,7 @@ int main(void) {
         unsigned w2, h2; CHECK(wtab_resolution("original", 1536, 864, 3840, 2160, &w2, &h2) == 1 && wtab_resolution(NULL, 1536, 864, 3840, 2160, &w2, &h2) == 1, "Original: nothing written");
     }
     // ---- the slots (Upscaling quality 100 Native, 75 Quality, 67 Balanced, 50 Performance, 40 Ultra performance) and the render-factor candidates ----
-    // The pick per T and slot (wtab_slot_pick): T:slot=idx/crop width[/f bits][* the own top-crop row after the candidates].
+    // The launcher's pick per T and slot (Profile.wtPick; LauncherJvmTest holds the same vectors): T:slot=idx/crop width[/f bits][* the own top-crop row after the candidates].
     // With the factor words refused (factor_ok 0) every T keeps the rows without a render factor: 1080p Balanced is idx 7 at the 3840x2160 crop
     {   static const struct { unsigned dw, dh; int fok; const char *want; } S[] = {
             {3392, 1908, 1, "720:100=7/2560/3eff9f49,75=7/2560/3ebf9f4a,67=7/2560 | 864:100=7/3072/3effaf68,75=7/3072/3ebfaf68,67=7/3072,50=3/2304"

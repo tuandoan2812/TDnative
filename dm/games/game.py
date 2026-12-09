@@ -182,8 +182,8 @@ def fg_rows(g):
     return L
 
 
-# ---- The render factor of a window_table row's r tokens (dm/host/docked_sr.h dsr_factor_pick, window_table.h wtab_factor_crop): the same arithmetic in both, so a
-# candidate game.py admits is one the host takes ----
+# ---- The render factor of a window_table row's r tokens (dm/host/docked_sr.h dsr_factor_pick, window_table.h wtab_factor_crop; Profile.java wtFactor): the same arithmetic
+# in all three, so a candidate game.py admits is one the loader and the launcher take ----
 WT_NUM = [10, 8, 8, 8, 6, 7, 6, 6, 5, 4]; WT_DEN = [12, 10, 11, 12, 10, 12, 11, 12, 11, 12]   # the game's NDSR ratios by docked index (docked_sr.h dsr_num / dsr_den)
 WT_LF = [1.3333333730697632, 1.2666666507720947, 1.1666666269302368, 1.0666667222976685, 1.0]   # the DRS level scales (main+0x14ed08c)
 def _f32(x):

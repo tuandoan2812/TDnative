@@ -124,7 +124,7 @@ static inline int wtab_lever_words(uint64_t dfn, uint64_t pad, unsigned di1, uns
 }
 
 // ---- The quality rows (nq > 0): Resolution = T, Upscaling quality = the docked ratio index, crop = T / ratio ----
-// Every check below is pure, so that a launcher can offer only the pairs the host takes
+// Every check below is the same in the launcher (Profile.wtCrop; the JVM test holds the same vectors), so the launcher never offers a pair the host refuses
 enum { WTAB_SR_OK = 0, WTAB_SR_FORM = -10, WTAB_SR_LIST = -11, WTAB_SR_CROP = -12, WTAB_SR_TOP = -13, WTAB_SR_CEIL = -14, WTAB_SR_NDSR = -15, WTAB_SR_RANGE = -16, WTAB_SR_IDX = -17, WTAB_SR_CUT = -18, WTAB_SR_ODD = -19,
        WTAB_SR_FIDX = -20, WTAB_SR_FPCT = -21, WTAB_SR_FTOP = -22, WTAB_SR_FPICK = -23, WTAB_SR_FBACK = -24, WTAB_SR_FHAND = -25 };
 #define WTAB_CUT_W 640   // the render cut: the largest render (DRS level 0, crop / 3) must be larger than 640x360
@@ -216,7 +216,7 @@ static inline int wtab_factor_fallback(const wtab_row_t *r, unsigned idx, unsign
         if (r->q[i].slot == pct && wtab_sr_offered(r, (int)i, console, dw, dh, tw, th, lower_div, &cw, &ch) == WTAB_SR_OK) return (int)i;
     return wtab_q_of_idx(r, idx);
 }
-// The pick for a slot at T, console (the order a launcher offers): 1. the slot's own quality row unless its crop is the top
+// The launcher's pick for a slot at T, console (Profile.wtPick holds the same order; the JVM test the same vectors): 1. the slot's own quality row unless its crop is the top
 // entry; 2. the slot's render-factor candidates in order (factor_ok 0: the factor words did not check, none); 3. the own row at the top crop. -1 when the
 // slot has nothing valid at T. *out: idx, bits (0 = the game's own factor), crop, pct (0 = own row), fell_back (the own top-crop row after factor candidates)
 typedef struct { unsigned idx, cw, ch, pct; uint32_t bits; int qi, fell_back; } wtab_pick_t;
