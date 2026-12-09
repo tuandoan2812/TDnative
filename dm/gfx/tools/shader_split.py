@@ -3256,13 +3256,27 @@ def trinity_shaders(path, rel, packs, out):
 UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag; Unreal Engine 3 has a positive file version after it (u16, Batman: Arkham Knight 0x360), Unreal Engine 4 a negative legacy version (i32)
 def ue3_package(head): return head[:4] == UE3_TAG and len(head) >= 6 and 0 < struct.unpack_from('<H', head, 4)[0] < 0x8000
 
+UE3_LZ4_VERSION = (727, 78)
+UE3_LZ4_PACKAGE = UE3_TAG + struct.pack('<HH', *UE3_LZ4_VERSION)
+UE3_DNBC_CACHE = b'BMSG' + struct.pack('<II', *UE3_LZ4_VERSION)
+
+
+def ue3_wrapped(head):
+    if len(head) < 16 or head[:4] != UE3_TAG:
+        return False
+    block_size, stored, raw = struct.unpack_from('<III', head, 4)
+    return 0x1000 <= block_size <= 0x200000 and not (block_size & (block_size - 1)) and 0 < stored <= raw
+
+
 def ue3_body(d, label):
     """An Unreal Engine 3 package with its compressed chunks decoded: the summary, then chunks, each {tag, u32 block size, u32 compressed and raw size of the chunk, then per block a u32
     compressed and raw size} and the blocks (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; a block stored whole has its two sizes equal). Zlib blocks are inflated here,
     the others go to the game's own decoder (oodle). Mortal Kombat 11 serializes the tag, sizes and block table as u64 instead of u32 (the tag's high word is zero).
     A package without chunks is returned as it is"""
-    i = d.find(UE3_TAG, 4)
+    import lz4.block
+    i = 0 if ue3_wrapped(d) else d.find(UE3_TAG, 4)
     if i < 0: return d
+    use_lz4 = d.startswith(UE3_LZ4_PACKAGE)
     out = [d[:i]]
     while i < len(d):
         if d[i:i + 4] != UE3_TAG or i + 16 > len(d):
@@ -3284,12 +3298,66 @@ def ue3_body(d, label):
             # CMF/FLG check bits. Smaller windows need not start with 0x78
             # (MK11's Tweakvars.xxx uses 0x28 0x15).
             is_zlib = len(blk) >= 2 and blk[0] & 0x0f == 8 and blk[0] >> 4 <= 7 and int.from_bytes(blk[:2], 'big') % 31 == 0
-            decoded = blk if c == u else zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            if c == u:
+                decoded = blk
+            elif use_lz4:
+                decoded = lz4.block.decompress(blk, uncompressed_size=u)
+            elif i == 0 and k == 0:
+                # The wrapper hides the version. Require its package signature before choosing LZ4.
+                try:
+                    candidate = lz4.block.decompress(blk, uncompressed_size=u)
+                except lz4.block.LZ4BlockError:
+                    candidate = b''
+                if candidate.startswith(UE3_LZ4_PACKAGE):
+                    decoded = candidate
+                else:
+                    decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            else:
+                decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+            if i == 0 and k == 0:
+                use_lz4 = decoded.startswith(UE3_LZ4_PACKAGE)
             if len(decoded) != u: red(f'{label}: chunk at {i:#x} block {k} decoded to {len(decoded)} bytes, expected {u}')
             out.append(decoded); o += c; raw += u
         if o - start != cs or raw != us: red(f'{label}: chunk at {i:#x} totals differ from its header')
         i = o
     return b''.join(out)
+
+def ue3_dnbc_shaders(d, label):
+    """UE3 727/78 stores one or more NVN programs in a size-prefixed LZ4 block.
+
+    The block starts with the DNBC literal. Each decoded v1 record holds code, control and reflection.
+    The end of reflection is the next record's start or the end of the block.
+    """
+    import lz4.block
+    out = []
+    end = 0
+    for match in re.finditer(b'[\x40-\xef]DNBC', d):
+        at = match.start()
+        if at < max(8, end): continue
+        raw, stored = struct.unpack_from('<II', d, at - 8)
+        if not (0 < stored <= raw <= 0x100000 and at + stored <= len(d)): continue
+        try: body = lz4.block.decompress(d[at:at + stored], uncompressed_size=raw)
+        except lz4.block.LZ4BlockError: continue
+        if len(body) != raw or not body.startswith(b'DNBC\x01\0\0\0'): continue
+        pos = 0
+        while pos < len(body):
+            where = f'{label}#UE3@{at:x}+{pos:x}'
+            if body[pos:pos + 8] != b'DNBC\x01\0\0\0': red(f'{where}: expected a DNBC v1 header')
+            nk, code_off, nc, ctl_off, nr, ref_off = field(body, '<6I', pos + 8, where)
+            if code_off != 0 or ctl_off != nk or ref_off != ctl_off + nc:
+                red(f'{where}: inconsistent DNBC shader ranges')
+            start = pos + 32
+            code = span(body, start + code_off, nk, where)
+            ctl = span(body, start + ctl_off, nc, where)
+            span(body, start + ref_off, nr, where)
+            stage = glslc_stage(ctl, code)
+            why = check(where, stage, ctl, code) if stage else 'unknown NVN stage'
+            if why: red(f'{where}: {why}')
+            out.append((where, stage, ctl, code))
+            pos = start + ref_off + nr
+        end = at + stored
+    return out
+
 
 def ue3_shaders(d, label):
     """Shader records of an Unreal Engine 3 game's shader caches (Batman: Arkham Knight: GlobalShaderCache-Switch.bin, 'BMSG', 1,847 shaders; CombinedShaderCache-Switch.xxx, a package holding
@@ -3297,6 +3365,8 @@ def ue3_shaders(d, label):
     then the code area, right followed by its control section. Found by the control section's magic, its code area length (+0x704) back to the code area's magic, and the two lengths in front.
     Mortal Kombat 11 stores control-first records: {u32 control size, u32 code size, u32 0, u32 control size}, then the control (with trailing compiler text/reflection) and the code area.
     The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs)"""
+    if d.startswith((UE3_DNBC_CACHE, UE3_LZ4_PACKAGE)):
+        return ue3_dnbc_shaders(d, label)
     out = []
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
@@ -4815,6 +4885,21 @@ def shadercache_nx(d, label, need=True):
     if not out and need: red(f'{label}: {ver} version, {count} blocks, no NVN record')
     return out
 
+def idcl_shaders(path, rel, found):
+    """Read IDCL renderer resources, leaving unrelated payloads unopened."""
+    from idcl import shader_entries
+
+    with archive_reader(path) as archive:
+        for name, offset, stored, decoded in shader_entries(archive, path):
+            label = f'/{rel}#{name}@{offset:#x}'
+            data = archive.read(offset, stored)
+            if stored != decoded:
+                data = oodle(data, decoded)
+            if len(data) != decoded:
+                red(f'{label}: IDCL shader payload length does not match its directory')
+            glslc_shaders(data, label, sink=found)
+
+
 def scan_file_in(args):
     path, rel = args[:2]
     stem, ext = os.path.splitext(path)
@@ -4928,7 +5013,10 @@ def scan_file_in(args):
     if head[:4] == SPKG or head[:4] == b'\0\0\1\0' and path.endswith('.gz'):   # Three Houses' loose shader packages and chunked zlib files (kt_shaders)
         kt_shaders(open(path, 'rb').read(), '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == b'BMSG' or ue3_package(head):   # an Unreal Engine 3 global shader cache or package (ue3_body, ue3_shaders)
+    if head[:8] == b'IDCL\x0c\0\0\0':
+        idcl_shaders(path, rel, found)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'BMSG' or ue3_package(head) or ue3_wrapped(head):   # an Unreal Engine 3 global shader cache or package (ue3_body, ue3_shaders)
         with open(path, 'rb') as f: d = f.read()
         if d[:4] == UE3_TAG:
             d = ue3_body(d, '/' + rel)
