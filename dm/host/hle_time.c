@@ -44,10 +44,35 @@ static void user_clock(int64_t *sec, int64_t *nsec) {
 static int64_t user_now(void) { int64_t s, ns; user_clock(&s, &ns); return s; }
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }
 HLE_FORCE("_ZN2nn4time13IsInitializedEv", "the time service is taken over, always initialized", int, h_time_IsInitialized, void) { return 1; }
-// Steady clock (seconds since boot + a clock source ID, a 16-byte UUID): the host's monotonic seconds with a fixed source ID. GetSpanBetween runs as is in sdk: it subtracts only when the source IDs match
-HLE_FORCE("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE", "steady clock → host monotonic clock (seconds), fixed source ID", Result, h_time_SteadyNow, uint8_t *out) {
-    int64_t s = (int64_t)(plat_clock_ns(CLOCK_MONOTONIC) / 1000000000ull);
-    memcpy(out, &s, 8); memcpy(out + 8, "dmhost-steady-01", 16); return RES_OK;
+// Anchor the real steady clock at 2000-01-01. Use the host UTC clock only for the anchor,
+// so changing the wall clock or the guest's custom clock still shows up in clock contexts.
+enum { STEADY_EPOCH = 946684800 };
+static const int64_t ns_per_second = 1000000000;
+static pthread_once_t steady_once = PTHREAD_ONCE_INIT;
+static int64_t steady_base_ns;
+static void init_steady(void) {
+    int64_t before = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    int64_t wall = (int64_t)plat_clock_ns(CLOCK_REALTIME);
+    int64_t after = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
+    int64_t since_epoch = wall - STEADY_EPOCH * ns_per_second;
+    steady_base_ns = (since_epoch > 0 ? since_epoch : 0) - (before + (after - before) / 2);
+}
+static int64_t steady_value(int64_t mono_ns, int64_t fixed) {
+    if (fixed >= 0) return mono_ns;
+    pthread_once(&steady_once, init_steady);
+    int64_t ns = mono_ns + steady_base_ns;
+    return ns > 0 ? ns : 0;
+}
+static void write_steady_point(uint8_t *out, int64_t seconds, int64_t fixed) {
+    memcpy(out, &seconds, 8);
+    memcpy(out + 8, fixed >= 0 ? "dmhost-steady-01" : "dmhost-steady-02", 16);
+}
+HLE_FORCE("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE", "steady clock from a fixed epoch and host monotonic time", Result, h_time_SteadyNow, uint8_t *out) {
+    int64_t fixed = fixed_time();
+    if (fixed < 0) pthread_once(&steady_once, init_steady);
+    int64_t ns = steady_value((int64_t)plat_clock_ns(CLOCK_MONOTONIC), fixed);
+    write_steady_point(out, ns / ns_per_second, fixed);
+    return RES_OK;
 }
 HLE_FORCE("_ZN2nn4time38GetStandardSteadyClockCurrentTimePointEPNS0_20SteadyClockTimePointE", "steady clock (the free function form, SDK 20) → host monotonic clock", Result, h_time_SteadyNowFn, uint8_t *out) { return h_time_SteadyNow(out); }
 HLE_FORCE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", "user clock → host time()", Result, h_time_GetCurrentTime, int64_t *out) {
@@ -72,7 +97,11 @@ HLE_FORCE("_ZN2nn4time43GetAdjustableUserSystemClockCurrentTimespecEP8timespec",
 // shared memory, which the host never maps. Unbound, the call fails and std::chrono::steady_clock::now() throws std::system_error: Well Dweller reached that at its first frame timer read (sdk+0x5f2e58
 // → std::terminate). The host's monotonic clock is the steady clock here, so clock_gettime and the steadiness agree
 static int h_time_mono_timespec(int64_t *ts) {
-    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); ts[0] = t.tv_sec; ts[1] = t.tv_nsec; return 0;
+    int64_t fixed = fixed_time();
+    if (fixed < 0) pthread_once(&steady_once, init_steady);
+    int64_t ns = steady_value((int64_t)plat_clock_ns(CLOCK_MONOTONIC), fixed);
+    ts[0] = ns / ns_per_second; ts[1] = ns % ns_per_second;
+    return 0;
 }
 HLE_FORCE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", "C library monotonic clock from the steady clock → host monotonic time", int, h_time_MonoTimespec, int64_t *ts) { return h_time_mono_timespec(ts); }
 // User clock context (0x20 bytes: s64 offset + the steady time point it was made at; user time = offset + a steady time point of the same source ID, the snapshot below fills its +0x00 the same way).
@@ -84,21 +113,21 @@ HLE_FORCE("_ZN2nn4time37GetStandardSteadyClockCurrentTimespecEP8timespec", "C li
 // Diamond takes as a clock change (a time penalty, daily events skipped). The renewal compares against the steady clock, not the guest ticks, which stop while the game is suspended.
 // After upstream nxnative (PR #3065)
 typedef struct { int64_t user_ns, steady_ns; } time_sample;
-static time_sample sample_clocks(void) {
+static time_sample sample_clocks(int64_t fixed) {
+    if (fixed < 0) pthread_once(&steady_once, init_steady);
     int64_t before = (int64_t)plat_clock_ns(CLOCK_MONOTONIC), s, ns; user_clock(&s, &ns);
     int64_t after = (int64_t)plat_clock_ns(CLOCK_MONOTONIC);
-    return (time_sample){s * 1000000000 + ns, before + (after - before) / 2};
+    return (time_sample){s * 1000000000 + ns, steady_value(before + (after - before) / 2, fixed)};
 }
-static void write_steady_point(uint8_t *out, int64_t seconds) { memcpy(out, &seconds, 8); memcpy(out + 8, "dmhost-steady-01", 16); }
 static time_sample read_clock_context(uint8_t *out, int64_t fixed) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static uint8_t ctx[0x20]; static int64_t anchor; static int made;
     pthread_mutex_lock(&mu);
-    time_sample t = sample_clocks();
+    time_sample t = sample_clocks(fixed);
     int64_t d = t.user_ns - t.steady_ns, steady = t.steady_ns / 1000000000;
     int64_t off = fixed >= 0 ? fixed - steady : (d + (d >= 0 ? 500000000 : -500000000)) / 1000000000;
     if (!made || (fixed < 0 && llabs(off - anchor) > 1)) {
         if (made) LOG("time: the user clock moved %+lld s against the steady clock, new user clock context", (long long)(off - anchor));
-        memcpy(ctx, &off, 8); write_steady_point(ctx + 8, steady);
+        memcpy(ctx, &off, 8); write_steady_point(ctx + 8, (fixed >= 0 || made) ? steady : 0, fixed);
         anchor = off; made = 1;
     }
     memcpy(out, ctx, sizeof ctx);
@@ -170,7 +199,7 @@ HLE_FORCE("_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_", "sna
     memcpy(s + 0x40, &now, 8);
     h_time_ToCalendarTime((CalendarTime *)(s + 0x50), (CalendarAdditionalInfo *)(s + 0x60), &now);
     memcpy(s + 0x20, s, 0x20); memcpy(s + 0x48, &now, 8); memcpy(s + 0x58, s + 0x50, 8); memcpy(s + 0x78, s + 0x60, 0x18);   // the network clock's context, time, calendar and its info
-    write_steady_point(s + 0x90, t.steady_ns / 1000000000);
+    write_steady_point(s + 0x90, t.steady_ns / ns_per_second, fixed);
     tzset(); strlcpy((char *)s + 0xa8, tzname[0] && *tzname[0] ? tzname[0] : "UTC", 0x24);
     s[0xcd] = 1;   // The SDK passes type 1 for standard snapshots, 2 for adjustable snapshots; 0 is uninitialized.
     return RES_OK;
