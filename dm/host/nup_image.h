@@ -73,6 +73,7 @@ static int nup_lz4b_read(romfs_img *m, uint64_t index, uint64_t off, void *dst, 
     const nup_z *z = &aux->z[index];
     uint8_t h[16], offsets[16];
     if (!size) return 1;
+    if (off >= z->size || size > z->size - off) return 0;
     if (z->stored < sizeof h || !romfs_image_read(m->fd, h, sizeof h, (off_t)z->off)) return 0;
     uint32_t shift, count, flags;
     memcpy(&shift, h + 4, 4); memcpy(&count, h + 8, 4); memcpy(&flags, h + 12, 4);
@@ -95,15 +96,19 @@ static int nup_lz4b_read(romfs_img *m, uint64_t index, uint64_t off, void *dst, 
         memcpy(&start, offsets, 8); memcpy(&end, offsets + 8, 8);
         if (start < table || end <= start || end > z->stored || end - start > raw) goto done;
         size_t take = raw - inside < size ? (size_t)(raw - inside) : size;
+        if (!scratch && !(scratch = malloc(2 * block_size))) goto done;
+        // A copy into guest memory can fault into the dirty-page handler if a texture upload
+        // protected the destination again. A pread into that same page would return EFAULT.
+        const uint8_t *bytes = scratch;
         if (end - start == raw) {
-            if (!romfs_image_read(m->fd, out, take, (off_t)(z->off + start + inside))) goto done;
+            if (!romfs_image_read(m->fd, scratch, take, (off_t)(z->off + start + inside))) goto done;
         } else {
-            if (!scratch && !(scratch = malloc(2 * block_size))) goto done;
             uint8_t *decoded = scratch + block_size;
             if (!romfs_image_read(m->fd, scratch, (size_t)(end - start), (off_t)(z->off + start)) ||
                 nx_lz4(scratch, (size_t)(end - start), decoded, (size_t)raw)) goto done;
-            memcpy(out, decoded + inside, take);
+            bytes = decoded + inside;
         }
+        memcpy(out, bytes, take);
         out += take; off += take; size -= take;
     }
     ok = 1;
