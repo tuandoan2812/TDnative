@@ -120,6 +120,8 @@ VkShaderModule vka_shader_cs_module(vka_shader *s) {
 }
 
 const char *vka_shader_lib_path(void) { return g_lib_path; }
+static _Atomic int g_direct_images;
+int vka_shader_direct_images(void) { return atomic_load_explicit(&g_direct_images, memory_order_acquire); }
 unsigned vka_shader_lib_differs(void) { return g_lib_state > 0 ? g_lib.differs : 0; }
 
 // A prepared RomFS mod library uses the same translator answers as the game.
@@ -243,6 +245,15 @@ static int lib_load(void) {
          g_lib.h->entry_count, g_lib.h->mod_count, g_lib.size / 1e6, DMSH_CHAIN, DMSH_VK_CHAIN, inputs, sg, sa ? sa : 1);
     mod_lib_load();
     sibling_lib_load();
+    if (VKA_ENV("DM_VK_ZSHARE_LINEAR", 0)) {
+        // A private replacement can be bound per draw. The global update-after-bind table cannot be safely republished mid-submission.
+        int direct = !g_lib_empty && !g_sibling_count && !VKA_ENV("DM_VK_LAYER", 1) && !layer_root()
+                     && !getenv("DM_VK_MOD_SHLIB") && !getenv("DM_VK_SPV_OVERRIDE");
+        for (uint32_t i = 0; direct && i < g_lib.h->bind_count; i++)
+            if (g_lib.bind[i].set == DMSH_VK_SET_POOL) direct = 0;
+        atomic_store_explicit(&g_direct_images, direct, memory_order_release);
+        VLOG("linear zero images: %s", direct ? "fixed shader library uses per-draw image bindings" : "disabled (requires one fixed shader library without bindless reads; DM_VK_LAYER=0)");
+    }
     g_lib_state = 1;
     if (g_lib_empty) layer_map(layer_root());   // an earlier run's layer at once, not at the first present's poll (the prewarm threads take their shaders from it: vka_shader_by_key)
     const char *ck = getenv("DM_VK_SHLIB_CHECK");
