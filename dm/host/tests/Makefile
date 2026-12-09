@@ -132,6 +132,7 @@ run: $(B)/t_language $(B)/t_motion $(B)/t_heap_size $(B)/t_touch $(B)/t_gesture 
 	$(B)/t_android_wbfollow
 	$(B)/t_nvn_levelof
 	$(B)/t_nvn_dlssrange
+	$(B)/t_window_table
 	$(B)/t_android_pckeep
 	$(B)/t_android_pwlist
 	$(B)/t_android_pworder
@@ -623,6 +624,11 @@ run: $(B)/t_nvn_levelof
 $(B)/t_nvn_dlssrange: t_nvn_dlssrange.c ../../gfx/nvn/nvn_dlss_range.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -I.. -o $@ t_nvn_dlssrange.c
 run: $(B)/t_nvn_dlssrange
+# The window-size table (window_table.h; loader.c window_table_apply): the display and Resolution settings, the crop, the exact DLSS ratio and the lever's words; the quality
+# rows, the slots and the render-factor candidates, and the render factor pick (docked_sr.h) against reference vectors
+$(B)/t_window_table: t_window_table.c ../window_table.h ../docked_sr.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_window_table.c -lm
+run: $(B)/t_window_table
 run: nvn-replay-storage
 .PHONY: nvn-replay-storage
 nvn-replay-storage: $(B)/t_nvn_cmdarena $(B)/t_android_texcontent

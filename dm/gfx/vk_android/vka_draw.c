@@ -3622,6 +3622,9 @@ void vka_dobj_census(uint64_t frame) {
     }
     free(g_do); g_do = t; g_do_frame = frame;
 }
+// 1 when the loader wrote a window_table row's DLSS lever (loader.c dm_window_lever): the game's DLSS output is then not the size its NDSR network was made for, so
+// DM_VK_NDSR=0 takes SGSR 1 instead and a network that cannot be replaced says so (once each); none where the loader is not linked
+__attribute__((weak)) int dm_window_lever(void) { return 0; }
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!d->inited) vka_dstate_reset(d);
@@ -3706,6 +3709,10 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
                                                          VKA_NDSR_FSR_ABI, VKA_NDSR_SGSR_ABI); }
         int rc[8] = {0}; if (fits) ndsr_rects(d, a, b, rc);
         if (fits) atomic_store_explicit(&g_ndsr_fits, 1, memory_order_relaxed);
+        if (dm_window_lever()) {   // the window table's DLSS lever (loader.c): the network was made for the game's own ratio
+          if (!on && fits) { mode = 4; on = 1; { static _Atomic int lv_; if (!atomic_exchange(&lv_, 1)) VLOG("NDSR upscaler: DM_VK_NDSR=0 asks for the game's network, but the window table's DLSS lever changed its input size: SGSR 1 instead"); } }
+          else if (!fits) VRED_ONCE("NDSR network %016llx cannot be replaced (input format %d, output format %d) and runs at the window table's sizes, not the ones it was made for", (unsigned long long)sh[5]->key, fa, fb);
+        }
         if (!on) goto ndsr_net;   // DM_VK_NDSR=0: the network itself
         if (a && b && !fits) { static uint64_t seen[16]; int k = 0; for (; k < 16 && seen[k] && seen[k] != sh[5]->key; k++) {}
           if (k < 16 && !seen[k]) { seen[k] = sh[5]->key; VLOG("NDSR network %016llx not replaced (DM_VK_NDSR): input format %d, output format %d: the network runs", (unsigned long long)sh[5]->key, fa, fb); } }

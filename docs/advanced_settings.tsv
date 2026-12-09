@@ -915,7 +915,9 @@ DM_WATCH	developer	Diagnostics			text			both
 DM_WATCH_SAMPLE	internal	Diagnostics			text			both						Mac or iOS only	
 DM_WATCH_STALL	developer	Diagnostics			text			both							
 DM_WINDOW	internal	Graphics			text			both						Mac or iOS only	
+DM_WINDOW_DISPLAY	internal	Graphics			text			both						the launcher sends it from the display	
 DM_WINDOW_SIZE	developer	Graphics			text			both							
+DM_WINDOW_TABLE	internal	Diagnostics			text			both						A/B of a profile row, no setting text	
 DM_WINDOW_TOP	internal	Diagnostics			text			both						Mac or iOS only	
 DM_XBOX_LABELS	developer	Input			text			both							
 DM_XCODE_DERIVED_DATA	developer	Diagnostics			text			both							
