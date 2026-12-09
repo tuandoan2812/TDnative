@@ -135,6 +135,18 @@ public final class NupJvmTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("port")) {
+            Nup nup = Nup.open(new File(args[1]));
+            Nup.Pkg selected = nup.of(Nup.UPDATE).get(0);
+            Nup.Node data = nup.lookup(selected, "romfs/payload");
+            check(data != null && Arrays.equals(nup.read(data, -1), "update program RomFS".getBytes(StandardCharsets.UTF_8)), "recover the update's program RomFS");
+            File file = new File(args[1]);
+            String row = "1\t" + file.getName() + ":addon/" + AOC + "/romfs";
+            Pack pack = Pack.read(packDir(file.getParentFile(), "port-pack", file.getName() + ":update/458752/romfs", row));
+            check(file.getAbsolutePath().equals(pack.aocLinks(file).get("1.nup")), "a prepared upgrade DLC row finds its Switch 1 add-on");
+            System.out.println("ok " + n);
+            return;
+        }
         if (args[0].equals("real")) { real(new File(args[1]), new File(args[2])); System.out.println("ok " + n); return; }
         File repo = new File(args[0]), t = new File(args[1]);
         names();

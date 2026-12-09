@@ -462,6 +462,13 @@
 - **Check:** `dm/tools/tests/test_split_targeted.py` (a build without optional keys is taken, renumbered, and equals the full scan; a missing key that is not optional is not taken; the zip probe opens only wanted files). Mario Kart World 1.8.0 (main `d00e4f39…`, a dump without `797e77c2ec4341c5`) on the Mac at J=8: 4 min 8 s before the fix, 3 s after, and the package and the four tables are byte for byte the full scan's. Not yet run on Windows or on the phone.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#builds).
 
+### An indexed NUP update appears to have no RomFS
+
+- **Symptom:** An update’s indexed ExeFS is visible and the update’s RomFS is missing.
+- **Cause:** Some containers leave the RomFS index unset and put the directory beside ExeFS under program/<index>.
+- **Fix:** Recover a RomFS index only if a unique program directory contains the indexed ExeFS. Prepare, launcher and direct mounts use the same rule.
+- **Found on:** [Xenoblade Chronicles 3 Switch 2 Edition](https://github.com/seedds/nxnative/commit/14d55c16a).
+
 ### A magic read of a .nup file decompressed all of it
 
 - **Symptom:** players report Prepare "stuck" at "Finding the shaders" with no count, from a `.nup` (The Legend of Zelda: Ocarina of Time update 131072, 186,583 RomFS files). Found by reading the code, not in a log: no player `split.log` of it yet.

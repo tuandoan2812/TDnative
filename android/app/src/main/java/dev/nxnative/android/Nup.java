@@ -77,7 +77,8 @@ final class Nup {
     /** One package record */
     static final class Pkg {
         final int index, kind, flags;
-        final long titleId, version, rootDir, exefsDir, romfsDir;
+        final long titleId, version, rootDir, exefsDir;
+        long romfsDir;
         long metaOffset, metaSize;   // where its meta block is (icon, name, version...), 0 if it has none
         int program;   // an .nx's program index (NX.md "Programs": program_id & 0xf), 0 for the game's own program and for every .nup / NSP package and add-on
 
@@ -452,8 +453,47 @@ final class Nup {
                 pk.add(p);
             }
             if (bases > 1) throw new IOException(f.getName() + " has " + bases + " base packages");
-            return new Nup(f, r.key, len, tocOff, tocSize, blob, dirs, files, poolOff, poolSize, pk);
+            Nup nup = new Nup(f, r.key, len, tocOff, tocSize, blob, dirs, files, poolOff, poolSize, pk);
+            for (Pkg p : pk) {
+                if ((p.kind == BASE || p.kind == UPDATE) && p.romfsDir == NONE && p.exefsDir != NONE)
+                    p.romfsDir = nup.programRomfs(r, p);
+            }
+            return nup;
         }
+    }
+
+    /** Some packers omit romfs_dir for program/<index>/romfs. Match the directory by its indexed ExeFS. */
+    private long programRomfs(Source r, Pkg p) throws IOException {
+        long programs = childDir(r, p.rootDir, "program");
+        if (programs == NONE) return NONE;
+        Node dir = node(r, programs);
+        long match = NONE;
+        for (long i = 0; i < dir.childCount; i++) {
+            long id = dirChildId(r, dir, i);
+            if (id >= dirCount || childDir(r, id, "exefs") != p.exefsDir) continue;
+            if (match != NONE) return NONE;
+            match = id;
+        }
+        return match == NONE ? NONE : childDir(r, match, "romfs");
+    }
+
+    private long dirChildId(Source r, Node dir, long i) throws IOException {
+        long offset = offKids + 4 * (dir.firstChild + i);
+        if (offset + 4 > poolOff) throw new IOException(file.getName() + ": a directory's children past the table");
+        return u32(toc(r, offset, 4), 0);
+    }
+
+    private long childDir(Source r, long parent, String name) throws IOException {
+        Node dir = node(r, parent);
+        long match = NONE;
+        for (long i = 0; i < dir.childCount; i++) {
+            long id = dirChildId(r, dir, i);
+            if (id < dirCount && node(r, id).name.equals(name)) {
+                if (match != NONE) return NONE;
+                match = id;
+            }
+        }
+        return match;
     }
 
     // ---- NSPs beside an NSP ----

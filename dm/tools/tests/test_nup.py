@@ -90,6 +90,40 @@ def write_nup(src, out, *args):
     return out
 
 
+def port_fixture(folder):
+    source = folder / 'source'
+    dump(source)
+    (source / f'dlc/{DLC:016x}').rename(source / f'dlc/{DLC - (3 << 56):016x}')
+    program = source / f'updates/{VER}/romfs/program/01'
+    (program / 'exefs').mkdir(parents=True)
+    (program / 'romfs').mkdir()
+    (program / 'romfs/payload').write_bytes(b'update program RomFS')
+    original = write_nup(source, folder / 'original.nup', '--raw')
+    path = folder / 'port.nup'
+    n = nup.open_nup(original)
+    p = n.select(f'update/{VER}')
+    exefs = n.find('program/01/exefs', p.romfs)
+    toc = bytearray(n.toc)
+    struct.pack_into('<III', toc, n.o_pkg + nup.PKG.size * p.index + 8, p.romfs, exefs, nup.NONE)
+    raw = bytearray(original.read_bytes())
+    raw[nup.SB.size:nup.SB.size + len(toc)] = toc
+    raw[0x18:0x38] = hashlib.sha256(toc).digest()
+    path.write_bytes(raw)
+    return path, program / 'romfs'
+
+
+class PortFixture(unittest.TestCase):
+    def test_program_romfs_recovered(self):
+        with tempfile.TemporaryDirectory() as root:
+            path, _ = port_fixture(Path(root))
+            n = nup.open_nup(path)
+            self.assertEqual(n.read(n.node(f'update/{VER}/romfs/payload')), b'update program RomFS')
+            self.assertTrue(n.read(n.node(f'addon/{DLC - (3 << 56):016x}/romfs/dlcfile')).startswith(b'dlc '))
+            _, versions, addons = pack_dump.scan(path)
+            self.assertIn(VER, versions)
+            self.assertEqual(list(addons), [DLC])
+
+
 class Fixture(unittest.TestCase):
     raw_only = False
 
@@ -462,6 +496,10 @@ public final class BuildConfig {
                                + ([sys.executable] if have_zstd() else []), capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
             self.assertRegex(r.stdout, r'^ok \d+')
+            port, _ = port_fixture(t / 'run')
+            r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', 'port', str(port)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
         finally: shutil.rmtree(t, ignore_errors=True)
 
 
