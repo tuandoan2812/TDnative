@@ -8,6 +8,7 @@
 // nxhost_framegen_set (the launcher's in-game settings); DM_LSFG_QUALITY=1 the quality shader set instead of performance (nxhost_framegen_quality)
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_fgpost.h"
 #include "vka_fg_pace.h"
 #include "vk_android.h"
 #include <stdio.h>
@@ -77,6 +78,7 @@ static struct {
     VkBuffer probe_buf; VkDeviceMemory probe_mem; uint8_t *probe_map, *probe_last; VkDeviceSize probe_stride; VkExtent2D probe_ext; uint64_t probe_last_count; uint32_t still;
     size_t fit_held, fit_pending; double fit_since; int fit_set;   // the refresh cap's held verdict (cap_hold)
     int auto_flow, af_user, af_dir; double af_since, fg_ms, fg_at;   // the flow the GPU time allows (autoflow), the GPU time's average and when it was last measured
+    int in_pre[2], in_mv[2];           // each chain input holds the picture without UI / its frame had DLSS motion vectors (vka_fgui.c)
 } F;
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -111,9 +113,15 @@ static int load(void) {
     return 1;
 }
 
+// The snapshots each finished submission read (vka_fgui.c pins), released without waiting: at the start of every frame and after the queue went idle
+static void unpin_done(void) {
+    if (!vka_fgui_pinned()) return;
+    for (int i = 0; i < NFG; i++) if (F.fr[i].fence && vk.vkWaitForFences(V.dev, 1, &F.fr[i].fence, VK_TRUE, 0) == VK_SUCCESS) vka_fgui_unpin((unsigned)i);
+}
 static void teardown(void) {
     if (!F.chain && !F.out[0]) return;
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
+    unpin_done();
     for (int i = 0; i < NFG; i++) {
         if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
         if (F.fr[i].raw) { vka_tex_drop(F.fr[i].raw); F.fr[i].raw = NULL; }
@@ -126,6 +134,7 @@ static void teardown(void) {
         F.out[i] = NULL;
     }
     lsfg_pacer_reset(&F.pacer); F.count = 0; F.warm_streak = 0; F.prev_ng = 0; F.out_period = 0; F.longer_since = 0;
+    memset(F.in_pre, 0, sizeof F.in_pre); memset(F.in_mv, 0, sizeof F.in_mv); vka_fgui_post_reset();
     if (F.probe_buf) vk.vkDestroyBuffer(V.dev, F.probe_buf, NULL);
     if (F.probe_mem) vk.vkFreeMemory(V.dev, F.probe_mem, NULL);
     free(F.probe_last);
@@ -348,6 +357,7 @@ static void fg_dump(unsigned k, uint64_t count, size_t ng) {
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period, double game_t, double acquire_wait, double game_wait) {
     settings_init();
     *hold = 0; *out_period = 0;
+    unpin_done();   // (before any return below)
     // After a GPU hang (vka_dev.c) nothing more goes to the queue, as in the present: the fence of a submission behind the hang is never signalled, and the wait for it
     // below had no end (the present thread never came back, and the host's exit after the hang ran into its time limit)
     if (vka_hung()) return 0;
@@ -373,6 +383,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     *out_period = F.out_period;
     vka_img *im = vka_tex_acquire(serial);
     if (!im) return 0;
+    vka_fgui_note_present(serial);   // DM_FG_UI_T2T_LOG
     int cx = 0, cy = 0, cw = (int)im->w, ch = (int)im->h;
     if (crop && crop[2] > 0 && crop[3] > 0) { cx = crop[0]; cy = crop[1]; cw = crop[2]; ch = crop[3]; }
     VkFormatProperties fp = {0}; vk.vkGetPhysicalDeviceFormatProperties(V.pd, im->f.vk, &fp);
@@ -501,21 +512,12 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     for (VkResult w; !vka_hung() && (w = vk.vkWaitForFences(V.dev, 1, &F.fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}   // bounded, as present_one's
     if (vka_hung()) { vka_tex_drop(im); return 0; }
     gputime_take(k); probe_poll();
+    vka_fgui_post_done(k);   // the slot's cut decision (DM_FG_CUT_LOG)
     if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
     int direct_raw = normalize && raw_fmt == VK_FORMAT_R8G8B8A8_UNORM && !fit;
-    int init_raw = 0;
-    if (normalize && !direct_raw) {
-        vka_img *raw = F.fr[k].raw;
-        if (raw && (raw->w != (uint32_t)cw || raw->h != (uint32_t)ch || raw->f.vk != raw_fmt)) {
-            vka_tex_drop(raw); F.fr[k].raw = raw = NULL;
-        }
-        if (!raw) {
-            F.fr[k].raw = fg_image((VkExtent2D){(uint32_t)cw, (uint32_t)ch}, raw_fmt,
-                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, LSFG_MAX_GENERATIONS + k, NULL);
-            if (!F.fr[k].raw) { vka_tex_drop(im); return 0; }
-            init_raw = 1;
-        }
-    }
+    { static int last = -1, n; int path = normalize | direct_raw << 1 | fit << 2 | (wv ? 8 : 0);   // which input copy this window takes (once a change, at most 8 lines)
+      if (path != last && n < 8) { last = path; n++; VLOG("frame generation: window VkFormat %d: input %s (normalize %d, direct_raw %d, fit %d)", im->f.vk,
+                                                       wv || direct_raw ? "copied bit for bit" : normalize ? "copied raw, then blitted" : "blitted", normalize, direct_raw, fit); } }
     vk.vkResetFences(V.dev, 1, &F.fr[k].fence);
     VkCommandBuffer cb = F.fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -526,26 +528,53 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (timed) T.reset(cb, T.qp, 2 * k, 2);
     vka_barrier(cb);   // the replay's writes to the window texture, and the presents still reading the outputs (earlier submissions)
     if (timed) T.write(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, T.qp, 2 * k);
-    if (wv || direct_raw) {   // same format layout and no scaling: one copy preserves the encoded bytes
-        fg_copy_unorm(cb, im->img, lsfg_chain_input(F.chain, count), cx, cy, cw, ch, 0);
+    // DM_FG_UI=layer: the chain reads this frame's picture without UI (vka_fgui.c), when its frame has one of the chain's size
+    vka_fgui_frame u; int ugot = vka_fgui_take(serial, &u, k);   // (pinned until this slot's fence)
+    VkImage in_c = lsfg_chain_input(F.chain, count);   // the input this frame is copied into
+    // ... only while C's UI layer can be put over the generated frames after them (vka_fgpost.h): else the picture with UI
+    int want_pre = ugot && u.has_ui && vka_fgui_layer() && u.w == e.width && u.h == e.height && !cx && !cy, cutg = vka_fgui_cut();
+    int use_pre = fgpost_use_pre(want_pre, 1, want_pre && vka_fgui_post_can(k, lsfg_chain_input(F.chain, count + 1), in_c));
+    if (use_pre) {
+        VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {u.w, u.h, 1}};   // the snapshot's size, checked equal to the chain's (e) above: the crop is larger when the chain is fitted
+        vk.vkCmdCopyImage(cb, u.pre, VK_IMAGE_LAYOUT_GENERAL, in_c, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    } else if (wv || direct_raw) {   // same format layout and no scaling: one copy preserves the encoded bytes
+        fg_copy_unorm(cb, im->img, in_c, cx, cy, cw, ch, 0);
     } else {
         VkImage src = im->img;
+        // The raw image (normalize, not copied bit for bit above): made here, where it is used, so its first layout change goes with its first copy (a frame that took
+        // another input left it unused). Not made: the window texture is blitted directly (its sRGB colors decoded)
         if (normalize) {
-            src = F.fr[k].raw->img;
-            fg_copy_unorm(cb, im->img, src, cx, cy, cw, ch, init_raw);
-            vka_barrier(cb);
-            cx = cy = 0;
+            vka_img *raw = F.fr[k].raw; int init_raw = 0;
+            if (raw && (raw->w != (uint32_t)cw || raw->h != (uint32_t)ch || raw->f.vk != raw_fmt)) { vka_tex_drop(raw); F.fr[k].raw = raw = NULL; }
+            if (!raw) {
+                F.fr[k].raw = raw = fg_image((VkExtent2D){(uint32_t)cw, (uint32_t)ch}, raw_fmt, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, LSFG_MAX_GENERATIONS + k, NULL);
+                init_raw = 1;
+            }
+            if (raw) {
+                src = raw->img;
+                fg_copy_unorm(cb, im->img, src, cx, cy, cw, ch, init_raw);
+                vka_barrier(cb);
+                cx = cy = 0;
+            } else VRED_ONCE("frame generation: the raw copy of sRGB window format %d could not be made: blitted with its colors decoded", im->f.vk);
         }
         VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)e.width, (int32_t)e.height, 1}}};
-        vk.vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, lsfg_chain_input(F.chain, count), VK_IMAGE_LAYOUT_GENERAL, 1, &b, fit ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        vk.vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, in_c, VK_IMAGE_LAYOUT_GENERAL, 1, &b, fit ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
+    int pa = (int)((count + 1) & 1), pc_ = (int)(count & 1), force = count >= 1 && F.in_pre[pa] != use_pre, dch = count >= 1 && F.in_mv[pa] != u.has_mv;
+    F.in_pre[pc_] = use_pre; F.in_mv[pc_] = u.has_mv;
     vka_crumb_present(cb, CRP_STAGE, "frame generation input");
     if (warm) lsfg_chain_shared(F.chain, cb, count);
     if (ng) lsfg_chain_generate(F.chain, cb, count, ng, in_order);
     vka_crumb_present(cb, CRP_STAGE, "frame generation passes");
     if (timed) T.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, T.qp, 2 * k + 1);
-    F.fr[k].timed = timed; F.fr[k].serial = in_order; F.fr[k].ng = ng; F.fr[k].flow = F.flow; F.fr[k].cgen = F.cgen;
     vka_barrier(cb);   // the outputs for the presents after this
+    // C's UI layer over the generated frames, and frame C again across a scene cut (DM_FG_CUT=repeat) or a change between pre-UI and post-UI input. Off: nothing recorded.
+    // Failed for the UI layer or a repeat: the generated frames are not shown (vka_fgpost.h; the chain's work is recorded, its outputs are not presented)
+    if (fgpost_needs_post(ng, use_pre, cutg, force)) {
+        int ok = vka_fgui_post(cb, k, lsfg_chain_input(F.chain, count + 1), lsfg_chain_input(F.chain, count), F.out_view, ng, e.width, e.height, &u, use_pre, force, dch, count);
+        if (!fgpost_keep(ng, use_pre, cutg, force, ok)) { ng = 0; F.pacer.issued = 0; }   // (as a still picture: the pacer counts nothing generated)
+    }
+    F.fr[k].timed = timed; F.fr[k].serial = in_order; F.fr[k].ng = ng; F.fr[k].flow = F.flow; F.fr[k].cgen = F.cgen;
     if (warm && F.probe_buf) {   // the still-picture check's probe, behind the barrier above (the shared passes wrote it)
         VkExtent2D pe; VkImage pimg = lsfg_chain_probe(F.chain, &pe);
         VkBufferImageCopy pc = {(VkDeviceSize)k * F.probe_stride, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {pe.width, pe.height, 1}};
@@ -572,7 +601,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     pthread_mutex_lock(&V.qmu);
     if (fence > V.tl_queued) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VRED("frame generation waited for fence %llu, %llu is the last handed to the queue: waits for that", (unsigned long long)fence, (unsigned long long)V.tl_queued); fence = V.tl_queued; }
     VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
-    if (r) { vk.vkDestroyFence(V.dev, F.fr[k].fence, NULL); VkFenceCreateInfo sfi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; vk.vkCreateFence(V.dev, &sfi, NULL, &F.fr[k].fence); }   // (reset and never submitted: the slot's next wait would not end)
+    if (r) { vk.vkDestroyFence(V.dev, F.fr[k].fence, NULL); VkFenceCreateInfo sfi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; vk.vkCreateFence(V.dev, &sfi, NULL, &F.fr[k].fence); vka_fgui_unpin(k); }   // (reset and never submitted: the slot's next wait would not end; nothing reads its snapshots)
     F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r); ng = 0; F.fr[k].timed = 0; F.fr[k].probed = 0; }
     { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)
