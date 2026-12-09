@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -71,6 +72,16 @@ class Ue3CacheTests(unittest.TestCase):
         body = b''.join(dnbc_record(code, ctl) for code, ctl in shaders)
         found = shader_split.ue3_shaders(cache(body), 'global.bin')
         self.assertEqual([(stage, ctl, code) for _, stage, ctl, code in found], [('ps', ctl, code) for code, ctl in shaders])
+        with tempfile.TemporaryDirectory() as tmp:
+            signature = shader_split.UE3_LZ4_PACKAGE
+            wrapped_body = signature + cache(body)[12:] + bytes(0x20000)
+            raw, summary = package(wrapped_body, block=0x20000,
+                                   compress=lambda block: lz4.block.compress(block, store_size=False))
+            path = Path(tmp) / 'RefShaderCache-Switch.xxx'
+            path.write_bytes(raw[len(summary):])
+            _, keys, _, extra = shader_split.scan_file((str(path), path.name))
+            self.assertEqual(len(keys), 2)
+            self.assertEqual(extra, {})
         with self.assertRaisesRegex(SystemExit, 'lie outside'):
             shader_split.ue3_shaders(cache(body[:-1]), 'global.bin')
 

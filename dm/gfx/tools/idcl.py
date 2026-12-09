@@ -79,4 +79,3 @@ def shader_entries(archive, path):
             raise ValueError(f'{path}: IDCL shader {name}: payload exceeds {MAX_MEMBER >> 20} MiB limit')
         members.append((name, begin, stored, size))
     return members
-
