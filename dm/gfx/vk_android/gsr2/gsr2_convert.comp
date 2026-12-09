@@ -14,14 +14,15 @@ layout(set = 0, binding = 1) uniform highp sampler2D InputColor;
 layout(set = 0, binding = 2) uniform highp sampler2D InputVelocity;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D YCoCgColor;              // Y, Co - 0.5, Cg - 0.5
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D MotionDepthAlphaBuffer;  // motion (NDC), nearest reversed depth of the 3x3, alpha mask 0
-layout(push_constant) uniform P { vec2 renderSize; vec2 renderSizeRcp; vec2 mvs; float kfov; float reset; ivec2 cbase; float vrej; float vlo; float vk; } p;   // activate's block
+layout(push_constant) uniform P { vec2 renderSize; vec2 renderSizeRcp; vec2 mvs; float kfov; float reset; ivec2 cbase; float vrej; float vlo; float vk; int padding; ivec2 motionBase; ivec2 motionSize; } p;   // activate's block
 void main()
 {
     ivec2 ip = ivec2(gl_GlobalInvocationID.xy), lim = ivec2(p.renderSize) - 1;
     if (any(greaterThan(ip, lim))) return;
     float nz = 0.0;
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) nz = max(nz, texelFetch(InputDepth, clamp(ip + ivec2(dx, dy), ivec2(0), lim), 0).x);
-    vec2 motion = -2.0 * texelFetch(InputVelocity, ip, 0).xy * p.mvs;
+    ivec2 mv = p.motionBase + min(p.motionSize - 1, ivec2((vec2(ip) + 0.5) * vec2(p.motionSize) * p.renderSizeRcp));
+    vec2 motion = -2.0 * texelFetch(InputVelocity, mv, 0).xy * p.mvs;
     vec3 c = max(texelFetch(InputColor, ip + p.cbase, 0).xyz, vec3(0.0));
     c /= max(max(c.x, c.y), c.z) + 1.0;   // simple tonemap (preExposure 1)
     float Y = 0.25 * (c.x + 2.0 * c.y + c.z);
