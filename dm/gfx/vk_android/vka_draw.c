@@ -3625,10 +3625,24 @@ void vka_dobj_census(uint64_t frame) {
 // 1 when the loader wrote a window_table row's DLSS lever (loader.c dm_window_lever): the game's DLSS output is then not the size its NDSR network was made for, so
 // DM_VK_NDSR=0 takes SGSR 1 instead and a network that cannot be replaced says so (once each); none where the loader is not linked
 __attribute__((weak)) int dm_window_lever(void) { return 0; }
+// The docked spatial-ratio index the loader wrote (loader.c dm_docked_sr_idx, DM_DOCKED_SR_IDX), -1 none: the game then runs the NDSR network of that index, which the
+// replacement must take (else one line), and a run with no NDSR network dispatched at all says so once (a missing network leaves the scene black)
+__attribute__((weak)) int dm_docked_sr_idx(void) { return -1; }
+static _Atomic int g_ndsr_seen;   // an NDSR network reached the replacement block in this run
+static void dsr_watch(void) {
+    static _Atomic int said; static uint64_t first;
+    if (atomic_load_explicit(&said, memory_order_relaxed) || atomic_load_explicit(&g_ndsr_seen, memory_order_relaxed) || dm_docked_sr_idx() < 0) return;
+    uint64_t vka_frame(void); uint64_t f = vka_frame();
+    if (!first) { first = f ? f : 1; return; }
+    if (f >= first + 1800 && !atomic_exchange(&said, 1))
+        VRED("NDSR: docked SR idx %d is written and no NDSR network was dispatched in %llu frames: its network may be missing from the shader library (a black scene; "
+             "\"compute shader ... missing\" lines), or the game takes another path", dm_docked_sr_idx(), (unsigned long long)(f - first));
+}
 void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (!d->inited) vka_dstate_reset(d);
     vka_rp_end();
+    dsr_watch();   // (DM_DOCKED_SR_IDX only: a few loads and a return otherwise)
     vka_shader *sh[VKA_NSTAGE] = {0}; unsigned bad = 0;
     if (!resolve(d->cprog, 5, &sh[5], &bad)) SKIP("dispatch skipped: no shader library");
     if (bad) { g_skipped++; SKIP_COUNT(bad); return; }   // (a missing compute shader: logged once per key by vka_shader.c miss_compute; resolved again when the layer grows)
@@ -3712,6 +3726,12 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (dm_window_lever()) {   // the window table's DLSS lever (loader.c): the network was made for the game's own ratio
           if (!on && fits) { mode = 4; on = 1; { static _Atomic int lv_; if (!atomic_exchange(&lv_, 1)) VLOG("NDSR upscaler: DM_VK_NDSR=0 asks for the game's network, but the window table's DLSS lever changed its input size: SGSR 1 instead"); } }
           else if (!fits) VRED_ONCE("NDSR network %016llx cannot be replaced (input format %d, output format %d) and runs at the window table's sizes, not the ones it was made for", (unsigned long long)sh[5]->key, fa, fb);
+        }
+        atomic_store_explicit(&g_ndsr_seen, 1, memory_order_relaxed);
+        if (dm_docked_sr_idx() >= 0 && on && !fits) {   // the docked index patch (loader.c): the game's network for that index runs emulated instead (slow), once per key
+          static uint64_t dseen[16]; int k = 0; for (; k < 16 && dseen[k] && dseen[k] != sh[5]->key; k++) {}
+          if (k < 16 && !dseen[k]) { dseen[k] = sh[5]->key; VRED("NDSR network %016llx (docked SR idx %d) cannot be replaced (input %s, format %d, output format %d, known %d): the game's network runs", (unsigned long long)sh[5]->key,
+                                                                 dm_docked_sr_idx(), a ? "present" : "none", fa, fb, known); }
         }
         if (!on) goto ndsr_net;   // DM_VK_NDSR=0: the network itself
         if (a && b && !fits) { static uint64_t seen[16]; int k = 0; for (; k < 16 && seen[k] && seen[k] != sh[5]->key; k++) {}

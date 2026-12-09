@@ -30,16 +30,15 @@ typedef struct {
     uint64_t dpad;                  // main+dpad: 7 words of zero padding between two functions, for the lever's branch
     int def_on;                     // on without DM_WINDOW_TABLE
     // The quality rows (game.tsv res=<heights> q<idx>=<num>/<den>; 0 rows: the form above, crop = display). With them Resolution = the DLSS output T (a height of res, or
-    // the display-matched one) is the primary setting and Upscaling quality = the docked ratio index (docked_sr.h) offers only the rows valid for T (the host here starts console
-    // at the game's own index 7 only); the
+    // the display-matched one) is the primary setting and Upscaling quality = the docked ratio index (docked_sr.h; DM_DOCKED_SR_IDX) offers only the rows valid for T; the
     // crop is T / ratio, written into the started family's entry only. The handheld family takes the row whose ratio is its own (the Performance entry's DLSS output over its crop).
     // slot: the Upscaling quality the row is offered as (the render in percent of T: 67 Balanced, 50 Performance, 40 Ultra performance; 0 none, the form without slots)
     unsigned nq;
     struct { unsigned idx, num, den, slot; } q[WTAB_NQ];
     unsigned nt, t[WTAB_NT];        // the Resolution heights, ascending
     int disp;                       // 1: also offer T = the display's 16:9 size / 2 (the crop of the game's own docked ratio is then the display) where it is exact
-    // The render-factor slots (game.tsv r<slot>=<idx>,…[%<pct>]): slot S rendered at pct % of T (default S) through the render factor (docked_sr.h dsr_factor_pick),
-    // with the docked indices tried in order; the crop is that index's own (T / its ratio), never the top entry (wtab_factor_crop)
+    // The render-factor slots (game.tsv r<slot>=<idx>,…[%<pct>]): slot S rendered at pct % of T (default S) through the render factor (docked_sr.h dsr_factor_pick;
+    // DM_DOCKED_RENDER_PCT), with the docked indices tried in order; the crop is that index's own (T / its ratio), never the top entry (wtab_factor_crop)
     unsigned nf;
     struct { unsigned slot, pct, n, idx[WTAB_NFC]; } fr[WTAB_NF];
 } wtab_row_t;
@@ -190,7 +189,7 @@ static inline int wtab_t_listed(const wtab_row_t *r, unsigned dw, unsigned dh, u
     return in;
 }
 
-// ---- The render-factor candidates (r tokens; docked_sr.h dsr_factor_pick) ----
+// ---- The render-factor candidates (r tokens; docked_sr.h dsr_factor_pick; loader.c window_table_sr) ----
 // Whether docked index idx at pct % of T is a render-factor start: console, pct 51..100, idx listed in some r token, its crop (T / the game's ratio for idx) passes every
 // check of wtab_idx_crop at the game's own factor (so a refused factor falls back to a valid row: the same index at 1/3) and is not the top entry, and a factor gives one
 // render size under every model with every DRS level inside the DLSS range. The host has only the index and pct, so the slot does not enter. 0, the crop and the pick when valid
@@ -209,7 +208,7 @@ static inline int wtab_factor_crop(const wtab_row_t *r, unsigned idx, unsigned p
     if (!dsr_factor_pick(w, h, tw, th, pct, lower_div, fp)) return WTAB_SR_FPICK;
     *cw = w; *ch = h; return WTAB_SR_OK;
 }
-// The row a refused render-factor start runs: an offered quality row whose slot is pct, valid at T; else the sent index's own row. The quality row
+// The row a refused render-factor start runs (loader.c): an offered quality row whose slot is pct, valid at T; else the sent index's own row. The quality row
 // position, or -1 (then the start is refused as before: the game's own sizes)
 static inline int wtab_factor_fallback(const wtab_row_t *r, unsigned idx, unsigned pct, int console, unsigned dw, unsigned dh, unsigned tw, unsigned th, int lower_div) {
     unsigned cw, ch;
