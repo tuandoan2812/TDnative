@@ -976,3 +976,4 @@ DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disa
 DM_YAZ0_NATIVE	diagnostic	`0` runs the Python Yaz0 decoder for verification. The on-device packer uses the bundled C decoder by default.
 DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000); invalid values use the full default
 DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
+DM_VK_SIBLING_SHLIB_<i>	path	Launcher-provided sibling program shader library, encoded as title ID, tab, and path. The current program and its mod library have priority.

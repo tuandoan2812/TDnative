@@ -46,6 +46,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1113,9 +1114,35 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 }
             }
 
-            // a program pack (a Switch 2 Edition's program 1): each program index's RomFS for the indexed MountRom (hle_fs.c DM_ROMFS_PROGRAM_<i>; 0 is the game's, "conorig")
-            for (Map.Entry<Integer, String> e : pack.romfsProgramPaths(game).entrySet())
-                env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + e.getValue());
+            // The root pack lists prepared sibling programs. Older packs can resolve their child pack directly.
+            Map<Integer, String> programRomfs = new LinkedHashMap<>();
+            Pack rootPack = program == 0 ? pack : Pack.read(basePack);
+            programRomfs.putAll(rootPack.romfsProgramPaths(game));
+            programRomfs.putAll(pack.romfsProgramPaths(game));
+            if (program > 0) programRomfs.putIfAbsent(0, rootPack.romfsPath(game));
+            long activeId = Long.parseUnsignedLong(progId, 16);
+            for (int i = 0; i < 256; i++) {
+                if (i == program) continue;
+                File siblingDir = i == 0 ? basePack : new File(basePack, "p" + i);
+                if (!new File(siblingDir, "pack.tsv").isFile()) continue;
+                Pack sibling;
+                try { sibling = i == 0 ? rootPack : Pack.read(siblingDir); }
+                catch (IOException ignored) { continue; }
+                if (sibling.program != i || !sibling.titleId.matches("[0-9A-F]{16}")) continue;
+                long siblingId = Long.parseUnsignedLong(sibling.titleId, 16);
+                if ((siblingId & 0x00ffffffffffff00L) != (activeId & 0x00ffffffffffff00L)
+                        || (siblingId & 0xffL) != i) continue;
+                if (!programRomfs.containsKey(i)) {
+                    String path = sibling.romfsPath(game);
+                    if (path != null) programRomfs.put(i, path);
+                }
+                File library = ShaderLibs.hostLibrary(siblingDir, sibling.titleId, BuildConfig.NX_DMSH_VK_CHAIN,
+                        BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
+                if (library != null) env.add("DM_VK_SIBLING_SHLIB_" + i + "=" + sibling.titleId + "\t" + library.getPath());
+            }
+            for (Map.Entry<Integer, String> e : programRomfs.entrySet())
+                if (e.getValue() != null)
+                    env.add("DM_ROMFS_PROGRAM_" + e.getKey() + "=" + PickedNup.forHost(this, e.getValue(), nupFds));
             try (java.io.InputStream fin = getAssets().open(GameFonts.ASSET)) {   // the shared-font stand-in (dm/third_party/fonts): the host serves it instead of the phone's own fonts; a DM_FONT_DIR line of the user's comes later and wins
                 File fontDir = new File(getFilesDir(), "fonts");
                 GameFonts.place(fontDir, GameFonts.STANDARD, Streams.readAll(fin));
@@ -1565,7 +1592,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         for (String kv : lines) {
             String k = kv.substring(0, kv.indexOf('=')).trim();
             if (k.equals("DM_SAVE") && allowSave) { testSave = kv.substring(kv.indexOf('=') + 1).trim(); continue; }   // taken as the save folder (locked, recovered) below
-            if (PROTECTED.contains(k)) { refused.add(k + " (" + from + ")"); continue; }
+            if (PROTECTED.contains(k) || k.startsWith("DM_VK_SIBLING_SHLIB_") || k.startsWith("DM_ROMFS_PROGRAM_")) { refused.add(k + " (" + from + ")"); continue; }
             out.add(kv);
         }
         return out;

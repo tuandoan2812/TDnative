@@ -94,7 +94,6 @@ final class Pack {
      */
     Map<Integer, String> romfsProgramPaths(File game) {
         Map<Integer, String> out = new LinkedHashMap<>();
-        if (program == 0) return out;
         if (Nx.isNx(game.getName())) {   // an .nx: each row's package and path (game.nx:update/<v>/romfs) on the game's own file or the one beside it that holds it, when it is there
             for (Map.Entry<Integer, String> e : romfsProgram.entrySet()) {
                 String s = nxRomfs(game, e.getValue());
