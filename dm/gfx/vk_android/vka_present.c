@@ -1257,6 +1257,11 @@ int mtl_fps_target(void) { static int v = -1; if (v < 0) { const char *e = geten
 uint64_t mtl_drawable_ns_take(void) { uint64_t v = g_drawable_ns; g_drawable_ns = 0; return v; }
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
 // No display link on Android: hle_nvn.c paces acquires by its own clock, and FIFO plus display timing hold each image on screen
+#ifdef __ANDROID__
+int mtl_display_timing_available(void) {
+    return vka_init() && V.display_timing && vk.vkGetPastPresentationTimingGOOGLE && vk.vkGetRefreshCycleDurationGOOGLE;
+}
+#endif
 int mtl_link_active(void) { return 0; }
 int mtl_link_rate(void) { return 0; }
 int mtl_link_stalled(void) { return 0; }
