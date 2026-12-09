@@ -298,3 +298,17 @@ static inline float nvn_fstep_elapsed(uint64_t elapsed_ns, int reset, double *re
     *remainder = fmax(-1, due - *step);
     return (float)(ticks * 0.5);
 }
+
+typedef struct { double remainder; int active; } nvn_fstep_clock;
+
+static inline int nvn_fstep_clock_update(nvn_fstep_clock *clock, int enabled, uint64_t elapsed_ns, int settle, uint8_t *page, int *steps) {
+    if (!enabled) {
+        if (clock->active) nvn_fstep_publish(page, 0, 0);
+        *clock = (nvn_fstep_clock){0};
+        return 0;
+    }
+    float ratio = nvn_fstep_elapsed(elapsed_ns, settle || !clock->active, &clock->remainder, steps);
+    clock->active = 1;
+    nvn_fstep_publish(page, ratio, (uint32_t)*steps);
+    return 1;
+}
