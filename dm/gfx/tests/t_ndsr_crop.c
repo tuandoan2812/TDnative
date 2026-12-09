@@ -20,8 +20,8 @@
 #include "vka_ndsr_fsr.h"
 #include "vka_ndsr_sgsr.h"
 
-#if !defined(VKA_NDSR_ABI) || VKA_NDSR_ABI < 2
-int main(void) { puts("t_ndsr_crop: the generated headers are of interface 1 (no input rectangle): nothing to check; regenerate them with ndsr_spv.py"); return 0; }
+#if !defined(VKA_NDSR_FSR_ABI) || !defined(VKA_NDSR_SGSR_ABI) || VKA_NDSR_FSR_ABI < 2 || VKA_NDSR_SGSR_ABI < 2
+int main(void) { puts("t_ndsr_crop: the generated headers are not both of interface 2 (no input rectangle): nothing to check; regenerate them with ndsr_spv.py"); return 0; }
 #else
 
 #define FNS(X) X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
@@ -185,7 +185,7 @@ int main(void) {
     CK(vkCreateDevice(pd, &dci, NULL, &dev));
 #define LD(n) n = (PFN_##n)vkGetDeviceProcAddr(dev, #n); if (!n) { fprintf(stderr, "t_ndsr_crop: no %s\n", #n); return 2; }
     DFNS(LD)
-    printf("t_ndsr_crop: %s (driver %#x), interface %d\n", pp.deviceName, pp.driverVersion, VKA_NDSR_ABI);
+    printf("t_ndsr_crop: %s (driver %#x), interface %d\n", pp.deviceName, pp.driverVersion, VKA_NDSR_FSR_ABI);
     vkGetDeviceQueue(dev, fam, 0, &q);
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = fam}; VkCommandPool cp;
     CK(vkCreateCommandPool(dev, &cpi, NULL, &cp));

@@ -3251,16 +3251,23 @@ static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay) {
 // 1 a bilinear sample, 2 the nearest texel. 0 = not done (no push descriptors, another output format, no view): the caller blits or lets the network run
 #include "vka_ndsr_fsr.h"
 #include "vka_ndsr_sgsr.h"
-// The passes' interface (fsr/ndsr_out.h NDSR_ABI), which ndsr_spv.py writes into the generated headers: 2, the network's rectangles (ndsr_rects) and RGBA8 outputs, push
-// constants of NF_PC words; 1 (headers made before it, which have no VKA_NDSR_ABI), whole textures and B10G11R11 outputs only, 72 bytes. The host code takes the
-// headers' interface, so the rectangles and RGBA8 come on together with the passes that read them once the headers are regenerated
-#ifndef VKA_NDSR_ABI
-#define VKA_NDSR_ABI 1
+// The passes' interface (fsr/ndsr_out.h NDSR_ABI), which ndsr_spv.py writes into each generated header (VKA_NDSR_FSR_ABI, VKA_NDSR_SGSR_ABI): 2, the network's rectangles
+// (ndsr_rects) and RGBA8 outputs, push constants of NF_PC words; 1 (headers made before it, which have no such define), whole textures and B10G11R11 outputs only, 72
+// bytes. The host code takes the headers' interface, so the rectangles and RGBA8 come on together with the passes that read them once the headers are regenerated. Headers
+// of two interfaces (one regenerated, the other not) would run passes with push constants of the other size: NDSR_ABI_MIXED, and the stand-ins stay off (the network runs)
+#ifndef VKA_NDSR_FSR_ABI
+#define VKA_NDSR_FSR_ABI 1
 #endif
-#if VKA_NDSR_ABI >= 2
-#define NDSR_RECTS 1
-#else
+#ifndef VKA_NDSR_SGSR_ABI
+#define VKA_NDSR_SGSR_ABI 1
+#endif
+#if VKA_NDSR_FSR_ABI != VKA_NDSR_SGSR_ABI
+#warning "vka_ndsr_fsr.h and vka_ndsr_sgsr.h are of different interfaces: run dm/gfx/vk_android/ndsr_spv.py to regenerate both; the NDSR stand-ins stay off"
+#define NDSR_ABI_MIXED 1
 #define NDSR_RECTS 0
+#else
+#define NDSR_ABI_MIXED 0
+#define NDSR_RECTS (VKA_NDSR_FSR_ABI >= 2)
 #endif
 enum { NF_EASU, NF_EASU_MID, NF_EASU_PACKED, NF_RCAS, NF_RCAS_PACKED, NF_EASU_RGBA8, NF_RCAS_RGBA8, NF_N };
 // The passes' push constants, 24 words: EASU / RCAS: con0..con3 (16), the size of the output rectangle (2), its origin in the output (2), the input rectangle (4, floats:
@@ -3695,6 +3702,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (vka_env_str("DM_VK_NDSR_INPUT", iv, sizeof iv) > 0 && iv[0]) sq = !strcmp(iv, "sqrt") ? 1 : !strcmp(iv, "linear") ? 0 : sq;
         int fits = a && b && sq >= 0 && a->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && a->samples <= 1 && b->samples <= 1
                    && (known || fb == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (NDSR_RECTS && fb == VK_FORMAT_R8G8B8A8_UNORM));   // (RGBA8: Xenoblade Chronicles X: Definitive Edition's network writes its window texture)
+        if (NDSR_ABI_MIXED && fits) { fits = 0; VRED_ONCE("NDSR stand-ins off: vka_ndsr_fsr.h is of interface %d and vka_ndsr_sgsr.h of %d (dm/gfx/vk_android/ndsr_spv.py regenerates both): the network runs",
+                                                         VKA_NDSR_FSR_ABI, VKA_NDSR_SGSR_ABI); }
         int rc[8] = {0}; if (fits) ndsr_rects(d, a, b, rc);
         if (fits) atomic_store_explicit(&g_ndsr_fits, 1, memory_order_relaxed);
         if (!on) goto ndsr_net;   // DM_VK_NDSR=0: the network itself
@@ -3708,9 +3717,16 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         }
         if (fits && mode == 4 && (ndsr_sgsr(tin, tout, a, b, fb, sq, rc) || ndsr_fsr(tin, tout, a, b, fb, sq, 0, rc))) { g_dispatches++; return; }   // SGSR 1, else FSR 1
         // FSR 1, or for sqrt(colour) every mode (a blit cannot square), as compute passes; then the blit; else the network
-        // A linear blit of part of the input samples the texels beside it (a blit clamps at the image's edges only): the bilinear pass, whose taps stay inside the rectangle
+        // A blit of part of the input may sample the texels beside it (Vulkan clamps a blit's filter at the image's edges only): the bilinear or nearest pass instead, whose
+        // taps stay inside the rectangle. Where that pass cannot run either, the network does: never the blit
         int crop_in = rc[0] || rc[1] || (uint32_t)rc[2] != (a ? a->w : 0) || (uint32_t)rc[3] != (a ? a->h : 0);
-        if (fits && (mode == 2 || sq || (crop_in && mode != 3)) && ndsr_fsr(tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1, rc)) { g_dispatches++; return; }
+        if (fits && (mode == 2 || sq || crop_in) && ndsr_fsr(tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1, rc)) { g_dispatches++; return; }
+        if (fits && crop_in) {
+          static uint64_t seen[16]; int k = 0; for (; k < 16 && seen[k] && seen[k] != sh[5]->key; k++) {}
+          if (k < 16 && !seen[k]) { seen[k] = sh[5]->key; VLOG("NDSR network %016llx: no crop-aware pass ran for its %dx%d at %d,%d of %ux%u input (a blit could sample beside it): the network runs",
+                                                             (unsigned long long)sh[5]->key, rc[2], rc[3], rc[0], rc[1], a->w, a->h); }
+          goto ndsr_net;
+        }
         if (fits && !sq && fmt_ok > 0 && a->f.vk == fa && b->f.vk == fb &&   // (a blit copies the images' own formats: only where they are the textures')
              (a->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (b->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
           VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;

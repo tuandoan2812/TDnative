@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # Regenerates vka_ndsr_fsr.h and vka_ndsr_sgsr.h, the SPIR-V of the neural upscaler's stand-ins (vka_draw.c, DM_VK_NDSR), from fsr/ and sgsr/ with the NDK's glslc, as their
-# comments say, and writes the passes' interface into both as VKA_NDSR_ABI (fsr/ndsr_out.h NDSR_ABI): vka_draw.c takes the network's rectangles and RGBA8 outputs only from
-# headers of interface 2, so the host code and the passes that read them come on together. Run it from anywhere after changing a pass; --check compares instead of writing
-# (exit 1 when a header differs). glslc: $GLSLC, else the NDK's (shader-tools, under $ANDROID_NDK_HOME or $ANDROID_HOME/ndk/<newest>), else PATH; spirv-val beside it checks
-# each module when it is there
-import glob, os, re, shutil, subprocess, sys
+# comments say, and writes the passes' interface into each (fsr/ndsr_out.h NDSR_ABI) as VKA_NDSR_FSR_ABI / VKA_NDSR_SGSR_ABI: vka_draw.c takes the network's rectangles and
+# RGBA8 outputs only when both headers are of interface 2, so the host code and the passes that read them come on together. Both headers are made before either is written,
+# so a failed run leaves the pair as it was. Run it from anywhere after changing a pass; --check compares instead of writing (exit 1 when a header differs). glslc: $GLSLC,
+# else the NDK's (shader-tools, under $ANDROID_NDK_HOME or $ANDROID_HOME/ndk/<newest>), else PATH; spirv-val beside it checks each module when it is there (through a
+# temporary file of the run's own: concurrent runs do not share one)
+import glob, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
@@ -21,13 +22,13 @@ SGSR_HEAD = """// SPIR-V of Qualcomm's Snapdragon Game Super Resolution 1 in pla
 // (BSD-3-Clause, Qualcomm Innovation Center: its licence is in the source and in android/NOTICE.md) with the NDK's glslc by dm/gfx/vk_android/ndsr_spv.py:
 //   glslc -O --target-env=vulkan1.1 [-DNDSR_PACKED] -mfmt=num dm/gfx/vk_android/sgsr/ndsr_sgsr.comp -o -
 //   vka_ndsr_sgsr; vka_ndsr_sgsr_packed -DNDSR_PACKED; vka_ndsr_sgsr_rgba8 -DNDSR_RGBA8"""
-# (header, its comment, [(array, source, defines)], include AMD's headers)
+# (header, its interface macro, its comment, [(array, source, defines)], include AMD's headers)
 HEADERS = [
-    ("vka_ndsr_fsr.h", FSR_HEAD, [("vka_ndsr_easu", "fsr/ndsr_easu.comp", []), ("vka_ndsr_easu_mid", "fsr/ndsr_easu.comp", ["NDSR_MID"]),
+    ("vka_ndsr_fsr.h", "VKA_NDSR_FSR_ABI", FSR_HEAD, [("vka_ndsr_easu", "fsr/ndsr_easu.comp", []), ("vka_ndsr_easu_mid", "fsr/ndsr_easu.comp", ["NDSR_MID"]),
                                   ("vka_ndsr_easu_packed", "fsr/ndsr_easu.comp", ["NDSR_PACKED"]), ("vka_ndsr_easu_rgba8", "fsr/ndsr_easu.comp", ["NDSR_RGBA8"]),
                                   ("vka_ndsr_rcas", "fsr/ndsr_rcas.comp", []), ("vka_ndsr_rcas_packed", "fsr/ndsr_rcas.comp", ["NDSR_PACKED"]),
                                   ("vka_ndsr_rcas_rgba8", "fsr/ndsr_rcas.comp", ["NDSR_RGBA8"])], True),
-    ("vka_ndsr_sgsr.h", SGSR_HEAD, [("vka_ndsr_sgsr", "sgsr/ndsr_sgsr.comp", []), ("vka_ndsr_sgsr_packed", "sgsr/ndsr_sgsr.comp", ["NDSR_PACKED"]),
+    ("vka_ndsr_sgsr.h", "VKA_NDSR_SGSR_ABI", SGSR_HEAD, [("vka_ndsr_sgsr", "sgsr/ndsr_sgsr.comp", []), ("vka_ndsr_sgsr_packed", "sgsr/ndsr_sgsr.comp", ["NDSR_PACKED"]),
                                     ("vka_ndsr_sgsr_rgba8", "sgsr/ndsr_sgsr.comp", ["NDSR_RGBA8"])], False),
 ]
 
@@ -61,26 +62,31 @@ def words(glslc, src, defines, amd):
         sys.exit(f"ndsr_spv.py: {src} {defines}: no SPIR-V from glslc")
     val = os.path.join(os.path.dirname(glslc), "spirv-val" + (".exe" if glslc.lower().endswith(".exe") else ""))
     if os.path.exists(val):
-        spv = os.path.join(os.environ.get("TMP", os.environ.get("TMPDIR", "/tmp")), "ndsr_spv_check.spv")
-        with open(spv, "wb") as f:
-            f.write(b"".join(int(x, 16).to_bytes(4, "little") for x in w))
-        subprocess.run([val, "--target-env", "vulkan1.1", spv], check=True)
-        os.remove(spv)
+        fd, spv = tempfile.mkstemp(prefix="ndsr_spv_", suffix=".spv")   # this run's own file
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"".join(int(x, 16).to_bytes(4, "little") for x in w))
+            subprocess.run([val, "--target-env", "vulkan1.1", spv], check=True)
+        finally:
+            os.remove(spv)
     return [x.lower() for x in w]
 
 
 def main():
     check = "--check" in sys.argv[1:]
     glslc, n, bad = find_glslc(), abi(), 0
-    for name, head, mods, amd in HEADERS:
+    made = []   # both headers first: a glslc or spirv-val failure writes neither
+    for name, macro, head, mods, amd in HEADERS:
         out = [head, "#pragma once", "#include <stdint.h>",
-               f"#define VKA_NDSR_ABI {n}   // the passes' interface (fsr/ndsr_out.h NDSR_ABI): vka_draw.c takes the network's rectangles and RGBA8 outputs from 2"]
+               f"#define {macro} {n}   // the passes' interface (fsr/ndsr_out.h NDSR_ABI): vka_draw.c takes the network's rectangles and RGBA8 outputs when both headers say 2"]
         for arr, src, defines in mods:
             w = words(glslc, src, defines, amd)
             out.append(f"static const uint32_t {arr}[] = {{")
             out += [",".join(w[i:i + 4]) + ("," if i + 4 < len(w) else "") for i in range(0, len(w), 4)]
             out.append("};")
-        text, path = "\n".join(out) + "\n", os.path.join(HERE, name)
+        made.append((name, mods, "\n".join(out) + "\n"))
+    for name, mods, text in made:
+        path = os.path.join(HERE, name)
         old = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
         if check:
             if old != text:
