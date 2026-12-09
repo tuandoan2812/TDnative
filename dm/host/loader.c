@@ -10,6 +10,7 @@
 #if PLAT_ANDROID
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
+#include "plat/module_bss.h"
 #endif
 #include "hle.h"
 
@@ -1473,7 +1474,20 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        free(raw);
+#if PLAT_ANDROID
+        if (!m->nro && m->key_page_off > fl) {
+            const char *enabled = getenv("DM_GUEST_FILE");
+            size_t bytes = m->key_page_off - fl;
+            if (enabled && !strcmp(enabled, "1") && bytes >= (256u << 20)) {
+                if (dm_module_bss_file(getenv("TMPDIR"), m->base + fl, bytes))
+                    LOG("[mem] %s: %zu MiB of module BSS file-backed", m->name, bytes >> 20);
+                else
+                    LOG("[mem] %s: module BSS remains anonymous (%s)", m->name, strerror(errno));
+            }
+        }
+#endif
+        install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
         dm_bcat_prepare_local_gifts(m);
 #endif
