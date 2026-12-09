@@ -7,7 +7,7 @@
 # (shaderc v2022.1 ndk-r25b). Another compiler or version gives different SPIR-V.
 #   python3 spv.py            write ../vka_fgui_spv.h
 #   python3 spv.py --check    compile again and compare with ../vka_fgui_spv.h (exit 1 if it is missing or different)
-import os, re, struct, subprocess, sys, tempfile
+import os, re, struct, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "vka_fgui_spv.h")
@@ -37,6 +37,31 @@ def parse(text):
         found[m.group(1)] = tuple(int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", m.group(3)))
     return found
 
+# The header is written to a temporary file in its own folder, then moved onto its name in one step (os.replace): a reader or a second run at the
+# same time sees the old header or the new one, never a part. On any failure the temporary file is removed and the header is left as it was.
+# (On Windows the move fails while another process has the header open, as spv.py --check does for a moment: it is tried again for up to 5 s.)
+def write_atomic(text):
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(OUT) + ".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(OUT)))
+    try:
+        with os.fdopen(fd, "w", newline="\n") as f:
+            f.write(text)
+        mask = os.umask(0); os.umask(mask)
+        os.chmod(tmp, 0o666 & ~mask)   # (mkstemp makes the file 0600: the header gets the mode a plain open() gives it)
+        for i in range(50):
+            try:
+                os.replace(tmp, OUT)
+                break
+            except PermissionError:
+                if os.name != "nt" or i == 49:
+                    raise
+                time.sleep(0.1)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 def main():
     check = "--check" in sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
@@ -60,8 +85,7 @@ def main():
         for i in range(0, len(words), 12):
             out.append("    " + ", ".join("0x%08x" % w for w in words[i:i + 12]) + ",")
         out.append("};")
-    with open(OUT, "w", newline="\n") as f:
-        f.write("\n".join(out) + "\n")
+    write_atomic("\n".join(out) + "\n")
     print("spv.py: wrote %s (%d arrays, %s)" % (os.path.normpath(OUT), len(arrays), ver))
     return 0
 
