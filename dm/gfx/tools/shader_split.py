@@ -3322,6 +3322,23 @@ def ue3_body(d, label):
         i = o
     return b''.join(out)
 
+def ue3_dnbc_lz4_starts(d, literal, start):
+    """Find tokens whose first literal run could start at the DNBC signature."""
+    at = literal - 1
+    if at < start: return
+    token = d[at]
+    if 0x40 <= token < 0xf0:
+        yield at, token >> 4
+    if token == 0xff: return   # a literal length extension must end below 255
+    count = 15 + token
+    for at in range(at - 1, start - 1, -1):
+        token = d[at]
+        if token < 0xf0 or count > 0x100000: break
+        yield at, count
+        if token != 0xff: break
+        count += 255
+
+
 def ue3_dnbc_shaders(d, label):
     """UE3 727/78 stores one or more NVN programs in a size-prefixed LZ4 block.
 
@@ -3331,14 +3348,17 @@ def ue3_dnbc_shaders(d, label):
     import lz4.block
     out = []
     end = 0
-    for match in re.finditer(b'[\x40-\xef]DNBC', d):
-        at = match.start()
-        if at < max(8, end): continue
-        raw, stored = struct.unpack_from('<II', d, at - 8)
-        if not (0 < stored <= raw <= 0x100000 and at + stored <= len(d)): continue
-        try: body = lz4.block.decompress(d[at:at + stored], uncompressed_size=raw)
-        except lz4.block.LZ4BlockError: continue
-        if len(body) != raw or not body.startswith(b'DNBC\x01\0\0\0'): continue
+    for match in re.finditer(b'DNBC', d):
+        literal = match.start()
+        if literal < end: continue
+        for at, count in ue3_dnbc_lz4_starts(d, literal, max(8, end)):
+            raw, stored = struct.unpack_from('<II', d, at - 8)
+            if not (literal - at + count <= stored <= raw <= 0x100000 and at + stored <= len(d)): continue
+            try: body = lz4.block.decompress(d[at:at + stored], uncompressed_size=raw)
+            except lz4.block.LZ4BlockError: continue
+            if len(body) == raw and body.startswith(b'DNBC\x01\0\0\0'): break
+        else:
+            continue
         pos = 0
         while pos < len(body):
             where = f'{label}#UE3@{at:x}+{pos:x}'

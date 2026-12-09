@@ -89,6 +89,35 @@ class Ue3CacheTests(unittest.TestCase):
         self.assertTrue(shader_split.ue3_package(shader_split.UE3_TAG + struct.pack('<HH', 864, 0x80e3)))
         self.assertFalse(shader_split.ue3_package(shader_split.UE3_TAG + struct.pack('<i', -7)))   # Unreal Engine 4's legacy file version
 
+    def test_dnbc_cache_with_extended_lz4_literal_length(self):
+        code, ctl = shader(3)
+        reflection = b'reflection'
+        header = b'DNBC' + struct.pack('<7I', 1, len(code), 0, len(ctl), len(code),
+                                       len(reflection), len(code) + len(ctl))
+        body = header + code + ctl + reflection
+
+        def extra_length(length):
+            extensions, last = divmod(length, 255)
+            return bytes([255]) * extensions + bytes([last])
+
+        # Match zeros after either header so the first literal run uses one
+        # extension byte or a sequence of them.
+        control = len(header) + len(code)
+        ranges = ((len(header) + 5, len(header) + 0x30), (control + 5, control + 0x704))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'GlobalShaderCache-Switch.bin'
+            for start, end in ranges:
+                with self.subTest(literal_count=start):
+                    block = (b'\xff' + extra_length(start - 15) + body[:start]
+                             + b'\x01\x00' + extra_length(end - start - 19)
+                             + b'\xf0' + extra_length(len(body) - end - 15) + body[end:])
+                    self.assertEqual(lz4.block.decompress(block, uncompressed_size=len(body)), body)
+                    cache = shader_split.UE3_DNBC_CACHE + struct.pack('<II', len(body), len(block)) + block
+                    path.write_bytes(cache)
+                    _, keys, _, extra = shader_split.scan_file((str(path), path.name))
+                    self.assertEqual([row[1:4] for row in keys.values()], [('ps', ctl, code)])
+                    self.assertEqual(extra, {})
+
     def test_chunks_zlib_stored_and_oodle(self):
         body = b''.join(record(*shader(i)) for i in range(3))
         for compress, oodle_calls in ((zlib.compress, 0), (None, 0), (lambda b: b'\x8c\x0a' + b + b'pad', None)):
