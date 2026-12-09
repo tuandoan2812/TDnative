@@ -244,9 +244,11 @@ static int buf_new(VkDeviceSize size, VkMemoryPropertyFlags want, VkBufferUsageF
 }
 static void buf_free(VkBuffer *b, VkDeviceMemory *m) { if (*b) vk.vkDestroyBuffer(V.dev, *b, NULL); if (*m) vk.vkFreeMemory(V.dev, *m, NULL); *b = VK_NULL_HANDLE; *m = VK_NULL_HANDLE; }
 
-// A one-off submission on the queue with its own pool, waited for (the self-test, the replay)
-typedef struct { VkCommandPool pool; VkCommandBuffer cb; VkFence fe; } once;
+// A one-off submission on the queue with its own pool, waited for (the self-test, the present side's first layouts, the replay)
+typedef struct { VkCommandPool pool; VkCommandBuffer cb; VkFence fe; int pending; } once;   // pending: submitted, not known to be done (ONCE_PENDING)
+enum { ONCE_NOTRUN, ONCE_DONE, ONCE_PENDING };   // once_end: not on the queue (what it uses may be freed); done; may still run (nothing it uses may be freed)
 static int once_begin(once *o) {
+    if (o->pending) return 0;   // (never reset or recorded again while it may run)
     VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf};
     VkResult r = o->pool ? VK_SUCCESS : vk.vkCreateCommandPool(V.dev, &pi, NULL, &o->pool);
     VkCommandBufferAllocateInfo ca = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = o->pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
@@ -256,30 +258,49 @@ static int once_begin(once *o) {
     if (r) return 0;
     vk.vkResetCommandBuffer(o->cb, 0);
     VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    vk.vkBeginCommandBuffer(o->cb, &cbi); vka_barrier(o->cb);
+    if (vk.vkBeginCommandBuffer(o->cb, &cbi)) return 0;
+    vka_barrier(o->cb);
     return 1;
 }
 static int once_end(once *o) {
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(o->cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
-    vk.vkEndCommandBuffer(o->cb);
+    if (vk.vkEndCommandBuffer(o->cb) || vka_hung()) return ONCE_NOTRUN;
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &o->cb};
     pthread_mutex_lock(&V.qmu); VkResult r = vk.vkQueueSubmit(V.q, 1, &si, o->fe); pthread_mutex_unlock(&V.qmu);
+    if (r && r != VK_ERROR_DEVICE_LOST) return ONCE_NOTRUN;
     if (!r) r = vk.vkWaitForFences(V.dev, 1, &o->fe, VK_TRUE, 5000000000ull);
+    if (r) { o->pending = 1; return ONCE_PENDING; }   // a time-out, a wait error or a lost device after the submit: the fence is not reset
     vk.vkResetFences(V.dev, 1, &o->fe);
-    return r == VK_SUCCESS;
+    return ONCE_DONE;
 }
 static void once_free(once *o) {
     if (o->fe) vk.vkDestroyFence(V.dev, o->fe, NULL);
     if (o->pool) vk.vkDestroyCommandPool(V.dev, o->pool, NULL);
     memset(o, 0, sizeof *o);
 }
+// The present thread only. A once that may still run (ONCE_PENDING): 1 its fence has signalled since (freed: what it used may be freed too); 0 it is kept in the one
+// slot below (park: late_busy() frees it once its fence signals) or leaked, and what it uses must stay alive
+static once g_late;
+static int once_keep(once *o, int park, const char *who) {
+    if (vk.vkGetFenceStatus(V.dev, o->fe) == VK_SUCCESS) { once_free(o); return 1; }
+    int kept = park && !g_late.fe;
+    if (kept) g_late = *o;
+    VRED("fg mv: %s: the one-off submission has not finished: %s", who, kept ? "it and the images it uses are kept until its fence signals" : "its pool, fence and resources are leaked");
+    memset(o, 0, sizeof *o); return 0;
+}
+// The kept once may still run: the present side's images and buffers are not freed or made again (no Vulkan call while the slot is empty)
+static int late_busy(void) {
+    if (!g_late.fe) return 0;
+    if (vk.vkGetFenceStatus(V.dev, g_late.fe) != VK_SUCCESS) return 1;
+    once_free(&g_late); VLOG("fg mv: the kept one-off submission has finished: freed"); return 0;
+}
 
 // ---------- The self-test of 32-bit image atomics (fgmv/atom.comp) ----------
 static int q_ready(void);
 static uint32_t h1(uint32_t n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
 static int atom_test(void) {
-    mimg im = {0}; VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; uint32_t *map = NULL; once o = {0}; int ok = 0, bad = 0;
+    mimg im = {0}; VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; uint32_t *map = NULL; once o = {0}; int ok = 0, bad = 0, st = ONCE_NOTRUN;
     uint64_t t0 = now_ns();
     if (img_new(&im, 64, 64, VK_FORMAT_R32_UINT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0xF6500000ull) &&
         buf_new(64 * 64 * 4, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &b, &m, (void **)&map) && once_begin(&o)) {
@@ -290,15 +311,16 @@ static int atom_test(void) {
         bind(o.cb, PA, d, &pc); vk.vkCmdDispatch(o.cb, 128, 1, 1); vka_barrier(o.cb);
         VkBufferImageCopy c = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {64, 64, 1}};
         vk.vkCmdCopyImageToBuffer(o.cb, im.im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
-        if (once_end(&o)) {
+        if ((st = once_end(&o)) == ONCE_DONE) {
             static uint32_t want[4096]; memset(want, 0, sizeof want);
             for (uint32_t n = 0; n < 32768; n++) { uint32_t t = h1(n) & 4095u, v = h1(n ^ 0x9e3779b9u) | 1u; if (v > want[t]) want[t] = v; }
             for (int i = 0; i < 4096; i++) if (map[i] != want[i]) bad++;
             ok = !bad;
         }
     }
-    vka_queue_idle(); once_free(&o); buf_free(&b, &m); img_free(&im);
+    if (st != ONCE_PENDING || once_keep(&o, 0, "the atomic self-test")) { vka_queue_idle(); once_free(&o); buf_free(&b, &m); img_free(&im); }   // (else the image, buffer and mapping are leaked)
     if (ok) VLOG("fg mv: atomic self-test passed (32768 image atomic max into 4096 texels, %.1f ms)", (now_ns() - t0) / 1e6);
+    else if (st != ONCE_DONE) VRED("fg mv: atomic self-test %s: Native FG is off", st == ONCE_PENDING ? "not finished (its submission is still pending)" : "did not run (its submission was not made)");
 #ifdef NX_LSFG   // (the log line only: what vka_fg_frame does after a failed self-test depends on the build)
     else VRED("fg mv: atomic self-test FAILED (%d of 4096 texels wrong): the frame generation stays with LSFG (or the game frames only without Lossless.dll)", bad);
 #else
@@ -469,6 +491,7 @@ static vka_img *out_img(uint32_t w, uint32_t h, int i, VkImageView *view) {
 }
 void vka_fgmv_teardown(void) {
     if (!M.w && !M.rw) return;
+    if (late_busy()) { VRED_ONCE("fg mv: a one-off submission has not finished: the present side's images are kept"); return; }   // (M.w, M.rw kept: freed by a later call)
     vka_queue_idle();
     for (int i = 0; i < 2; i++) img_free(&M.in[i]);
     img_free(&M.key); img_free(&M.field); img_free(&M.pick);
@@ -483,6 +506,7 @@ void vka_fgmv_teardown(void) {
 }
 // The inputs and outputs at display size w x h (the present thread); 0 on failure
 int vka_fgmv_setup(uint32_t w, uint32_t h) {
+    if (late_busy()) return 0;   // the first layouts may not have run: not ready, and nothing made or waited for
     if (M.w == w && M.h == h) return 1;
     vka_fgmv_teardown();
     for (int i = 0; i < 2; i++) if (!img_new(&M.in[i], w, h, VK_FORMAT_R8G8B8A8_UNORM, U_ALL, 0xF6800000ull + (uint64_t)i)) goto fail;
@@ -495,17 +519,20 @@ int vka_fgmv_setup(uint32_t w, uint32_t h) {
                            &M.ub, &M.um, NULL)) goto fail;
     if (!M.hb && !buf_new((VkDeviceSize)NKS * (UI_NCNT + UI_NX17) * 4, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &M.hb, &M.hm, (void **)&M.hmap)) goto fail;
     M.w = w; M.h = h;
-    { once o = {0}; int rec = once_begin(&o);
+    { once o = {0}; int rec = once_begin(&o), st = ONCE_NOTRUN;
       if (rec) {   // layouts and the zero result
           for (int i = 0; i < 2; i++) to_general(o.cb, M.in[i].im->img);
           for (int i = 0; i < 3; i++) to_general(o.cb, M.uil[i].im->img);
           for (int i = 0; i < NG; i++) to_general(o.cb, M.out[i]->img);
           to_general(o.cb, M.swh.im->img); to_general(o.cb, M.swq.im->img); to_general(o.cb, M.s1.im->img);
           vk.vkCmdFillBuffer(o.cb, M.zb, 0, 256, 0); vk.vkCmdFillBuffer(o.cb, M.ub, 0, VK_WHOLE_SIZE, 0);
-          once_end(&o); }
+          st = once_end(&o); }
+      // Not finished: not ready, M.w / M.h and every image kept (late_busy; once its fence signals, the layouts have run and the size check above says ready)
+      if (st == ONCE_PENDING && !once_keep(&o, 1, "the present side's first layouts")) return 0;
+      if (st == ONCE_PENDING) st = ONCE_DONE;
       once_free(&o);
       // Without them the images are still UNDEFINED and the result buffers not cleared: not ready (the images are freed, and the next frame tries again)
-      if (!rec) { VRED_ONCE("fg mv: the present side's first layouts could not be recorded: not ready"); goto fail; } }
+      if (st != ONCE_DONE) { VRED_ONCE("fg mv: the present side's first layouts %s: not ready", rec ? "did not run" : "could not be recorded"); goto fail; } }
     VLOG("fg mv: present side ready at %ux%u", w, h);
     return 1;
 fail:
@@ -912,11 +939,12 @@ static void mv_replay(int tag) {
     const fgmv_keys Kv = *keys(), *K = &Kv;
     char dir[1024], line[2048], path[1200];
     snprintf(dir, sizeof dir, "%s/fgmv/r%d", vka_ctl_dir(), tag); snprintf(path, sizeof path, "%s/manifest.txt", dir);
+    if (late_busy()) { VRED("fg mv replay: r%d: a one-off submission has not finished: not started", tag); return; }
     FILE *mf = fopen(path, "r"); if (!mf) { VRED("fg mv replay: no %s", path); return; }
     unsigned W = 0, H = 0, RW = 0, RH = 0; int dump = VKA_ENV("DM_FG_MV_REPLAY_DUMP", 0);
     double t0 = mono();
     mimg in[5] = {{0}}, out = {0}, zi[2] = {{0}}, mi[2] = {{0}}; opset os[2] = {{{0}}}; VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; uint8_t *map = NULL; once o = {0};
-    size_t one = 0, rone = 0; VkDeviceSize off[22] = {0}; int setup = 0, pairs = 0, same = 0, differ = 0, failed = 0;
+    size_t one = 0, rone = 0; VkDeviceSize off[22] = {0}; int setup = 0, pairs = 0, same = 0, differ = 0, failed = 0, pend = 0;
     FILE *rf = NULL;
     while (fgets(line, sizeof line, mf)) {
         char *tok[16], *sv = NULL; int nt = 0; for (char *t = strtok_r(line, " \t\r\n", &sv); t && nt < 16; t = strtok_r(NULL, " \t\r\n", &sv)) tok[nt++] = t;
@@ -935,12 +963,15 @@ static void mv_replay(int tag) {
             ok = ok && img_new(&out, W, H, VK_FORMAT_R8G8B8A8_UNORM, U_ALL, 0xF6A00003ull);
             for (int i = 0; i < 2 && ok; i++) ok = img_new(&zi[i], RW, RH, VK_FORMAT_R32_SFLOAT, U_ALL, 0xF6A00010ull + (uint64_t)i) && img_new(&mi[i], RW, RH, VK_FORMAT_R16G16_SFLOAT, U_ALL, 0xF6A00020ull + (uint64_t)i);
             ok = ok && once_begin(&o);
+            uint32_t rw0 = M.rw, rh0 = M.rh; int se = ONCE_NOTRUN;
             if (ok) {
                 for (int i = 0; i < 5; i++) to_general(o.cb, in[i].im->img);
                 to_general(o.cb, out.im->img); for (int i = 0; i < 2; i++) { to_general(o.cb, zi[i].im->img); to_general(o.cb, mi[i].im->img); }
                 ok = opset_new(o.cb, &os[0], RW, RH, 0xF6A00030ull) && opset_new(o.cb, &os[1], RW, RH, 0xF6A00040ull) && rsize(o.cb, RW, RH);
-                ok = once_end(&o) && ok;
+                se = once_end(&o); ok = se == ONCE_DONE && ok;
             }
+            if (se == ONCE_PENDING) { pend = 1; break; }
+            if (se == ONCE_NOTRUN && (M.rw != rw0 || M.rh != rh0)) { vka_queue_idle(); img_free(&M.key); img_free(&M.field); img_free(&M.pick); M.rw = M.rh = 0; }   // (rsize's layouts did not run)
             if (!ok) { VRED("fg mv replay: r%d: setup failed", tag); break; }
             memset(map + off[6], 0, rone);   // mvA: zero (A's op pass gives its depth and edges only)
             snprintf(path, sizeof path, "%s/replay.txt", dir); rf = fopen(path, "w");
@@ -989,7 +1020,9 @@ static void mv_replay(int tag) {
                 mimg *sw = K->stat == 2 ? &M.swq : &M.swh; c.imageExtent = (VkExtent3D){sw->im->w, sw->im->h, 1}; c.bufferOffset = off[20];
                 vk.vkCmdCopyImageToBuffer(cb, sw->im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
             }
-            if (!once_end(&o)) { okp = 0; break; }
+            int pe = once_end(&o);
+            if (pe == ONCE_PENDING) { pend = 1; break; }
+            if (pe != ONCE_DONE) { okp = 0; break; }
             hh[run] = fnv(map + off[3], one);
             if (run == 0) {
                 char nm[200]; snprintf(nm, sizeof nm, "%s.raw", tok[1]); wr(dir, nm, map + off[3], one);
@@ -1002,11 +1035,13 @@ static void mv_replay(int tag) {
                 }
             }
         }
+        if (pend) break;
         if (!okp) { VRED("fg mv replay: r%d: pair %s: submission failed", tag, tok[1]); failed++; continue; }
         pairs++; if (hh[0] == hh[1]) same++; else differ++;
         if (rf) fprintf(rf, "%s %.4f %016llx %016llx %s\n", tok[1], t, (unsigned long long)hh[0], (unsigned long long)hh[1], hh[0] == hh[1] ? "same" : "DIFFERS");
     }
     fclose(mf); if (rf) fclose(rf);
+    if (pend && !once_keep(&o, 1, "the replay")) { M.uq[0] = M.uq[1] = M.uq[2] = 0; return; }   // (its images, op sets and buffer are leaked: the submission may still use them)
     vka_queue_idle(); once_free(&o); M.uq[0] = M.uq[1] = M.uq[2] = 0;   // (the replay used both pyramid slots: the next live pair has no A)
     for (int i = 0; i < 5; i++) img_free(&in[i]);
     img_free(&out); for (int i = 0; i < 2; i++) { img_free(&zi[i]); img_free(&mi[i]); opset_free(&os[i]); }
