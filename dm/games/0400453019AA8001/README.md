@@ -61,7 +61,9 @@ mode (1920x1080) from a dump folder:
   #642. The game waits on its acquire syncs only on the GPU, so with the deferred wait it ran a frame further ahead: without the next present's fence it flashed single black
   or bright flat frames while the camera panned (11 and 13 in two 145 s recordings), and with that fence it ran at about 58 fps with the GPU clock held at 832 MHz and about 53 at the default
   governor, worse in battles. Blocking: 60.0 fps at the default governor (frame time p50 16.64 ms) and no odd frame in two 145 s recordings of pans, as in the 11-16 build of
-  the first bring-up; a play session with battles held 60 too ([frame-rate.md](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs)).
+  the first bring-up; a play session with battles held 60 too. On Android the acquire also waits for the image's own rendering fence on the CPU: with the game's own
+  upscaler network running (the NDSR headers not regenerated) the GPU takes about 67 ms a frame, and without that wait the picture flickered (406 flat pale, black or fading
+  frames in 60 s of pans); with it none, at 29.5 fps ([frame-rate.md](../../../docs/reference/frame-rate.md#the-consoles-acquire-fence-costs-a-frame-in-flight-in-games-that-wait-only-on-their-acquire-syncs)).
   In the Frame rate cap's picker Default, the game's own and 60 are one choice, Default, 60 fps (`fps_own`).
 - **Resolution (Android):** `window_row` writes the handheld frame size (the fourth of six {width, height} rows at main+0x189fd68: 3840x2160, 3072x1728, 2560x1440,
   1920x1080, 1536x864, 1280x720) from Game resolution, at the next start, up to the docked 3840x2160 (`window_row`'s fourth column). The 3D scene renders at half the

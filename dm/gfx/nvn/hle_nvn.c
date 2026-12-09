@@ -2508,7 +2508,8 @@ __attribute__((weak)) uint64_t mtl_acquire_fence(uint64_t presented) { (void)pre
 // console's: the wait is the sync's and, on Android, the image comes back once the next present's rendering is done. Xenoblade Chronicles X: Definitive Edition waits only on the
 // GPU (nvnQueueWaitSync), so with the deferred wait its thread paced one acquire later and ran a frame further ahead: without the successor fence it wrote a frame's data while
 // the GPU still read it (single black or bright flat frames while the camera pans, 11 and 13 in two runs of 145 s), and with the fence its replay recording and GPU work no longer overlapped across
-// frames (about 58 fps with the GPU clock held at 832 MHz, about 53 at the default governor). Blocking: 60.0 fps and no such frame (docs/reference/frame-rate.md)
+// frames (about 58 fps with the GPU clock held at 832 MHz, about 53 at the default governor). Blocking: 60.0 fps and no such frame (docs/reference/frame-rate.md). On Android the
+// blocking acquire also waits for the image's own rendering fence on the CPU (h_nvnWindowAcquireTexture), so the game's thread stays bounded when the GPU falls behind
 static int acq_blocking(void) {
     static int v = -1;
     if (v < 0) {
@@ -2558,7 +2559,10 @@ NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsyn
     int waited = 0; acq_pace_do(o, at, UINT64_MAX, UINT64_MAX, &waited);   // without a sync object (or a record): waited here, before the index is handed out
     if (tk) acq_present_wait(tk, UINT64_MAX);
 #ifdef __ANDROID__
-    if (!s && f) mtl_wait_acq(f, UINT64_MAX);
+    // A blocking acquire also waits here for the image's own rendering fence, sync object or not: the present wait above only says the present was queued, and a game
+    // that waits on the sync only on the GPU would otherwise write the next frame's data while the GPU still draws with it whenever the GPU falls behind (Xenoblade
+    // Chronicles X with its own upscaler network: the GPU about 67 ms a frame, flat pale or black frames, 406 in 60 s). At 60 fps that fence (two frames back) is long done
+    if ((!s || blocking) && f) mtl_wait_acq(f, UINT64_MAX);
 #endif
     if (s) { ((sync_t *)s)->fenced = 2; ((sync_t *)s)->fence = f; }   // fenced 2: an acquire sync, for the wait ledger
     return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS;
