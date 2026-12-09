@@ -49,13 +49,13 @@ class DrpShaderTests(unittest.TestCase):
         self.assertEqual(list(drp.shader_members(source)),
                          [('font', b'NSNXfont shaders'), ('effects', b'NSNXeffect shaders')])
 
-    def test_split_reads_shader_after_an_unrelated_member(self):
+    def test_split_reads_shaders_after_unrelated_members(self):
         from dm.tools.tests.test_split_gzip import fz, ss
 
         first = b'NSNX' + fz.glslc([fz.VS])
         last = b'NSNX' + fz.glslc([fz.PS])
-        source = archive(entry(b'first', 2, first), entry(b'textures', 1, bytes(20000)),
-                         entry(b'last', 0x18, last))
+        source = archive(entry(b'model', 1, bytes(100)), entry(b'first', 2, first),
+                         entry(b'textures', 1, bytes(20000)), entry(b'last', 0x18, last))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'fixture.drp'
             path.write_bytes(source.getvalue())

@@ -41,7 +41,7 @@ def decode_words(data, masks):
 
 
 def shader_members(file):
-    """Yield each shader member by bounded reads from archives led by a shader entry."""
+    """Yield shader members by bounded reads, without inflating unrelated entries."""
     prefix = file.read(2 * HEADER_SIZE)
     if len(prefix) != 2 * HEADER_SIZE:
         return
@@ -51,11 +51,12 @@ def shader_members(file):
     masks = word_masks(seed)
     prefix = decode_words(prefix, masks)
     count, = struct.unpack_from('>H', prefix, 0x16)
-    first_type = struct.unpack_from('>HH', prefix, HEADER_SIZE + 0x40)
-    if any(prefix[4:0x14]) or not count or first_type not in SHADER_TYPES:
+    if any(prefix[4:0x14]) or not count:
         return
 
     length = file.seek(0, 2)
+    if count > (length - HEADER_SIZE) // HEADER_SIZE:
+        raise ValueError('truncated DRP entry table')
     if length % 4:
         raise ValueError('unaligned DRP archive')
     file.seek(2 * HEADER_SIZE)
