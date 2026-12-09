@@ -1135,6 +1135,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 ## Shaders
 
 - the intro and HUD draw. The 3D scene is black, and the host reports `shader … is not in the shader map` when it starts drawing the world. The split finds only shaders in `main`. → [Super Evil Megacorp PAK2 shader resources](../reference/shaders.md#super-evil-megacorp-pak2-shader-resources)
+- Alien: Isolation’s Cathode archives were treated as Splintered Fate shader archives. → [An unrelated PAK2 archive stops shader discovery](../reference/shaders.md#an-unrelated-pak2-archive-stops-shader-discovery)
 - The game reaches the title screen, but the host reports `shader … is not in the shader map` and `program has no vertex shader`. The split has already read the player's Unity assets and the ordinary Addressables bundles. → [UnityFS bundles with a short prefix](../reference/shaders.md#unityfs-bundles-with-a-short-prefix)
 - Maxwell FMUL or FFMA with `.FMZ` can propagate NaN from zero times infinity. A branch that skips an assignment can lose its condition when the target merges different values. → [Maxwell multiply-zero and branch elimination](../reference/shaders.md#maxwell-multiply-zero-and-branch-elimination)
 - a translator update can leave the generic HMMA helper active in the Android Vulkan library, increasing scratch traffic. → [Vulkan lowering of HMMA with translator hints](../reference/shaders.md#vulkan-lowering-of-hmma-with-translator-hints)

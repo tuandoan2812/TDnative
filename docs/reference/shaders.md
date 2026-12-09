@@ -10,6 +10,13 @@
 - **Check:** synthetic archive tests cover both compression layers, stored entries, stage pairing and malformed lengths and ranges. Upstream recovered 165 missing keys from the opening scene; Android gameplay is unverified.
 - **Found on:** [Teenage Mutant Ninja Turtles: Splintered Fate](https://github.com/seedds/nxnative/commit/5dbc6f045).
 
+### An unrelated PAK2 archive stops shader discovery
+
+- **Symptom:** Alien: Isolation’s Cathode archives were treated as Splintered Fate shader archives.
+- **Cause:** Both formats begin with PAK2.
+- **Fix:** Match the version and the reserved upper word of the entry count before entering the Super Evil Megacorp reader.
+- **Found on:** [nxnative regression](https://github.com/seedds/nxnative/commit/e44161e5c).
+
 ### UnityFS bundles with a short prefix
 
 - **Symptom:** The game reaches the title screen, but the host reports `shader … is not in the shader map` and `program has no vertex shader`. The split has already read the player's Unity assets and the ordinary Addressables bundles.

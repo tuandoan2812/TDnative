@@ -4182,7 +4182,7 @@ def vfs2_shaders(d, label):
     return found
 
 
-PAK2 = b'PAK2'
+PAK2 = b'PAK2\x01\0\x01\0'
 PAK2_ENTRY = struct.Struct('<Q4IQ')
 PAK2_SHADER_MAX = 16 << 20
 
@@ -4210,7 +4210,7 @@ def pak2_shaders(d, label):
     Shader entries are RSC0 resources: stored and decoded payload sizes at +4/+8, zlib flag at +0xc, payload at +0x20. Each decoded shader is one whole GLSLC output.
     Splintered Fate's overhead.pak2 compresses both the entry and its RSC0 payload. Read only the resource header for unrelated assets."""
     if len(d) < 0x28: red(f'{label}: truncated PAK2 header')
-    major, minor, count, index = unpack_from('<HHI4xQ', d, 4)
+    major, minor, count, index = unpack_from('<HHQQ', d, 4)
     if (major, minor) != (1, 1): red(f'{label}: unsupported PAK2 version {major}.{minor}')
     if not 0x28 <= index <= len(d) or len(d) - index != count * PAK2_ENTRY.size:
         red(f'{label}: PAK2 index does not fit the archive')
@@ -4940,7 +4940,7 @@ def scan_file_in(args):
     if head[:4] == b'BERG':   # Snowdrop's SDF data slices: shader objects in individual compressed records
         with open(path, 'rb') as f: found += snowdrop_shaders(f.read(), '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == PAK2:
+    if head[:8] == PAK2 and head[12:16] == bytes(4):
         with archive_reader(path) as d:
             found += pak2_shaders(d, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
