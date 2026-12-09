@@ -875,9 +875,10 @@ static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vk
         if (!existing) VRED_ONCE("out of host memory while caching a shader");
         return existing && !existing->bad ? existing : NULL;
     }
-    if (!s->bad && s->e->c1_len) {
-        if (static_alloc(s->e->c1_len, V.ub_align, &s->c1)) {
-            s->c1_len = s->e->c1_len;
+    uint32_t c1_size = s->bad ? 0 : vka_shlib_c1_size(s->e);
+    if (c1_size) {
+        if (static_alloc(c1_size, V.ub_align, &s->c1)) {
+            s->c1_len = c1_size;
             memcpy(s->c1.ptr, vka_shlib_c1(s->lib, s->e), s->c1_len);
         } else {
             s->bad = 1;
