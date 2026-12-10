@@ -2032,9 +2032,23 @@ static void vin_bind_kept(const vka_dstate *d) {
 
 // The guest indices of an indexed draw as 32-bit values (the CPU's view): for primitives Vulkan has no topology for and 8-bit indices on a device without them
 static uint32_t *read_indices(uint64_t addr, int itype, uint32_t count) {
-    size_t isz = itype == 0 ? 1 : itype == 1 ? 2 : 4; uint8_t *raw = malloc(isz * count + 4); uint32_t *o = malloc(4 * (size_t)count + 4);
-    if (!raw || !o || !cpu_read(addr, raw, isz * count)) { free(raw); free(o); return NULL; }
-    for (uint32_t i = 0; i < count; i++) o[i] = isz == 1 ? raw[i] : isz == 2 ? ((uint16_t *)raw)[i] : ((uint32_t *)raw)[i];
+    size_t isz = itype == 0 ? 1 : itype == 1 ? 2 : 4;
+    uint32_t *o = malloc((size_t)count * sizeof *o + 4);
+    if (!o) return NULL;
+    if (isz == sizeof *o) {
+        if (cpu_read(addr, o, isz * count)) return o;
+        free(o);
+        return NULL;
+    }
+    void *raw = malloc(isz * count + 4);
+    if (!raw || !cpu_read(addr, raw, isz * count)) { free(raw); free(o); return NULL; }
+    if (isz == 1) {
+        const uint8_t *src = raw;
+        for (uint32_t i = 0; i < count; i++) o[i] = src[i];
+    } else {
+        const uint16_t *src = raw;
+        for (uint32_t i = 0; i < count; i++) o[i] = src[i];
+    }
     free(raw); return o;
 }
 
@@ -3157,19 +3171,35 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     } else if (list_restart) {
         if (di->count <= 0) return;
         uint32_t count = (uint32_t)di->count;
-        uint32_t *indices = read_indices(di->ibuf, di->itype, count);
-        if (!indices) SKIPD(VKS_GUESTMEM, "triangle-list restart indices at %#llx are not readable: skipped", (unsigned long long)di->ibuf);
-        count = vka_tri_list_restart(indices, count, d->restart.index);
+        uint32_t max_index = di->itype == 0 ? UINT8_MAX : di->itype == 1 ? UINT16_MAX : UINT32_MAX;
+        uint32_t plain_count = vka_tri_list_plain_count(count, d->restart.index, max_index);
+        size_t width = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
+        VkBuffer ib;
+        VkDeviceSize io;
+        VkIndexType it = VK_INDEX_TYPE_UINT32;
+        if (plain_count && (width != 1 || V.idx8)
+            && addr_need(di->ibuf, width * (uint64_t)count, &ib, &io, "an index buffer") && io % width == 0) {
+            count = plain_count;
+            it = width == 1 ? VK_INDEX_TYPE_UINT8 : VK_INDEX_TYPE_UINT16;
+        } else {
+            uint32_t *indices = read_indices(di->ibuf, di->itype, count);
+            if (!indices) SKIPD(VKS_GUESTMEM, "triangle-list restart indices at %#llx are not readable: skipped", (unsigned long long)di->ibuf);
+            count = vka_tri_list_restart(indices, count, d->restart.index);
+            if (count) {
+                VkDeviceSize bytes = (VkDeviceSize)count * sizeof *indices;
+                vka_span scratch;
+                if (!vka_scratch(bytes, 4, &scratch)) { free(indices); return; }
+                memcpy(scratch.ptr, indices, bytes);
+                ib = scratch.buf; io = scratch.off;
+            }
+            free(indices);
+        }
         if (count) {
-            vka_span scratch;
-            if (!vka_scratch(sizeof(*indices) * (VkDeviceSize)count, 4, &scratch)) { free(indices); return; }
-            memcpy(scratch.ptr, indices, sizeof(*indices) * (size_t)count);
-            ib_bind(scratch.buf, scratch.off, VK_INDEX_TYPE_UINT32);
+            ib_bind(ib, io, it);
             if (tfc) vka_tf_begin(g_cb);
             PSQ(vk.vkCmdDrawIndexed(g_cb, count, inst, 0, di->base_vertex, binst));
             if (tfc) vka_tf_end(g_cb);
         }
-        free(indices);
     } else {
         VkBuffer ib; VkDeviceSize io; VkIndexType it = di->itype == 0 ? VK_INDEX_TYPE_UINT8 : di->itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
         size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;

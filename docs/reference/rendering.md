@@ -773,6 +773,13 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Fix:** Set Vulkan's dynamic primitive-restart state only for indexed strip and fan topologies, including strips with adjacency.
 - **Found on:** DOOM (2016) 1.4.1 in [Peanuts Native](https://github.com/igawa6/peanuts-native/commit/9c7526fa3fe8cdaed6ac291ec193b6f380cd0b68).
 
+### CPU time spent compacting triangle-list indices
+
+- **Symptom:** Vulkan replay recording spends a large share of its CPU time reading and rewriting indices for direct triangle-list draws with primitive restart enabled.
+- **Cause:** `read_indices` allocated both a raw and a 32-bit array at each draw and selected the index width inside the per-index loop. The triangle-list fallback then rewrote each index, even when the restart marker exceeded the source index type's range. Replay compares the full marker with zero-extended indices.
+- **Fix:** Bind the original buffer with restart disabled when the marker is out of range and Vulkan can use the buffer's index type and offset. Trim any incomplete triangle at the end of the draw. For compaction, read 32-bit indices directly into the output array and widen narrower indices in a loop for each width. Scan for restart markers four indices at a time and move runs of complete triangles only when earlier removals changed their destination.
+- **Found on:** [Super Mario Odyssey – Nintendo Switch 2 Edition](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/pulls/926).
+
 ### Integer vertex inputs
 
 - **Symptom:** characters (skinned models) invisible or stretched into streaks while the level renders; `vertex attribute format … does not match shader input type …` for a remaining mismatch.
