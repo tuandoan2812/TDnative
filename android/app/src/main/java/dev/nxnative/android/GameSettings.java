@@ -804,8 +804,12 @@ final class GameSettings {
         String w = Prefs.gameWindow(a, id);
         Profile p = Profile.of(id);
         if (p != null && p.modeOf(w) >= 0) return p.modeLabel(p.modeOf(w));   // the two-choice form (Profile.modes): Docked or Handheld
-        String l = Prefs.windowName(w, false);
-        return l;
+        return windowChoiceLabel(p, w);
+    }
+
+    static String windowChoiceLabel(Profile p, String choice) {
+        String name = Prefs.windowName(choice, false);
+        return p == null ? name : p.windowLabel(choice, name);
     }
 
     static String capLabel(MainActivity a, String id) {
@@ -1004,8 +1008,8 @@ final class GameSettings {
             return;
         }
         String[] labels = new String[Prefs.WINDOWS.length + 1];
-        labels[0] = Tx.s(R.string.game_default_value, Prefs.windowName(Prefs.defaultWindow(a, g.titleId), false));
-        { Profile lp = Profile.of(g.titleId); for (int li = 0; li < Prefs.WINDOWS.length; li++) labels[li + 1] = lp != null ? lp.windowLabel(Prefs.WINDOWS[li], Prefs.WINDOW_NAMES[li]) : Prefs.WINDOW_NAMES[li]; }   // a choice the game draws at another size says so (Profile.windowLabel)
+        labels[0] = Tx.s(R.string.game_default_value, windowChoiceLabel(mp, Prefs.defaultWindow(a, g.titleId)));
+        for (int i = 0; i < Prefs.WINDOWS.length; i++) labels[i + 1] = windowChoiceLabel(mp, Prefs.WINDOWS[i]);
         int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(Prefs.WINDOWS).indexOf(Prefs.gameWindow(a, g.titleId))) : 0;
         new PadFocus.Builder(a).setTitle(windowTitle(g) + " · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
             Prefs.gameWindow(a, g.titleId, w == 0 ? null : Prefs.WINDOWS[w - 1]);
