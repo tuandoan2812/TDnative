@@ -5,3 +5,7 @@ Nintendo Switch 2 build 1.0.30000 uses Unity 6000.0.50f1, FMOD, SDK 20.5.14, and
 ## Validation
 
 Upstream reached Moss Grotto on the Mac. Android Prepare, the opening cinematic, FMOD output and Moss Grotto still need a run on the system and Turnip drivers.
+
+## Found on this game
+
+- [H.264 initialization carries the parameter sets](../../../docs/reference/movies.md#h264-initialization-carries-the-parameter-sets).
