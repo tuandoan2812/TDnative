@@ -21,7 +21,7 @@ def header(rows):
     """game.py header of a synthetic profile with these extra rows: (exit code, its output)"""
     with tempfile.TemporaryDirectory() as d:
         Path(d, ID).mkdir()
-        (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+        (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
         r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')],
                            env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
     return r.returncode, (r.stderr + r.stdout).strip()
@@ -46,7 +46,7 @@ class OcclusionStop(unittest.TestCase):   # occlusion_stop (vka_exec.c oq_report
         for rows, want in (('', '0'), ('occlusion_stop\toff\n', '0'), ('occlusion_stop\ton\n', '1')):
             with tempfile.TemporaryDirectory() as d:
                 Path(d, ID).mkdir()
-                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
                 r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn('#define DM_GAME_OCCLUSION_STOP ' + want + '\n', (Path(d, ID) / 'game.h').read_text())
@@ -113,7 +113,7 @@ class TexCopyStaging(unittest.TestCase):   # tex_copy_staging (hle_nvn.c copy_ke
     def header_text(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return (Path(d, ID) / 'game.h').read_text()
@@ -148,7 +148,7 @@ class RenderCfg(unittest.TestCase):   # render_cfg + render_quality (hle_render.
     def header_text(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return (Path(d, ID) / 'game.h').read_text()
@@ -206,7 +206,7 @@ class WindowTable(unittest.TestCase):   # window_table (loader.c window_table_ap
     def macros(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'WINDOW_TABLE' in ln]
@@ -302,7 +302,7 @@ class RtPool(unittest.TestCase):   # rt_pool (loader.c rt_pool_apply, rt_pool.h)
     def macros(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'RT_POOL' in ln]
@@ -423,7 +423,7 @@ class FrameGen(unittest.TestCase):   # the fg_* rows (the motion-vector frame ge
     def text(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             out = Path(d, ID) / 'game.h'
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(out)], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             return r.returncode, (r.stderr + r.stdout).strip(), out.read_text() if out.exists() else ''
@@ -561,7 +561,7 @@ class PlaceCoalescePct(unittest.TestCase):   # place_coalesce_pct (vka_mem.c coa
         for rows, want in (('', '-1'), ('place_coalesce_pct\t0\n', '0'), ('place_coalesce_pct\t75\n', '75')):
             with tempfile.TemporaryDirectory() as d:
                 Path(d, ID).mkdir()
-                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
                 r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn('#define DM_GAME_PLACE_COALESCE_PCT ' + want + '\n', (Path(d, ID) / 'game.h').read_text())
@@ -578,7 +578,7 @@ class DlssInputRange(unittest.TestCase):   # dlss_input_range (hle_nvn.c, nvn_dl
         for rows, want in (('', None), ('dlss_input_range\t3\t1\n', ('3', '1')), ('dlss_input_range\t2\t2\n', ('2', '2')), ('dlss_input_range\t16\t1\n', ('16', '1'))):
             with tempfile.TemporaryDirectory() as d:
                 Path(d, ID).mkdir()
-                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
                 r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 h = (Path(d, ID) / 'game.h').read_text()
@@ -602,7 +602,7 @@ class PlacePartMb(unittest.TestCase):   # place_part_mb (vka_mem.c part_min, vka
                            ('place_part_mb\t32\nlow_ram_place_part_mb\t256\n', '32')):
             with tempfile.TemporaryDirectory() as d:
                 Path(d, ID).mkdir()
-                (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+                (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
                 r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 h = (Path(d, ID) / 'game.h').read_text()
@@ -652,7 +652,7 @@ class TurnipEnv(unittest.TestCase):   # turnip_env (vka_driver.c turnip_env): Me
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'TURNIP_ENV' in ln]
@@ -673,7 +673,7 @@ class VrsPasses(unittest.TestCase):   # vrs_passes (vka_draw.c vrs_pass): pass s
     def macro(self, rows):
         with tempfile.TemporaryDirectory() as d:
             Path(d, ID).mkdir()
-            (Path(d, ID) / 'game.tsv').write_text(TSV + rows)
+            (Path(d, ID) / 'game.tsv').write_text(TSV + rows, encoding='utf-8')
             r = subprocess.run([sys.executable, str(GAME), 'header', ID, str(Path(d, ID) / 'game.h')], env={**os.environ, 'DM_GAMES_DIR': d}, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             return [ln for ln in (Path(d, ID) / 'game.h').read_text().splitlines() if 'VRS_PASSES' in ln]
