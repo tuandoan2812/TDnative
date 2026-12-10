@@ -169,7 +169,7 @@ patch_paths = {}
 for path in PATCH_FILES: patch_paths.setdefault(os.path.realpath(path), path)   # repeated roots and symlinks name the same file, not competing build claims
 PATCH_FILES = list(patch_paths.values())
 def load_patches():
-    tables, where = {'CUTS': {}, 'OBS': {}, 'FRAME_STEP': {}, 'STUBS': {}, 'MATCH_CUTS': {}, 'MATCH_FRAME_STEP': {}, 'MATCH_STUBS': {}, 'SDK_MATCH_CUTS': {}, 'CAPABILITIES': {}, 'VARIANT_CUTS': {}}, {}
+    tables, where = {'CUTS': {}, 'OBS': {}, 'FRAME_STEP': {}, 'STUBS': {}, 'MATCH_CUTS': {}, 'MATCH_FRAME_STEP': {}, 'MATCH_STUBS': {}, 'SDK_MATCH_CUTS': {}, 'CAPABILITIES': {}, 'VARIANT_CUTS': {}, 'NATIVE_UE_MALLOC': {}}, {}
     for n, path in enumerate(PATCH_FILES):
         spec = importlib.util.spec_from_file_location(f'patches_{n}', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
         for kind, table in tables.items():
@@ -300,7 +300,11 @@ if '[RED] ' in unity_why: print(f'[RED] {NAME}: {unity_why}: the host cannot wri
 # Its constructor reserves 37 GB of address space for its pools. Its calls are cut, and observation gate OBS_UE_MALLOC goes on each (below), where x0 holds the object: the host gives
 # the object its own allocator's vtable there (dm/host/hle_uemalloc.c), whose place and slot layout the fixups table names (UE_MALLOC_VT, UE_MALLOC_SLOT)
 import ue_malloc
-UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why = ue_malloc.find_with_publication(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF, len(MOD.image) + bss)
+if TARGET in PATCHES['NATIVE_UE_MALLOC'].get(BUILD_ID, ()):
+    UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why = [], None, None, None, ''
+    print(f'{NAME}: using the original Unreal FMallocBinned3')
+else:
+    UE_CALLS, UE_VT, UE_SLOT, UE_PUBLISH, ue_why = ue_malloc.find_with_publication(bytes(IMG), TEXT_END, RO_OFF, DATA_OFF, len(MOD.image) + bss)
 for _c in UE_CALLS or ():
     cuts.append((_c, bytes(IMG[_c:_c + 4]).hex(), struct.pack('<I', NOP).hex(), f'{ue_why}: the constructor call → nop, gate OBS_UE_MALLOC on it (ue_malloc.py)'))
     struct.pack_into('<I', IMG, _c, NOP)

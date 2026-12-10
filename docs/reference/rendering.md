@@ -2186,3 +2186,10 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** Maxwell clamps in an order that gives the minimum precedence. Vulkan requires the two clamps to be ordered.
 - **Fix:** Set the host maximum to at least the minimum, and use the same effective range for feedback-loop mip pinning. Keep the guest-visible clamps as supplied.
 - **Found on:** [Super Mario Odyssey](../../dm/games/0100000000010000/README.md), the Luncheon Kingdom lava distortion samplers reported in [upstream nxnative](https://github.com/seedds/nxnative/commit/d1ef5d7b8).
+
+### Indirect dispatch with an empty compute shader
+
+- **Symptom:** Android Vulkan replay loses the GPU during an indirect compute dispatch.
+- **Cause:** A captured indirect argument contained workgroup counts above the reported Vulkan limits. The NVN2 kernel at that dispatch immediately exits. The source of the invalid argument is open. [Vulkan indirect dispatch limits](https://docs.vulkan.org/refpages/latest/refpages/source/VkDispatchIndirectCommand.html#_valid_usage)
+- **Fix:** When the only compiled module of a compute shader has one entry point and the entry block only returns, replay preserves the ordering barrier and omits the indirect dispatch. This avoids reading the unused arguments.
+- **Found on:** [Stellar Blade](../../dm/games/0400341027E14000/README.md#found-on-this-game). A later run lost the GPU near a different compute shader.
