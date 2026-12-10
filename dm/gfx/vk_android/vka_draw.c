@@ -1641,7 +1641,10 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 if (!v && !V.null_desc) { VRED_ONCE("an unbound image of shape %#x and no null descriptors: the draw is skipped", r[i].dim); g_skip_dev[VKS_FEATURE]++; return 0; }
             }
             if (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r[i].desc == VK_DESCRIPTOR_TYPE_SAMPLER) {
-                s = r[i].sid > 0 ? vka_samp_id_rec(r[i].sid) : r[i].sid == VKA_SID_POOL_ZERO ? vka_samp_pool_zero() : VK_NULL_HANDLE;
+                int integer = r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                            && (r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT));
+                s = r[i].sid > 0 ? vka_samp_id_rec(r[i].sid, integer)
+                  : r[i].sid == VKA_SID_POOL_ZERO && !integer ? vka_samp_pool_zero() : VK_NULL_HANDLE;
                 if (!s) s = vka_samp_default();
             }
             *ii = (VkDescriptorImageInfo){s, v, lay};
@@ -3753,6 +3756,13 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!resolve(d->cprog, 5, &sh[5], &bad)) SKIP("dispatch skipped: no shader library");
     if (bad) { g_skipped++; SKIP_COUNT(bad); return; }   // (a missing compute shader: logged once per key by vka_shader.c miss_compute; resolved again when the layer grows)
     if (!sh[5]) SKIP("dispatch with no compute shader bound: skipped");
+    if (dp->ind && sh[5]->empty_compute) {
+        static _Atomic int logged;
+        if (!atomic_exchange(&logged, 1)) VLOG("indirect dispatch of empty compute shader %016llx elided", (unsigned long long)sh[5]->key);
+        vka_barrier(g_cb);
+        g_dispatches++;
+        return;
+    }
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(sh[5]->key)) {
         if (vka_nan_on()) vka_tex_watch_dispatch(sh[5]->key);
         vka_barrier(g_cb);
