@@ -563,9 +563,10 @@ static void hitch_log(const hitch_t *h) {
             q += (size_t)snprintf(w + q, n - q, "]"); }
         for (int k = 0, g = 0; k < h->npc && g < 8 && q < n - 80; k++) {
             uint64_t a = h->pc[k]; module_t *m = module_of((void *)a); Dl_info di;
+            uint64_t address = k && !m ? dm_return_address(a) : a;
             if (m) { q += (size_t)snprintf(w + q, n - q, " %s+%#llx", m->name, (unsigned long long)(a - (uint64_t)m->base)); g++; }
             else if (k > 5) continue;
-            else if (dladdr((void *)a, &di) && di.dli_sname) q += (size_t)snprintf(w + q, n - q, " %s", di.dli_sname);
+            else if (dladdr((void *)(k && address ? address - 1 : address), &di) && di.dli_sname) q += (size_t)snprintf(w + q, n - q, " %s", di.dli_sname);
             else q += (size_t)snprintf(w + q, n - q, " %#llx", (unsigned long long)a);
         }
     }
@@ -880,13 +881,17 @@ void svc_thread_dump(void) {
                     uint64_t fp = st.fp, pc = st.pc;
                     for (int k = 0; k < 12 && p < (int)sizeof line - 80; k++) {
                         Dl_info di; module_t *m = module_of((void *)pc);
-#if defined(__ANDROID__)
-                        if (!m && pc >> 39) pc &= (1ull << 39) - 1;   // a return address signed by pointer authentication: its high bits are the code, not the address (39-bit user addresses)
-#endif
+                        uint64_t address = k && !m ? dm_return_address(pc) : pc;
+                        uint64_t lookup = k && address ? address - 1 : address;
+                        int have = !m && dladdr((void *)lookup, &di);
                         if (m) p += snprintf(line + p, sizeof line - p, " %s+%#llx", m->name, pc - (uint64_t)m->base);
-                        else if (dladdr((void *)pc, &di) && di.dli_sname && strcmp(di.dli_sname, "<redacted>")) p += snprintf(line + p, sizeof line - p, " %s+%#lx", di.dli_sname, (unsigned long)(pc - (uint64_t)di.dli_saddr));   // iOS's "<redacted>" is no symbol
-                        else if (dladdr((void *)pc, &di) && di.dli_fname && di.dli_fbase) { const char *b = strrchr(di.dli_fname, '/'); p += snprintf(line + p, sizeof line - p, " %s+%#lx(%#llx)", b ? b + 1 : di.dli_fname, (unsigned long)(pc - (uint64_t)di.dli_fbase), (unsigned long long)pc); }   // a stripped library: its offset, for addr2line on the unstripped one, and the raw PC
-                        else p += snprintf(line + p, sizeof line - p, " %#llx", pc);
+                        else if (have && di.dli_sname && strcmp(di.dli_sname, "<redacted>"))
+                            p += snprintf(line + p, sizeof line - p, " %s+%#lx", di.dli_sname, (unsigned long)(address - (uint64_t)di.dli_saddr));
+                        else if (have && di.dli_fname && di.dli_fbase) {
+                            const char *b = strrchr(di.dli_fname, '/');
+                            p += snprintf(line + p, sizeof line - p, " %s+%#lx(%#llx)", b ? b + 1 : di.dli_fname,
+                                          (unsigned long)(address - (uint64_t)di.dli_fbase), (unsigned long long)pc);
+                        } else p += snprintf(line + p, sizeof line - p, " %#llx", pc);
                         uint64_t fr[2];
                         if (!fp || plat_mem_read(fp, fr, 16) || fr[0] <= fp) break;
                         fp = fr[0]; pc = fr[1];

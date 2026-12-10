@@ -15,6 +15,7 @@
 #include "../nvn/nvn_dirty.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2915,16 +2916,16 @@ void mtl_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
         pthread_mutex_unlock(&g_tmu);
         return;
     }
-    if (im->gpu_owned || img_pool_dead(im)) {
+    if (img_pool_dead(im)) {
         pthread_mutex_unlock(&g_tmu);
         return;
     }
-    // A texture the game updates through WriteTexels gets its content from those writes (the region copies below, or a whole re-upload): it stops following its pages. Tracking
-    // it write-protected the pool memory around it, which is shared with command memory, and a large atlas faulted tens of thousands of times (Splatoon Raiders: 57,000 faults,
-    // texture prepare 65-79 ms; untracked 5,900 and 1 ms). Its protected pages fault once each and are not protected again. A game that also fills the texture with plain CPU
-    // stores is not followed from here on: if one exists, this is where it shows (the texture stays as WriteTexels left it)
-    if (im->track || im->mode == ST_TRACK) { im->track = 0; im->mode = ST_FILL; }
-    im->wt = 1;
+    // Explicit WriteTexels updates the named region even when earlier GPU draws filled
+    // this image. Keep the other GPU-written texels and avoid a whole-storage re-upload.
+    if (!im->gpu_owned) {
+        if (im->track || im->mode == ST_TRACK) { im->track = 0; im->mode = ST_FILL; }
+        im->wt = 1;
+    }
     const vka_fmt *f = &im->f;
     int nz = r->depth ? r->depth : 1;
     // The raw guest bytes are only the image's texels when no conversion lies between them (depth/stencil, video, a mapped format: the whole-image upload handles those),
@@ -2934,7 +2935,8 @@ void mtl_tex_write_region(const tex_t *t, unsigned level, unsigned layer0, const
     if (f->kind >= 3 || im->m.z || im->is_video || im->base || level >= im->levels || layer0 + (unsigned)r->zoffset + (unsigned)nz > im->layers ||
         r->xoffset < 0 || r->yoffset < 0 || r->width <= 0 || r->height <= 0 ||
         (uint64_t)r->xoffset + (uint64_t)r->width > lw || (uint64_t)r->yoffset + (uint64_t)r->height > lh) {
-        redo_add_locked(im);
+        if (im->gpu_owned) VRED_ONCE("WriteTexels: this GPU-written image cannot accept a region copy");
+        else redo_add_locked(im);
         pthread_mutex_unlock(&g_tmu);
         return;
     }
@@ -3222,10 +3224,16 @@ static VkSamplerAddressMode wrap(int w) {
     default: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     }
 }
+// Maxwell clamps with max(minLod, min(maxLod, lod)). Vulkan requires an ordered range.
+static void sampler_lod(const samp_par *p, float *lo, float *hi) {
+    *lo = isnan(p->lod_min) ? 0.0f : p->lod_min;
+    *hi = p->lod_max > *lo ? p->lod_max : *lo;
+}
 static VkSampler sampler_of(const samp_par *p) {
     for (int i = 0; i < g_nsamp; i++) if (!memcmp(&g_samp[i].p, p, sizeof *p)) return g_samp[i].s;
     if (g_nsamp >= (int)g_nsamp_slots) { VRED_ONCE("more than %u distinct samplers", g_nsamp_slots); return VK_NULL_HANDLE; }
     int mip = p->minf >= NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST;
+    float lod_min, lod_max; sampler_lod(p, &lod_min, &lod_max);
     float aniso = p->aniso > 1 ? (p->aniso < V.props.limits.maxSamplerAnisotropy ? p->aniso : V.props.limits.maxSamplerAnisotropy) : 1;
     float bias = p->lod_bias, bl = V.props.limits.maxSamplerLodBias; if (bias > bl) bias = bl; if (bias < -bl) bias = -bl;
     int white = p->border[0] > 0.5f && p->border[3] > 0.5f, opaque = p->border[3] > 0.5f;
@@ -3236,7 +3244,7 @@ static VkSampler sampler_of(const samp_par *p) {
         .addressModeU = wrap(p->ws), .addressModeV = wrap(p->wt), .addressModeW = wrap(p->wr), .mipLodBias = bias,
         .anisotropyEnable = aniso > 1, .maxAnisotropy = aniso, .compareEnable = p->cmp_mode == NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE,
         .compareOp = p->cmp_func >= 1 && p->cmp_func <= 8 ? (VkCompareOp)(p->cmp_func - 1) : VK_COMPARE_OP_NEVER,
-        .minLod = p->lod_min, .maxLod = mip ? p->lod_max : (p->lod_min < 0.25f ? 0.25f : p->lod_min),
+        .minLod = lod_min, .maxLod = mip ? lod_max : (lod_min < 0.25f ? 0.25f : lod_min),
         .borderColor = white ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : opaque ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK};
     // Reduction: a filtered sample takes the min or max of the texels it covers instead of their weighted average (NVN 1 min, 2 max: Vulkan's own numbers).
     // samplerFilterMinmax guarantees it for the depth formats and R32_SFLOAT among others (Vulkan 1.2, "Required Format Support"), the formats depth pyramids use
@@ -3267,8 +3275,9 @@ void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nf
 // The level a sampler lets a draw read, counted from the view's base, or -1: with a mip filter, a minimum and maximum LOD that are the same whole number pin every fetch to
 // that level, whatever LOD the shader asks for (bias and anisotropy too: Vulkan clamps after them)
 static int fb_samp_pin(const samp_par *p) {
-    if (p->minf < NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST || p->lod_min != p->lod_max || !(p->lod_min >= 0.0f && p->lod_min <= 15.0f) || p->lod_min != (float)(int)p->lod_min) return -1;
-    return (int)p->lod_min;
+    float lo, hi; sampler_lod(p, &lo, &hi);
+    if (p->minf < NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST || lo != hi || !(lo >= 0.0f && lo <= 15.0f) || lo != (float)(int)lo) return -1;
+    return (int)lo;
 }
 // The levels *l0, *nl (image levels) of a sampled view of a pass's own target, against its attached level att. pin: fb_samp_pin of the draw's sampler, or -1.
 // A pinned level other than att (a view's last one when pin is past it, where the sampler's clamp ends): that level alone, on either side of att. Otherwise, a view
@@ -3935,10 +3944,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
     g_nredo = 0;
     int any_rw = 0;
     if (n_up && g_nreg_writes) vka_barrier(cb);   // the whole-image uploads above before the region copies below, which may write the same texels
-    for (int i = 0; i < g_nreg_writes; i++) {
+    int completed = 0;
+    for (; completed < g_nreg_writes; completed++) {
+        int i = completed;
         tex_region_write_t *w = &g_reg_writes[i];
         vka_img *im = w->im;
-        if (!im->gpu_owned && !img_pool_dead(im)) {
+        if (!img_pool_dead(im)) {
             vka_span s;
             if (vka_scratch(w->size, copy_scratch_align(&im->f), &s)) {
                 for (int j = 0; j < i; j++) if (reg_write_overlap(&g_reg_writes[j], w)) { vka_barrier(cb); break; }
@@ -3964,12 +3975,19 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
                 static int n_rw_log;
                 if (n_rw_log++ < 16) VLOG("region write serial %llu: %ux%u at [%d,%d] level %u layer %u (%zu bytes copied to image)",
                                          (unsigned long long)im->serial, w->w, w->h, w->x, w->y, w->level, w->layer, w->size);
-            } else redo_add_locked(im);   // no staging: the storage holds the write, read it again at the next prepare
+            } else {
+                // Keep the remaining region copies in order so overlapping writes reach the
+                // image in the order the game issued them when staging space becomes available.
+                VRED_ONCE("WriteTexels: no staging memory for a region copy, keeping pending writes");
+                break;
+            }
         }
         free(w->data);
         unref_locked(im);
     }
-    g_nreg_writes = 0;
+    g_nreg_writes -= completed;
+    if (completed && g_nreg_writes)
+        memmove(g_reg_writes, g_reg_writes + completed, (size_t)g_nreg_writes * sizeof *g_reg_writes);
     if (any_rw) vka_barrier(cb);
     // GPU writes whose submission is done: the images over them that did not get their bytes are uploaded again (see gw_t above)
     gml_poll();

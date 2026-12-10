@@ -369,6 +369,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - Cloud sync can upload a mixed account and device save or replace a bundle it cannot verify. → [Publish a consistent committed save snapshot](../reference/services.md#publish-a-consistent-committed-save-snapshot)
 - a failed write of `<DM_SAVE>.sync.tmp` leaks its stream, and the diagnostic can report a cleanup error instead of the write error. → [Save-sync metadata errors close the temporary file](../reference/services.md#save-sync-metadata-errors-close-the-temporary-file)
 - DLC the player owns is not unlocked. → [Add-on content from `DM_AOC_DIR`](../reference/services.md#add-on-content-from-dm_aoc_dir)
+- a loose-file mod for an add-on content (DLC) changes nothing when placed in `DM_ROMFS_OVERLAY`: the game reads that file from a mount created by `nn::fs::MountAddOnContent`, which had no overlay layer. → [Mod folders for add-on content](../reference/services.md#mod-folders-for-add-on-content)
 - some owned DLC is missing, and `aoc: reporting` stops at 64 add-on contents. → [Owned add-on content lists beyond 64 entries](../reference/services.md#owned-add-on-content-lists-beyond-64-entries)
 - SIGSEGV in `crypto::detail::CbcModeAes128Helper::DecryptBlocks` with a null destination (`main+0x8737e8`, right after `aoc:` is mounted). → [Add-on content mount cache sized as RomFS working memory](../reference/services.md#add-on-content-mount-cache-sized-as-romfs-working-memory)
 - SIGBUS in `__vfprintf` under `aoc_load`, from `h_aoc_Count` (a store to `0x…67ff0`, right below a page of the guest thread's stack). → [Add-on content queries on a small guest stack](../reference/services.md#add-on-content-queries-on-a-small-guest-stack)
@@ -547,6 +548,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - Cross-version local-wireless scans can miss a partner game. → [Paired games cannot discover a shared local-wireless session](../reference/services.md#paired-games-cannot-discover-a-shared-local-wireless-session)
 - an LDN guest can advertise or scan for the sentinel `-1`, or public Scan can miss a room when its BSSID filter bit is set. → [Local wireless public Scan uses the automatic communication ID](../reference/services.md#local-wireless-public-scan-uses-the-automatic-communication-id)
 - an outdated Switch 2 upgrade add-on can bring up an error without its Horizon code, and application errors can omit the publisher's error category in the Android log. → [Upgrade and application error codes in the Android log](../reference/services.md#upgrade-and-application-error-codes-in-the-android-log)
+- Daily-event games can see a user clock change after a host restart or reboot. → [A host reboot changes the user clock context](../reference/services.md#a-host-reboot-changes-the-user-clock-context)
 
 ## Movies
 
@@ -871,6 +873,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - `[RED] texture bound to an image slot lacks the shader-write usage`, and compute image writes go to a dummy texture. → [Image bindings supply shader-write intent](../reference/nvn-objects.md#image-bindings-supply-shader-write-intent)
 - memory ballooning (e.g. 18,930 MiB on Mac or out-of-memory crash on devices) during 3D scenes when processing bindless texture pool updates. → [A bindless pool churns finalized textures within a submission](../reference/nvn-objects.md#a-bindless-pool-churns-finalized-textures-within-a-submission)
 - an indexed triangle list containing restart markers can connect vertices across the end of one primitive run and the beginning of the next on Android Vulkan. → [A direct triangle list contains restart markers](../reference/nvn-objects.md#a-direct-triangle-list-contains-restart-markers)
+- An invalid registration or a pool without a host range can reuse another pool's descriptors. → [A refused descriptor pool overwrites another pool](../reference/nvn-objects.md#a-refused-descriptor-pool-overwrites-another-pool)
 
 ## Rendering
 
@@ -1131,6 +1134,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - (Android, Turnip) pond water appears black while the surrounding terrain, floating plants and reflections still draw. → [Precision of fragment depth used by an equal-depth lighting pass](../reference/rendering.md#precision-of-fragment-depth-used-by-an-equal-depth-lighting-pass)
 - handheld output shows scrambled tiles after an NVN downsample. → [Multisample resolve into a smaller Vulkan image](../reference/rendering.md#multisample-resolve-into-a-smaller-vulkan-image)
 - A render pass, standalone clear or inline uniform update can cause the Vulkan queue to wait on unrelated work. → [Full barriers around replay writes on Android](../reference/rendering.md#full-barriers-around-replay-writes-on-android)
+- A mipmapped sampler with a higher minimum than maximum can sample the wrong mip or be refused by Vulkan. → [Inverted sampler LOD range selects the wrong mip](../reference/rendering.md#inverted-sampler-lod-range-selects-the-wrong-mip)
 
 ## Shaders
 

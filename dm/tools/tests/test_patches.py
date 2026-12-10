@@ -146,7 +146,15 @@ class Registry(unittest.TestCase):
                         for found in rule['reviewed']:
                             sites, _, in_others, _ = docs_patches.frame_step_sites(rule['stub'], base=0x100000, others=rule.get('others', ()), found=found)
                             self.assertTrue(sites or any(in_others.values()), f'{p}: {rule["name"]} writes no site')
-                            self.assertTrue(all(0x100000 <= off < 0x100000 + 0x100000 for off, _ in sites), f'{p}: {rule["name"]} writes outside its function')
+                            # The measured actor clocks and fades were located and verified with the frame-step reader.
+                            external = found.get('variable', ()) if isinstance(found, dict) else ()
+                            external = set(external[:4] + external[5:]) if external else set()
+                            self.assertTrue(all(0x100000 <= off < 0x200000 or off - 0x100000 in external
+                                                for off, _ in sites), f'{p}: {rule["name"]} has an unrecognized external site')
+                            moved, _, moved_others, _ = docs_patches.frame_step_sites(
+                                rule['stub'], base=0x101000, others=rule.get('others', ()), found=found)
+                            self.assertEqual(moved, [(off + 0x1000, why) for off, why in sites])
+                            self.assertEqual(moved_others, in_others)
                             for label, got in in_others.items():
                                 self.assertTrue(all(0 <= off < docs_patches.OTHER_STEP for off, _ in got), f'{p}: {label} writes outside its function')
                         continue

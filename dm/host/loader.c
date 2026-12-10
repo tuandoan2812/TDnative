@@ -10,6 +10,7 @@
 #if PLAT_ANDROID
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
+#include "plat/module_bss.h"
 #endif
 #include "hle.h"
 
@@ -411,6 +412,7 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "RO_OFF")) m->ro_off = v;
         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
+        else if (!strcmp(key, "FRAME_STEP_VARIABLE")) m->fstep_variable = v == 1;
         else if (!strcmp(key, "OOT_PATCHES")) m->oot_patches = v == 1;
         else if (!strcmp(key, "UE_MALLOC_VT")) m->ue_malloc_vt = v;
         else if (!strcmp(key, "UE_MALLOC_SLOT")) m->ue_malloc_slot = (unsigned)v;
@@ -423,6 +425,8 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "UE_FIXED_RATE_PTR")) m->ue_fixed_ptr = v;
         else if (!strcmp(key, "UE_FIXED_RATE_FIELD")) m->ue_fixed_field = (uint32_t)v;
         else if (!strcmp(key, "UE_FIXED_RATE_FLAG")) m->ue_fixed_flag = (uint32_t)v;
+        else if (!strcmp(key, "UNITY_NVN_COUNT")) m->unity_nvn_count = (uint32_t)v;
+        else if (!strcmp(key, "UNITY_NVN_PERIOD")) m->unity_nvn_period = (uint32_t)v;
         else if (!strcmp(key, "UNITY_TARGET_FPS")) m->unity_target_fps = v;
         else if (!strcmp(key, "UNITY_QS_PTR")) m->unity_qs_ptr = v;
         else if (!strcmp(key, "UNITY_QS_IDX")) m->unity_qs_idx = (uint32_t)v;
@@ -467,14 +471,18 @@ static void read_layout(module_t *m, const char *dir) {
 // target, 0 = the game's own interval logic. The profile's fps_target, overridden by DM_FPS_TARGET (0, 30 or 60); the graphics layer decides the steps and paces presents
 // (hle_nvn.c fstep_tick)
 uint8_t *dm_fps_state;
+int dm_fps_variable;
+static int fps_state_variable;
 int dm_fps_step_max;   // the largest step the stubs give the game (STEP_MAX in its fixups table; 0 = FSTEP_MAX): the frame step holds frames and pays back within it (hle_nvn.c)
 static const char *g_fps_mod;   // the module holding the state page (for the log)
 static unsigned g_oot_patches;
 static void install_fps_state(module_t *m) {
-    size_t used = m->oot_patches ? 0x48 : 0x40;
-    if (m->fps_state_off + used > m->size || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
+    size_t used = m->fstep_variable ? 0x33c : m->oot_patches ? 0x48 : 0x40;
+    if (m->fstep_variable && (m->fps_state_off & 7)) die("%s: unaligned elapsed frame state", m->name);
+    if (m->fps_state_off > m->size || used > m->size - m->fps_state_off || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
     dm_fps_state = m->base + m->fps_state_off; g_fps_mod = m->name; dm_fps_step_max = (int)m->step_max;
     g_oot_patches = m->oot_patches;
+    fps_state_variable = m->fstep_variable;
 }
 
 static void oot_patches_apply(void) {
@@ -501,6 +509,9 @@ void dm_fps_state_apply(void) {
     if (!dm_fps_state) return;
     const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
+    const char *elapsed = getenv("DM_VARIABLE_STEP");
+    dm_fps_variable = fps_state_variable && elapsed && !strcmp(elapsed, "1");
+    if (fps_state_variable) memset(dm_fps_state + 0x300, 0, 0x33c - 0x300);
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);
     // Render scale of the 3D views (the stubs at Tears of the Kingdom's main+0xd5cc0, Breath of the Wild's main+0x1266880): 1.0 keeps the game's own size and dynamic resolution;
     // another factor fixes the size at that fraction (DM_RENDER_SCALE, 0.5 to 1.0). Independent of the frame step: written at target 0 too
@@ -1473,7 +1484,20 @@ static void map_image(module_t *m, const char *dir) {
         if (a == MAP_FAILED) die("%s mmap %#llx", m->name, (unsigned long long)(pre + m->size));
         m->base = a + pre;
         memcpy(m->base, raw, fl); memcpy(a, raw + fl, sz - bl - fl); if (bl) memcpy(m->base + m->back_off, raw + sz - bl, bl);
-        free(raw); install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
+        free(raw);
+#if PLAT_ANDROID
+        if (!m->nro && m->key_page_off > fl) {
+            const char *enabled = getenv("DM_GUEST_FILE");
+            size_t bytes = m->key_page_off - fl;
+            if (enabled && !strcmp(enabled, "1") && bytes >= (256u << 20)) {
+                if (dm_module_bss_file(getenv("TMPDIR"), m->base + fl, bytes))
+                    LOG("[mem] %s: %zu MiB of module BSS file-backed", m->name, bytes >> 20);
+                else
+                    LOG("[mem] %s: module BSS remains anonymous (%s)", m->name, strerror(errno));
+            }
+        }
+#endif
+        install_key_page(m); window_apply(m); window_table_apply(m); docked_sr_apply(m); render_factor_apply(m); shape_apply(m); fiber_pac_apply(m); pac_patch_text(m); rt_pool_apply(m);
 #if PLAT_ANDROID
         dm_bcat_prepare_local_gifts(m);
 #endif

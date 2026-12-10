@@ -7,9 +7,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** A pack folder made by scripts/pack_android.py (its pack.tsv) and what it says about a game folder. */
 final class Pack {
@@ -32,6 +34,7 @@ final class Pack {
     final int program;
     final String application;
     final Map<Integer, String> romfsProgram = new LinkedHashMap<>();
+    private final Set<Integer> programPacks = new LinkedHashSet<>();   // child indices published by this pack
 
     private Pack(File dir, Map<String, List<String>> rows) throws IOException {
         this.dir = dir;
@@ -70,6 +73,19 @@ final class Pack {
             String[] c = v.split("\t", 2);
             if (c.length == 2) romfsProgram.put(Integer.parseInt(c[0]), c[1]);
         }
+        for (String v : rows.getOrDefault("program_pack", List.of())) {
+            String[] c = v.split("\t", 2);
+            if (c.length != 2 || !c[0].matches("[1-9][0-9]{0,2}")) continue;
+            int index = Integer.parseInt(c[0]);
+            if (index <= 255 && c[1].equals("p" + index)) programPacks.add(index);
+        }
+    }
+
+    Set<Integer> siblingPrograms(int active) {
+        Set<Integer> siblings = new LinkedHashSet<>(programPacks);
+        siblings.remove(active);
+        if (active > 0) siblings.add(0);
+        return siblings;
     }
 
     /** The pack's UI overlay folder for this start (its ui_shape row), when the env passes a picture shape other than 16:9 (DM_VK_PICTURE_ASPECT) and the folder is there; else null */
@@ -94,7 +110,6 @@ final class Pack {
      */
     Map<Integer, String> romfsProgramPaths(File game) {
         Map<Integer, String> out = new LinkedHashMap<>();
-        if (program == 0) return out;
         if (Nx.isNx(game.getName())) {   // an .nx: each row's package and path (game.nx:update/<v>/romfs) on the game's own file or the one beside it that holds it, when it is there
             for (Map.Entry<Integer, String> e : romfsProgram.entrySet()) {
                 String s = nxRomfs(game, e.getValue());

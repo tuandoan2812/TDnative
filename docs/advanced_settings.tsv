@@ -171,6 +171,7 @@ DM_GPU_CAPTURE_KEEP	developer	Diagnostics			text			both
 DM_GRAPHICS_SCALE	developer	Game			text			both							
 DM_GRAPHICS_SIZE	developer	Game			text			both							
 DM_GUEST_BASE	developer	Diagnostics			text			both							
+DM_GUEST_FILE	developer	Memory			text			both							
 DM_GUEST_SPAWN_TEST	developer	Diagnostics			text			both							
 DM_HID_LOG	developer	Diagnostics			text			both							
 DM_HID_MAP	internal	Input			text			both						Mac or iOS only	
@@ -571,6 +572,7 @@ DM_UE_TEXTURE_POOL	internal	Memory			text			both						Mac or iOS only
 DM_UE_TRANSLUCENT_VOLUME_OFF	developer	Game			text			both							
 DM_USER	developer	Game			text			both							
 DM_USERS	developer	Game			text			both							
+DM_VARIABLE_STEP	developer	Performance			text			both							
 DM_VK_ADDR_NOPLACE	developer	Memory			text			both							
 DM_VK_ADPF	developer	Graphics			text			both							
 DM_VK_ADPF_GPU	developer	Graphics			text			both							
@@ -876,6 +878,7 @@ DM_VK_SHLIB_ALL	internal	Diagnostics			text			both						test harness
 DM_VK_SHLIB_CHECK	developer	Diagnostics			text			both							
 DM_VK_SHPOOL_LOG	developer	Diagnostics			text			both							
 DM_VK_SHUFFLE_LDS	developer	Graphics			text		1 (shuffles through workgroup memory) with Turnip, 0 with other drivers	both							
+DM_VK_SIBLING_SHLIB_<n>	internal	Diagnostics			text			both						numbered family	
 DM_VK_SKIP_FS	developer	Graphics			text			both							
 DM_VK_SKIP_NDVE	developer	Diagnostics			text			both							
 DM_VK_SKIP_WARN	advanced	Diagnostics	Skipped-work notice	the notice "Part of the picture is not drawn" appears and you want it off (0) or only for larger gaps	number	0..100 %|0,5,10,25	5 %	both							
@@ -956,6 +959,7 @@ DM_VK_ZSHARE	developer	Graphics			text			both
 DM_VK_ZSHARE_MAX_MB	developer	Graphics			text		No limit with Turnip, 32 MiB with other drivers	both							
 DM_VK_ZSHARE_MB	developer	Graphics			text			both							
 DM_VK_ZS_SPLIT	developer	Graphics			text			both							
+DM_VRR	developer	Performance			text			both							
 DM_VSYNC_HZ	developer	Game			text			both							
 DM_WATCH	developer	Diagnostics			text			both							
 DM_WATCH_SAMPLE	internal	Diagnostics			text			both						Mac or iOS only	

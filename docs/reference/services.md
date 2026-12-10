@@ -420,6 +420,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** the host reports add-on content from `DM_AOC_DIR`, one numbered folder per DLC index (title ID − base − 0x1000) holding that DLC's RomFS. `build_ipa_from_nsp.py` packs the dump's DLC (`dlc/<DLC title ID>/<n>/romfs`) into one image per index, `build_ipa.sh` copies them to `<App>/aoc/`, and the app sets `DM_AOC_DIR`. `aoc::CountAddOnContent` / `ListAddOnContent` report those indices (`hle_misc.c`), and `fs::MountAddOnContent` mounts the folder read-only (`hle_fs.c`). D2R keeps its fixed `{1}` without `DM_AOC_DIR`; `DM_AOC_OWNED=0` reports none.
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md): its two DLC packages each hold one empty marker file (`e0`, `h0`), and the content is already in update 2.0.0. `DLCManager.RefreshHasList` marks a content owned when its mount succeeded (probe `main+0x29f3c88`).
 
+### Mod folders for add-on content
+
+- **Symptom:** a loose-file mod for an add-on content (DLC) changes nothing when placed in `DM_ROMFS_OVERLAY`: the game reads that file from a mount created by `nn::fs::MountAddOnContent`, which had no overlay layer.
+- **Cause:** `DM_ROMFS_OVERLAY` attaches only to `MountRom`, while `MountAddOnContent` mounted `DM_AOC_DIR/<index>` (folder or `.img`) with an empty overlay list.
+- **Fix:** `MountAddOnContent` reads `DM_AOC_OVERLAY_<index>=<dir>[:<dir>…]` and passes it into `mount_impl` under the mount and path locks. A remount refreshes the overlay on a reused slot. `OpenFile`, `GetEntryType`, and merged `OpenDirectory` listings search overlay folders in order before the add-on's own folder or `.img`. `DM_ROMFS_OVERLAY` applies to the running program's RomFS.
+- **Check:** `t_fs` covers `MountAddOnContent` with `DM_AOC_OVERLAY_<n>` on both `.img` and folder add-on mounts: multi-folder precedence, overlay-only files, merged directory listings, isolation between indices, and `Unmount` + remount with changed or cleared overlay.
+- **Found on:** PR [#3153](https://github.com/seedds/nxnative/pull/3153) (split from ARH1 archive virtualization).
+
 ### Owned add-on content lists beyond 64 entries
 
 - **Symptom:** some owned DLC is missing, and `aoc: reporting` stops at 64 add-on contents.
@@ -1763,3 +1771,10 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** the error HLE had no upgrade-version overload, and its application error handler logged only the name of the SDK call.
 - **Fix:** register the upgrade-specific applet hook for 2162-0102. For valid version-2 application error arguments, read the code number and combine it with the printable category declared in the active control NACP. Otherwise log the number by itself when the argument layout is known.
 - **Found on:** [Super Mario Bros. Wonder: Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) for the upgrade error upstream. A synthetic formatter fixture checks the category boundaries.
+
+### A host reboot changes the user clock context
+
+- **Symptom:** Daily-event games can see a user clock change after a host restart or reboot.
+- **Cause:** The steady clock used boot-relative uptime with a source ID that remained fixed.
+- **Fix:** Anchor the steady clock on its first use in each process to UTC seconds since 2000, then advance it with elapsed time that includes device suspend. The new source ID makes preexisting snapshots fall back to their network timestamps. The fixed-time mode keeps its previous clock basis.
+- **Found on:** Upstream nxnative's [Tomodachi Life report](https://github.com/seedds/nxnative/commit/89db2fb59).

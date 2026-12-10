@@ -6,6 +6,7 @@
 // thread), not at nvnProgramSetShaders
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_tess.h"
 #include "vka_memu_spv.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/dmsh_chain.h"
@@ -23,6 +24,8 @@
 #include <time.h>
 
 static vka_shlib g_mod_lib;
+static vka_shlib g_sibling_lib[256];
+static unsigned g_sibling_count;
 static vka_shlib g_lib; static int g_lib_state;   // 0 not tried, 1 loaded, -1 none
 static int g_lib_empty; static dmsh_vk_header g_lib_empty_h;   // no library in the pack: an empty one played, every shader from the run-time layer (lib_load)
 static const char *layer_root(void); static void layer_map(const char *root);
@@ -141,6 +144,36 @@ static const dmsh_vk_entry *mod_find(uint64_t key) {
     return g_mod_lib.h ? vka_shlib_find(&g_mod_lib, key) : NULL;
 }
 
+static void sibling_lib_load(void) {
+    for (unsigned i = 0; i < 256; ++i) {
+        char env[48], err[256] = "", title[17];
+        snprintf(env, sizeof env, "DM_VK_SIBLING_SHLIB_%u", i);
+        const char *entry = getenv(env);
+        if (!entry || strlen(entry) < 18 || entry[16] != '\t') continue;
+        memcpy(title, entry, 16); title[16] = 0;
+        char *end;
+        uint64_t id = strtoull(title, &end, 16);
+        if (end != title + 16 || (id & 0xff) != i || id == DM_GAME_PROGRAM_ID ||
+            (id & UINT64_C(0x00ffffffffffff00)) != (DM_GAME_PROGRAM_ID & UINT64_C(0x00ffffffffffff00))) continue;
+        vka_shlib *lib = &g_sibling_lib[g_sibling_count];
+        if (!vka_shlib_open(lib, entry + 17, DMSH_CHAIN, DMSH_VK_CHAIN, title, DMSH_VK_ABI, err, sizeof err)) {
+            VRED("program %u shader library refused: %s", i, err);
+            continue;
+        }
+        if (lib->differs != g_lib.differs || lib->h->subgroup_size != g_lib.h->subgroup_size ||
+            lib->h->ssbo_align != g_lib.h->ssbo_align) {
+            vka_shlib_close(lib);
+            VRED("program %u shader library refused: incompatible translator options", i);
+        } else ++g_sibling_count;
+    }
+}
+
+static const vka_shlib *sibling_find(uint64_t key) {
+    for (unsigned i = 0; i < g_sibling_count; ++i)
+        if (vka_shlib_find(&g_sibling_lib[i], key)) return &g_sibling_lib[i];
+    return NULL;
+}
+
 static int lib_load(void) {
     if (g_lib_state) return g_lib_state > 0;
     g_lib_state = -1;
@@ -209,6 +242,7 @@ static int lib_load(void) {
     VLOG("shader library %s: %u shaders, %u modules, %.1f MB (chain %s, Vulkan chain %s, inputs %s; %u-lane subgroups, storage buffers at %u)", g_lib_empty ? "(none: empty, the shader layer only)" : path,
          g_lib.h->entry_count, g_lib.h->mod_count, g_lib.size / 1e6, DMSH_CHAIN, DMSH_VK_CHAIN, inputs, sg, sa ? sa : 1);
     mod_lib_load();
+    sibling_lib_load();
     g_lib_state = 1;
     if (g_lib_empty) layer_map(layer_root());   // an earlier run's layer at once, not at the first present's poll (the prewarm threads take their shaders from it: vka_shader_by_key)
     const char *ck = getenv("DM_VK_SHLIB_CHECK");
@@ -234,6 +268,8 @@ uint64_t vka_shader_lib_id(void) {
     if (lib_load()) {
         h = fnv(g_lib.h, sizeof *g_lib.h, 1469598103934665603ull);
         if (g_mod_lib.h) h = fnv(g_mod_lib.h, sizeof *g_mod_lib.h, h);
+        for (unsigned i = 0; i < g_sibling_count; ++i)
+            h = fnv(g_sibling_lib[i].h, sizeof *g_sibling_lib[i].h, h);
         vka_lyh *LH = g_lib_empty ? vka_ly_get(&g_ly) : NULL;
         if (LH) { const vka_shlib *LY = LH->obj; h = fnv("layer", 5, h); h = fnv(LY->h, sizeof *LY->h, h); }
         vka_ly_put(&g_ly, LH);
@@ -794,6 +830,56 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
 // integer texture views bound there (an R16G16_UINT, R32_UINT or RGBA8_UINT view: the hardware hands the shader their integer bits, and a float view of the same size,
 // class_twin, converts them). Made on top of what the pipeline would use: the library variant, the vertex input or pixel output retype, the folded specialization constants.
 // Made once per key; VK_NULL_HANDLE when it cannot be made (logged once per shader): the caller keeps the module without it
+// Vulkan takes the merged NVN2 tessellator modes from the evaluation module.
+uint16_t vka_program_tess_decl(const prog_t *p, unsigned stage) {
+    if (!p) return 0;
+    const uint8_t *ctl = nvn_prog_ctl(p, stage);
+    return ctl ? vka_tess_decl(ctl) : nvn_prog_replay_tess(p, stage);
+}
+static int tess_words(uint32_t **words, size_t *bytes, unsigned mode) {
+    size_t count = *bytes / sizeof(uint32_t), end_modes = 0, point = 0;
+    uint32_t *w = *words, entry = 0;
+    if (!mode || !vka_tess_mode_valid(mode) || count < 5 || *bytes % sizeof *w) return 0;
+    unsigned primitive = 0, spacing = 0, order = 0;
+    for (size_t i = 5; i < count;) {
+        unsigned n = w[i] >> 16, op = w[i] & 0xffff;
+        if (!n || n > count - i) return 0;
+        if (op == 15 && n >= 4 && w[i + 1] == 2) entry = w[i + 2];   // OpEntryPoint TessellationEvaluation
+        if (op == 16 && n >= 3 && w[i + 1] == entry && entry) {
+            unsigned execution_mode = w[i + 2];
+            end_modes = i + n;
+            if (execution_mode == 22 || execution_mode == 24 || execution_mode == 25) {
+                if (n != 3 || primitive++) return 0;
+                w[i + 2] = (const unsigned[]){22, 24, 25}[mode & VKA_TESS_PRIMITIVE];
+            } else if (execution_mode >= 1 && execution_mode <= 3) {
+                if (n != 3 || spacing++) return 0;
+                w[i + 2] = mode & 4 ? 2 : mode & 16 ? 3 : 1;
+            } else if (execution_mode == 4 || execution_mode == 5) {
+                if (n != 3 || order++) return 0;
+                w[i + 2] = mode & VKA_TESS_CW ? 4 : 5;
+            } else if (execution_mode == 10) {
+                if (n != 3 || point) return 0;
+                point = i;
+            }
+        }
+        i += n;
+    }
+    if (!primitive || !spacing || !order) return 0;
+    if (point && !(mode & VKA_TESS_POINT)) {
+        memmove(w + point, w + point + 3, (count - point - 3) * sizeof *w);
+        *bytes -= 3 * sizeof *w;
+    } else if (!point && (mode & VKA_TESS_POINT)) {
+        w = realloc(w, *bytes + 3 * sizeof *w);
+        if (!w) return 0;
+        memmove(w + end_modes + 3, w + end_modes, (count - end_modes) * sizeof *w);
+        w[end_modes] = 3u << 16 | 16;
+        w[end_modes + 1] = entry;
+        w[end_modes + 2] = 10;
+        *words = w;
+        *bytes += 3 * sizeof *w;
+    }
+    return 1;
+}
 struct vka_texmod { struct vka_texmod *next; vka_texmod_key k; VkShaderModule mod; };
 int vka_shader_tex_range(const vka_shader *s) {
     int st = s->e->stage;
@@ -801,7 +887,7 @@ int vka_shader_tex_range(const vka_shader *s) {
 }
 VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     vka_texmod_key k; memset(&k, 0, sizeof k); k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s; k.fout_u = key->fout_u; k.fout_s = key->fout_s;
-    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s;
+    k.frz = key->frz; k.tex_u = key->tex_u; k.tex_s = key->tex_s; k.tess_mode = key->tess_mode;
     pthread_mutex_lock(&g_mu);
     for (struct vka_texmod *v = s->tex; v; v = v->next) if (!memcmp(&v->k, &k, sizeof k)) { VkShaderModule m = v->mod; pthread_mutex_unlock(&g_mu); return m; }
     pthread_mutex_unlock(&g_mu);
@@ -812,11 +898,21 @@ VkShaderModule vka_shader_tex_module(vka_shader *s, const vka_texmod_key *key) {
     if (w && (k.vin_u | k.vin_s)) { o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && (k.fout_u | k.fout_s)) { o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, err, sizeof err); free(w); w = o; nb = on * 4; }
     if (w && k.frz >= 0) { o = vka_spv_spec_freeze(w, nb / 4, DMSH_VK_SPEC_GL_DEPTH, (uint32_t)k.frz, &on); if (o) { free(w); w = o; nb = on * 4; } }
-    o = w ? vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, err, sizeof err) : NULL;
+    if (w && k.tess_mode && !tess_words(&w, &nb, k.tess_mode)) {
+        free(w); w = NULL;
+        snprintf(err, sizeof err, "invalid tessellation evaluation module or allocation failure");
+    }
+    if (w && (k.tex_u | k.tex_s)) {
+        o = vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, err, sizeof err);
+    } else {
+        o = w; w = NULL; on = nb / 4;
+    }
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
              VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod); if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } }
     free(w); free(o);
-    { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32) {
+    if (k.tess_mode && !mod)
+        VRED_ONCE("%016llx: tessellation evaluation module not made: %s", (unsigned long long)s->key, err);
+    if (k.tex_u | k.tex_s) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32) {
         if (mod) VLOG("%s shader %016llx: textures at bindings %#llx (uint) / %#llx (int) of its range retyped for the integer texture views bound there (variant %d; their bits read as they are)",
                       stage_name(s->e->stage), (unsigned long long)s->key, (unsigned long long)k.tex_u, (unsigned long long)k.tex_s, k.variant);
         else VRED("%s shader %016llx: textures at bindings %#llx (uint) / %#llx (int) not retyped for their integer texture views: %s; read through float views of the same size, which convert them",
@@ -919,12 +1015,16 @@ static vka_shader *layer_make(const vka_shlib *LY, uint64_t key) {
 // A shader of the game's library by key, the library loaded if it is not yet (the prewarm threads, vka_pso.c); NULL = no library, not in it, or refused
 int vka_shader_variant_key(uint64_t key) {
     int ok = lib_ready();
-    return ok && !vka_shlib_find(&g_lib, key) && vka_shlib_find(&g_lib, key ^ VKA_INST_KEY_XOR);
+    if (!ok || vka_shlib_find(&g_lib, key) || mod_find(key) || sibling_find(key)) return 0;
+    uint64_t base = key ^ VKA_INST_KEY_XOR;
+    return vka_shlib_find(&g_lib, base) || mod_find(base) || sibling_find(base);
 }
 vka_shader *vka_shader_by_key(uint64_t key) {
     int ok = lib_ready();
     if (ok && !vka_shlib_find(&g_lib, key)) {
         if (mod_find(key)) return vka_shader_make(&g_mod_lib, key);
+        const vka_shlib *sibling = sibling_find(key);
+        if (sibling) return vka_shader_make(sibling, key);
         if (V.memu) { vka_shader *d = vka_memu_by_key(key); if (d) return d; }
     }   // a task / mesh shader's compute or vertex form (the prewarm list's)
     if (ok && g_lib_empty) {   // no library: the layer's shader, as every stage of every program comes from it (vka_prog_shaders); NULL while the layer lacks it
@@ -935,13 +1035,19 @@ vka_shader *vka_shader_by_key(uint64_t key) {
     }
     return ok ? vka_shader_make(&g_lib, key) : NULL;
 }
-int vka_shader_lib_has(uint64_t key) { int ok = lib_ready(); return ok && (vka_shlib_find(&g_lib, key) || mod_find(key)); }
+int vka_shader_lib_has(uint64_t key) { int ok = lib_ready(); return ok && (vka_shlib_find(&g_lib, key) || mod_find(key) || sibling_find(key)); }
 int vka_shader_memu_key(uint64_t key) {
     int ok = lib_ready();
     if (!ok || vka_shlib_find(&g_lib, key)) return 0;
     static const uint64_t tag[3] = {VKA_MEMU_KEY_CS, VKA_MEMU_KEY_CS ^ VKA_MEMU_KEY_GL, VKA_MEMU_KEY_VS};
     for (int i = 0; i < 3; i++) {
-        const dmsh_vk_entry *e = vka_shlib_find(&g_lib, key ^ tag[i]);
+        uint64_t base = key ^ tag[i];
+        const dmsh_vk_entry *e = vka_shlib_find(&g_lib, base);
+        if (!e) e = mod_find(base);
+        if (!e) {
+            const vka_shlib *lib = sibling_find(base);
+            if (lib) e = vka_shlib_find(lib, base);
+        }
         if (e && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) return 1;
     }
     return 0;
@@ -955,6 +1061,8 @@ uint64_t vka_shader_content(uint64_t key) {
     if (!ok) return 0;
     if (e) return vka_shlib_entry_hash(&g_lib, e);
     if ((e = mod_find(key))) return vka_shlib_entry_hash(&g_mod_lib, e);
+    const vka_shlib *sibling = sibling_find(key);
+    if (sibling) return vka_shlib_entry_hash(sibling, vka_shlib_find(sibling, key));
     if (!g_lib_empty) return 0;
     vka_lyh *LH = vka_ly_get(&g_ly); const vka_shlib *LY = LH ? LH->obj : NULL;
     e = LY ? vka_shlib_find(LY, key) : NULL;
@@ -1254,6 +1362,10 @@ int vka_prog_shaders(const prog_t *p, vka_progsh *out) {
         const dmsh_vk_entry *en = ly && LY ? vka_shlib_find(LY, key) : NULL; const vka_shlib *L = LY;
         if (!en) { en = main_find(key); L = &g_lib; }
         if (!en) { en = mod_find(key); L = &g_mod_lib; }
+        if (!en) {
+            const vka_shlib *sibling = sibling_find(key);
+            if (sibling) { en = vka_shlib_find(sibling, key); L = sibling; }
+        }
         if (!en) {
             out->bad |= VKA_BAD_MISSING; missing = 1;
             miss_note(p, i, key);
