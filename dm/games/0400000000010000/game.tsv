@@ -30,6 +30,11 @@ app_pool	0x240000000
 sys_resource	0x0
 core_mask	0x3f
 
+# ---- Android resolution ----
+graphics_scale	3840x2160	1	console
+graphics_scale	1280x720	2	handheld
+android_window	original
+
 # ---- Shader split ----
 shader_groups	/ObjectData/=objectdata /StageData/=stagedata /SoundData/=sounddata /LayoutData/=layoutdata /LocalizedData/=localizeddata /EventData/=eventdata /MovieData/=moviedata /SystemData/=systemdata /ShaderData/=shaderdata /EffectData/=effectdata
 shader_note	Super Mario Odyssey - Nintendo Switch 2 Edition shaders (provisional profile)
