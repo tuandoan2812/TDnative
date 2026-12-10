@@ -106,13 +106,22 @@ public final class LauncherJvmTest {
         check(sc4.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1")) && sc4.resolutionEnv("original").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))
                 && sc4.resolutionEnv("960x540").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")), "four rows: " + sc4.resolutionEnv("960x540"));
         check(Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:original=1/console").get(0).resolutionEnv("original").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1")), "console");
+        Profile kartLabels = Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld;2560x1440=mode").get(0);
+        check(kartLabels.windowLabel("2560x1440", "Phone 1440p").equals("Docked")
+                && kartLabels.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))
+                && kartLabels.windowLabel("960x540", "Phone 540p").equals("Phone 540p \u00b7 draws 1280x720 here"), "Kart label and fallback");
+        Profile fast = Profile.parse("040041E0212AE000\tF\t0\tx\t\t\t\t\t\tscale:1920x1080=1/console,1280x720=0/handheld;1280x720=mode").get(0);
+        check(fast.modeLabel(0).equals("Docked (1080p)") && fast.modeLabel(1).equals("Handheld")
+                && fast.modes()[1].equals("1280x720") && fast.modeOf("1280x720") == 1
+                && java.util.Arrays.equals(fast.resolutionLive("1280x720"), new int[] {0, 0, 0, 0}), "Fast Fusion label preserves its saved handheld mode");
         // While the game runs (the in-game panel, Native.graphicsModeSet): the same row as {scale, mode}; Original without a row {-1, -1}, the game's own; none for window games
         check(sc.resolutionLive() && java.util.Arrays.equals(sc.resolutionLive("1280x720"), new int[] {2, 0, 0, 0}) && java.util.Arrays.equals(sc.resolutionLive("2560x1440"), new int[] {0, 0, 0, 0})
                 && java.util.Arrays.equals(sc.resolutionLive("848x480"), new int[] {2, 0, 0, 0}) && java.util.Arrays.equals(sc.resolutionLive("original"), new int[] {-1, -1, 0, 0}),
                 "live graphics_scale rows: " + java.util.Arrays.toString(sc.resolutionLive("original")));
         check(java.util.Arrays.equals(sc4.resolutionLive("original"), new int[] {1, 1, 0, 0}) && java.util.Arrays.equals(sc4.resolutionLive("1920x1080"), new int[] {0, 0, 0, 0}), "live, four rows");
         // A row whose scale and mode a larger row also has: a size the scales do not give, passed as DM_GRAPHICS_SIZE for the game's size gate (Mario Tennis Fever's 960x540)
-        Profile mtf = Profile.parse("0400D4201C6EA000\tT\t0\tx\t\t\t\t\t\tscale:original=1/console,2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld,960x540=2/handheld").get(0);
+        Profile mtf = Profile.parse("0400D4201C6EA000\tT\t0\tx\t\t\t\t\t\tscale:original=1/console,2560x1440=1/console,1920x1080=0/handheld,1280x720=2/handheld,960x540=2/handheld;2560x1440=2048x1152").get(0);
+        check(mtf.windowLabel("2560x1440", "Phone 1440p").equals("Docked (1152p)"), "Tennis uses its measured docked size");
         check(mtf.resolutionEnv("960x540").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0", "DM_GRAPHICS_SIZE=960x540"))
                 && mtf.resolutionEnv("848x480").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0", "DM_GRAPHICS_SIZE=960x540")), "540p's size: " + mtf.resolutionEnv("960x540"));
         check(mtf.resolutionEnv("1280x720").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")) && mtf.resolutionEnv("2560x1440").equals(List.of("DM_GRAPHICS_SCALE=1", "DM_OPMODE=1"))
