@@ -835,8 +835,9 @@ def seed_header(g):   # vk_prewarm_seed.h: the seed's bytes and compute keys for
 
 def write_if_changed(out, text):   # written only when it changes: make runs this every time (the profile folder can change under the same GAME), and an unchanged header must not rebuild the host
     out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
-    if not (out.exists() and out.read_text() == text):
-        tmp = out.with_name(out.name + '.tmp'); tmp.write_text(text); tmp.replace(out)
+    data = text.encode('utf-8')
+    if not (out.exists() and out.read_bytes() == data):
+        tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out)
 
 
 if __name__ == '__main__':

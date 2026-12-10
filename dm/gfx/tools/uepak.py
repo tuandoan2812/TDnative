@@ -886,6 +886,34 @@ def sage_record(s):
     if c < 4 or struct.unpack_from('<I', s, c - 4)[0] != ncode or k + nctl > len(s): return None
     return bytes(s[:c - 4]).rstrip(b'\0').rsplit(b'\0', 1)[-1].decode('latin1'), s[k:k + nctl], s[c:c + ncode]
 
+LSLG_RT_FREQUENCY = {b'S3': 6, b'S2': 7, b'S1': 8}
+
+def lslg_rt_records(s):
+    """Read the sequential code areas and control sections in an Unreal LSLG ray shader.
+
+    A hit group can contain two modules. Each RT control section ends with 16 bytes after its metadata.
+    """
+    first = s.find(CTL_NVN2)
+    if first < 8: return None
+    end = first + struct.unpack_from('<I', s, first - 4)[0]
+    if end > len(s): return None
+    controls, pos = [], first
+    while pos < end:
+        if end - pos < 0x68 or s[pos:pos + 8] != CTL_NVN2 or s[pos + 0x56] != 8: return None
+        nmeta, pmeta, ncode = struct.unpack_from('<III', s, pos + 0x5c)
+        limit = pos + pmeta + nmeta + 16
+        if pmeta < 0x68 or not nmeta or not ncode or limit > end: return None
+        controls.append((s[pos:limit], ncode))
+        pos = limit
+    total = sum(n for _, n in controls)
+    pos = first - 4 - total
+    if not controls or pos < 4 or struct.unpack_from('<I', s, pos - 4)[0] != total: return None
+    records = []
+    for ctl, ncode in controls:
+        records.append((ctl, s[pos:pos + ncode]))
+        pos += ncode
+    return records
+
 OODLE_BLOCK = re.compile(b'\x8c[\x06\x0a\x0b\x0c]')   # the first bytes of a stream: Kraken, Mermaid, Selkie, Leviathan
 def shader_map_entries(d, proved=None):
     """The entries of the FShaderMapResourceCode tables in a cooked package or global shader cache whose shaders Oodle compressed: a count, that many 20-byte hashes, the count again, then
