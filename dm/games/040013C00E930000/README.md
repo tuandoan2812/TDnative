@@ -4,7 +4,11 @@ Nintendo Switch 2 build 1.0.30000 uses Unity 6000.0.50f1, FMOD, SDK 20.5.14, and
 
 ## Validation
 
-Upstream reached Moss Grotto on the Mac. Android Prepare, the opening cinematic, FMOD output and Moss Grotto still need a run on the system and Turnip drivers.
+Upstream reached Moss Grotto on the Mac.
+
+Android test app, 2026-12-10, AYN Thor (Adreno 740, Android 13): Prepare completed from a standalone Switch 2 dump folder, with shaders built on demand. The opening cinematic completed on Qualcomm's system driver and Turnip v27.0.0-R3, with 2,386 pictures delivered on each. FMOD fed the audio output, and a short Moss Grotto playthrough exercised movement on both drivers at about 60 fps.
+
+Open: a diagonal shading seam appears in the title background on the Qualcomm driver. Full ahead-of-time shader preparation remains unchecked.
 
 ## Found on this game
 
