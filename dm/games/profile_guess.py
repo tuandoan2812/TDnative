@@ -145,7 +145,7 @@ def facts_of(exefs, romfs):
                                  'imports': {s for s, defined, _ in syms if not defined}, 'exports': {s for s, defined, bind in syms if defined and bind in (1, 2)},
                                  'comps': {c.decode().rsplit('-', 1)[0] for c in re.findall(rb'NintendoSDK_(?!nnSdk)\w+-[0-9_]+', img)}}
         F['sdkver'] |= {v.decode() for v in re.findall(rb'(?i)NintendoSDK_nnSdk-(?:[A-Za-z]+_)?([0-9][0-9_]*)', img)}   # SDK 12 spells it NintendoSdk_, SDK 16 NintendoSDK_; Switch 2 SDKs name a variant first (nnSdk-Generic_19_3_3, as loader.c dm_sdk_major)
-        if p.name == 'sdk': F['ounce'] = b'spec: Ounce' in img   # built for the Switch 2 (loader.c dm_sdk_ounce)
+        if (p.name == 'sdk' or re.fullmatch(r'subsdk[0-9]+', p.name)) and b'spec: Ounce' in img: F['ounce'] = True   # built for the Switch 2 (loader.c dm_sdk_ounce)
         F['comps'] |= {c.decode() for c in re.findall(rb'SDK MW\+Nintendo\+([\w]+-[0-9_]+)', img)}
         for pat, name in MARKERS:
             if pat in img: F['markers'].setdefault(name, []).append(p.name)
