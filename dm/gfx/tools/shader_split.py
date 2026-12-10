@@ -3465,6 +3465,7 @@ def ue_inline_shaders(d, label, out):
     first literals, which are the record's LSLG: the token (and its literal length bytes) right in front, the length before them, and a block that decodes to exactly the raw size after it.
     The engine combines vertex and pixel shaders per draw (separable_pairs)"""
     import zlib, lz4.block
+    emitted = set()
     def take(s, at, *, probe=False, frequency=None):
         rt_frequency = uepak.LSLG_RT_FREQUENCY.get(bytes(s[4:6])) if s[:4] == b'LSLG' else None
         if rt_frequency is not None:
@@ -3493,7 +3494,11 @@ def ue_inline_shaders(d, label, out):
         if why:
             if probe: return False
             red(f'{label}: shader at {at:#x} ({st}): {why}')
-        out.append((f'{label}#UE{at:x}', st, bytes(ctl), bytes(code)))
+        if frequency is not None and uepak.FREQ.get(frequency) != st:
+            red(f'{label}: the shader record at {at:#x} is a {st} shader but has frequency {frequency}')
+        if at not in emitted:
+            out.append((f'{label}#UE{at:x}', st, bytes(ctl), bytes(code)))
+            emitted.add(at)
         return True
     for m in ZLIB_HEAD.finditer(d):
         i = m.start(); n = int.from_bytes(d[i - 4:i], 'little') if i >= 4 else 0
@@ -3529,9 +3534,8 @@ def ue_inline_shaders(d, label, out):
         s = first.pop(at, None)
         if s is None: s = d[at:at + n] if n == raw else oodle(bytes(d[at:at + n]), raw)
         if s[:4] == b'LSLG':
-            # The loose scan has no frequency. Check ray records again when the table supplies it.
-            if n != raw or bytes(s[4:6]) in uepak.LSLG_RT_FREQUENCY:
-                take(s, at, frequency=f)
+            # A stored record may already have been found by the loose scan. The table still supplies its frequency.
+            take(s, at, frequency=f)
             continue
         rec = uepak.sage_record(s)
         if not rec: red(f'{label}: the shader record at {at:#x} (frequency {f}) is not a record of the known layout')

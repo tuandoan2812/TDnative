@@ -73,6 +73,16 @@ class Decode(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'LSLG ray frequency 6, expected 8'):
                 shader_split.ue_inline_shaders(table, '/inline', [])
 
+        first = struct.pack('<I', len(compressed)) + compressed + struct.pack('<IB', len(sage), 5)
+        stored_sage = struct.pack('<I', len(sage)) + sage + struct.pack('<IB', len(sage), 5)
+        table = struct.pack('<I40xI', 2, 2) + first + stored_sage
+        with patch.object(shader_split, 'oodle_supposed', return_value=sage):
+            found = []
+            shader_split.ue_inline_shaders(table, '/inline', found)
+            self.assertEqual(len(found), 2)
+            with self.assertRaisesRegex(SystemExit, 'a cs shader but has frequency 3'):
+                shader_split.ue_inline_shaders(table[:-1] + b'\x03', '/inline', [])
+
     def test_unscheduled_iostore_files_bypass_loose_shader_scan(self):
         import shader_split
         with tempfile.TemporaryDirectory() as tmp:
