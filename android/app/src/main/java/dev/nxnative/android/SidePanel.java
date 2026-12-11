@@ -992,12 +992,13 @@ final class SidePanel extends FrameLayout {
         }
         Button r = row(ID_RES, winTitle, (Prefs.ownWindow(act, game()) ? "" : "Default · ") + GameSettings.windowChoiceLabel(p, cur));
         r.setOnClickListener(v -> {
-            String[] labels = new String[Prefs.WINDOWS.length + 1];
+            String[] wins = p.windowChoices(Prefs.WINDOWS);   // a res_levels game's res_choice rows, else every size
+            String[] labels = new String[wins.length + 1];
             labels[0] = Tx.s(R.string.game_default_value, GameSettings.windowChoiceLabel(p, Prefs.defaultWindow(act, game())));
-            for (int i = 0; i < Prefs.WINDOWS.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, Prefs.WINDOWS[i]);
-            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(Prefs.WINDOWS).indexOf(cur)) : 0;
+            for (int i = 0; i < wins.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, wins[i]);
+            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(wins).indexOf(p.windowChoice(cur))) : 0;
             new AlertDialog.Builder(act).setTitle(winTitle).setSingleChoiceItems(labels, checked, (d, w) -> {
-                Prefs.gameWindow(act, game(), w == 0 ? null : Prefs.WINDOWS[w - 1]);   // the game's own setting: the next start takes it too
+                Prefs.gameWindow(act, game(), w == 0 ? null : wins[w - 1]);   // the game's own setting: the next start takes it too
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));

@@ -1007,12 +1007,14 @@ final class GameSettings {
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
-        String[] labels = new String[Prefs.WINDOWS.length + 1];
+        String[] wins = mp != null ? mp.windowChoices(Prefs.WINDOWS) : Prefs.WINDOWS;   // a res_levels game's res_choice rows, else every size
+        String[] labels = new String[wins.length + 1];
         labels[0] = Tx.s(R.string.game_default_value, windowChoiceLabel(mp, Prefs.defaultWindow(a, g.titleId)));
-        for (int i = 0; i < Prefs.WINDOWS.length; i++) labels[i + 1] = windowChoiceLabel(mp, Prefs.WINDOWS[i]);
-        int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(Prefs.WINDOWS).indexOf(Prefs.gameWindow(a, g.titleId))) : 0;
+        for (int i = 0; i < wins.length; i++) labels[i + 1] = windowChoiceLabel(mp, wins[i]);
+        String cur = mp != null ? mp.windowChoice(Prefs.gameWindow(a, g.titleId)) : Prefs.gameWindow(a, g.titleId);
+        int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(wins).indexOf(cur)) : 0;
         new PadFocus.Builder(a).setTitle(windowTitle(g) + " · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
-            Prefs.gameWindow(a, g.titleId, w == 0 ? null : Prefs.WINDOWS[w - 1]);
+            Prefs.gameWindow(a, g.titleId, w == 0 ? null : wins[w - 1]);
             keepAdvanced(a, g);
             x.dismiss();
             done.run();

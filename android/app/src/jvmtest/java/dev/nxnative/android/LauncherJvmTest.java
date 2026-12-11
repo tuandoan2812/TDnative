@@ -93,6 +93,17 @@ public final class LauncherJvmTest {
         Profile win = Profile.parse("040074A01BF12000\tD\t0\tx\t\t\t\t\t\twindow").get(0);
         check(win.hasResolution() && win.resolutionEnv("1280x720").equals(List.of("DM_WINDOW_SIZE=1280x720"))
                 && win.resolutionEnv("original").equals(List.of("DM_WINDOW_SIZE=original")), "window_fn: DM_WINDOW_SIZE as before: " + win.resolutionEnv("original"));
+        String[] all = {"original", "2560x1440", "1920x1080", "1600x900", "1280x720", "960x540", "848x480"};
+        check(win.windowChoices(all) == all && win.windowChoice("1920x1080").equals("1920x1080") && win.windowLabel("1600x900", "n").equals("n"), "no res_choice rows: every size, as before");
+        // a res_levels game with res_choice rows (Pokopia): its choices only, each labelled by what it gives; a stored size a row names as the same shows as that row
+        Profile lv = Profile.parse("0400A3A01EE4C000\tP\t0\tx\t\t\t\t\t\twindow;original=1728x972|2560x1440|1920x1080,1600x900=1600x900,1280x720=1280x720,960x540=960x540|848x480").get(0);
+        check(lv.hasResolution() && lv.resolutionEnv("1280x720").equals(List.of("DM_WINDOW_SIZE=1280x720")) && lv.resolutionEnv("1920x1080").equals(List.of("DM_WINDOW_SIZE=1920x1080")),
+                "res_choice: DM_WINDOW_SIZE as stored: " + lv.resolutionEnv("1920x1080"));
+        check(java.util.Arrays.equals(lv.windowChoices(all), new String[] {"original", "1600x900", "1280x720", "960x540"}), "res_choice: the four that differ: " + java.util.Arrays.toString(lv.windowChoices(all)));
+        check(lv.windowChoice("1920x1080").equals("original") && lv.windowChoice("2560x1440").equals("original") && lv.windowChoice("848x480").equals("960x540")
+                && lv.windowChoice("1280x720").equals("1280x720"), "res_choice: a stored size shows as the row that gives it: " + lv.windowChoice("848x480"));
+        check(lv.windowLabel("1920x1080", "n").equals("Up to 1728x972 (dynamic, the game's own)") && lv.windowLabel("1600x900", "n").equals("Up to 1600x900 (dynamic)"),
+                "res_choice labels: " + lv.windowLabel("1920x1080", "n"));
         Profile sc = Profile.parse("0400C3F00006E000\tM\t0\tx\t\t\t\t\t\tscale:1920x1080=0/handheld,1280x720=2/handheld").get(0);
         check(sc.hasResolution() && sc.resolutionEnv("1920x1080").equals(List.of("DM_GRAPHICS_SCALE=0", "DM_OPMODE=0"))
                 && sc.resolutionEnv("1280x720").equals(List.of("DM_GRAPHICS_SCALE=2", "DM_OPMODE=0")), "graphics_scale rows: " + sc.resolutionEnv("1280x720"));
