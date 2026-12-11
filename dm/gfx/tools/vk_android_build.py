@@ -468,12 +468,23 @@ def ubo_table_specs(m):
 
 
 def ubo_tex_spec(name):
-    """A uniform-buffer texture's name → its vk_android_spv.py ubo_handle_tables spec, or None"""
+    """A uniform-buffer texture's name → its vk_android_spv.py ubo_handle_tables spec, or None."""
     d = NS['decode_ubo_tex'](name)
-    if not d: return None
-    (slot, off), s = d
-    return {'prefix': name.split('_', 1)[0], 'slot': slot, 'off': off,
-            'samp': ('id', s[1]) if s[0] == 'id' else None if s == (slot, off) else (s[0], s[1])}   # the handle's own high 12 bits, a constant, or one word ORed in
+    if d:
+        (slot, off), samp = d
+        return {'prefix': name.split('_', 1)[0], 'slot': slot, 'off': off, 'samp': None if samp == (slot, off) else samp}
+
+    # A game's uniform buffer holds the texture handles, and c[2] supplies one separate sampler to the entire array.
+    # The sampler bank is encoded as (c[2] + 1) in the upper half of the two banks.
+    match = re.fullmatch(r'([a-z]+)_t\w*?_cb(\d+)_([0-9A-F]+)', name)
+    if not match: return None
+    prefix, banks, handle = match[1], int(match[2]), int(match[3], 16)
+    texture_bank = banks & 0xFFFF
+    if handle >> 28 != 1 or banks >> 16 != 3 or not 3 <= texture_bank <= 16: return None
+    sampler_offset = ((handle >> 14) & 0x3FFF) * 4
+    if sampler_offset not in range(abi.C2_SAMP, abi.C2_SAMP + abi.C2_ROW * abi.C2_SEP_SLOTS, abi.C2_ROW): return None
+    return {'prefix': prefix, 'slot': texture_bank - 3, 'off': (handle & 0x3FFF) * 4,
+            'samp': (2 - 3, sampler_offset)}   # the rewrite names a block for bank = slot + 3
 
 
 def pool_textures(stage, binds, res, m):
