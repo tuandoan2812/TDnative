@@ -722,6 +722,13 @@ Games read this count as a position in their own command memory and size their h
 
 ## NVN entry points
 
+### Comparing texture views
+
+- **Symptom:** scene loads repeatedly log `[RED] NVN unimplemented function called: nvnTextureViewCompare`.
+- **Cause:** the generic unimplemented handler returns false for every pair of views, including identical views.
+- **Fix:** compare the initialized view state, including the flags that distinguish an explicit property from one inherited from the texture. Ignore the reserved bytes.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
 ### Sampler builder queries leave renderer state unread
 
 - **Symptom:** `[RED] NVN unimplemented function called: nvnSamplerBuilderGetLodBias`, `nvnSamplerBuilderGetCompare`, `nvnSamplerBuilderGetBorderColor`, `nvnSamplerBuilderGetMaxAnisotropy` or `nvnSamplerBuilderGetReductionFilter` during renderer setup.
