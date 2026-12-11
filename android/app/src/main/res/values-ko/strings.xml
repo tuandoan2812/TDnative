@@ -1517,4 +1517,19 @@
     <string name="prepare_survey_running">게임 파일 읽는 중…</string>
     <string name="prepare_tool_stalled">준비 도구가 더 이상 진행되지 않습니다.</string>
     <string name="prepare_step_log_detail">자세한 내용은 해당 단계의 로그를 확인하세요.</string>
+    <string name="game_res_up_to">최대 %1$s(동적)</string>
+    <string name="game_res_up_to_own">최대 %1$s(동적, 게임 자체)</string>
+    <string name="game_res_draws_here">%1$s · 여기서는 %2$s로 그려요</string>
+    <string name="render_res_custom_setup">사용자 설정</string>
+    <string name="game_res_not_live">게임 해상도: 이 호스트는 실행 중에 바꿀 수 없어요. 다음 실행부터 적용돼요</string>
+    <string name="render_res_window_not_live">해상도: 이 호스트는 실행 중에 창을 바꿀 수 없어요. 다음 실행부터 적용돼요</string>
+    <string name="render_res_not_live">해상도: 이 호스트는 실행 중에 바꿀 수 없어요. 다음 실행부터 적용돼요</string>
+    <string name="res_preset_note">창과 3D 화면을 함께 정해요. 낮을수록 빠르고 부드러워요. 실행 중인 게임에서는 창은 바로 바뀌고, 3D 화면은 다음에 게임을 실행할 때 바뀌어요.</string>
+    <string name="res_preset_recommended">%1$s(추천)</string>
+    <string name="res_preset_game_own">%1$s(게임 자체)</string>
+    <string name="res_preset_about">약 %1$s</string>
+    <string name="res_preset_window_own">게임 자체</string>
+    <string name="res_preset_scene_own">게임 자체 동적 해상도</string>
+    <string name="res_preset_scene_floor">동적, 최소 %1$s</string>
+    <string name="res_preset_detail">창 %1$s · 3D %2$s</string>
 </resources>

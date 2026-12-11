@@ -1539,4 +1539,19 @@
     <string name="prepare_survey_running">Lendo os arquivos do jogo…</string>
     <string name="prepare_tool_stalled">A ferramenta de preparação parou de progredir.</string>
     <string name="prepare_step_log_detail">Consulte o log da etapa para ver os detalhes.</string>
+    <string name="game_res_up_to">Até %1$s (dinâmica)</string>
+    <string name="game_res_up_to_own">Até %1$s (dinâmica, a do jogo)</string>
+    <string name="game_res_draws_here">%1$s · aqui desenha %2$s</string>
+    <string name="render_res_custom_setup">Configuração personalizada</string>
+    <string name="game_res_not_live">Resolução do jogo: este host não consegue mudá-la durante o jogo; aplica na próxima inicialização</string>
+    <string name="render_res_window_not_live">Resolução: este host não consegue mudar a janela durante o jogo; aplica na próxima inicialização</string>
+    <string name="render_res_not_live">Resolução: este host não consegue mudá-la durante o jogo; aplica na próxima inicialização</string>
+    <string name="res_preset_note">Janela e imagem 3D juntas; menor é mais rápido e mais suave. Num jogo em execução a janela muda na hora; a imagem 3D, na próxima inicialização do jogo.</string>
+    <string name="res_preset_recommended">%1$s (recomendado)</string>
+    <string name="res_preset_game_own">%1$s (o do jogo)</string>
+    <string name="res_preset_about">cerca de %1$s</string>
+    <string name="res_preset_window_own">a do jogo</string>
+    <string name="res_preset_scene_own">a resolução dinâmica do jogo</string>
+    <string name="res_preset_scene_floor">dinâmica, pelo menos %1$s</string>
+    <string name="res_preset_detail">janela %1$s · 3D %2$s</string>
 </resources>

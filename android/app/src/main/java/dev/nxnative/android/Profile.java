@@ -283,7 +283,8 @@ final class Profile {
      */
     String windowLabel(String choice, String name) {
         String[] row = windowChoiceRow(choice);
-        if (row != null) return "Up to " + row[1] + " (dynamic" + (row[0].equals("original") ? ", the game's own)" : ")");
+        if (row != null) return row[0].equals("original") ? Words.s("game_res_up_to_own", "Up to %1$s (dynamic, the game's own)", row[1])
+                : Words.s("game_res_up_to", "Up to %1$s (dynamic)", row[1]);
         String r = scalePick(choice);
         if (r == null) return name;
         String c = r.substring(0, r.indexOf('='));
@@ -296,7 +297,7 @@ final class Profile {
             if (dimensions != null) return mode + " (" + dimensions[1] + "p)";
         }
         if (c.equals(choice)) return name;
-        return size(c) == null ? name : name + " \u00b7 draws " + c + " here";
+        return size(c) == null ? name : Words.s("game_res_draws_here", "%1$s \u00b7 draws %2$s here", name, c);
     }
 
     /**

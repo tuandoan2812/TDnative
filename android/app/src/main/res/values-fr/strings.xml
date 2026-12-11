@@ -1539,4 +1539,19 @@
     <string name="prepare_survey_running">Lecture des fichiers du jeu…</string>
     <string name="prepare_tool_stalled">L’outil de préparation ne progresse plus.</string>
     <string name="prepare_step_log_detail">Consultez le journal de l’étape pour plus de détails.</string>
+    <string name="game_res_up_to">Jusqu\'à %1$s (dynamique)</string>
+    <string name="game_res_up_to_own">Jusqu\'à %1$s (dynamique, celle du jeu)</string>
+    <string name="game_res_draws_here">%1$s · dessine ici %2$s</string>
+    <string name="render_res_custom_setup">Configuration personnalisée</string>
+    <string name="game_res_not_live">Résolution du jeu : cet hôte ne peut pas la changer en cours de jeu ; elle s\'applique au prochain démarrage</string>
+    <string name="render_res_window_not_live">Résolution : cet hôte ne peut pas changer la fenêtre en cours de jeu ; elle s\'applique au prochain démarrage</string>
+    <string name="render_res_not_live">Résolution : cet hôte ne peut pas la changer en cours de jeu ; elle s\'applique au prochain démarrage</string>
+    <string name="res_preset_note">La fenêtre et l\'image 3D ensemble ; plus bas est plus rapide et plus doux. Dans un jeu en cours, la fenêtre change aussitôt, l\'image 3D au prochain démarrage du jeu.</string>
+    <string name="res_preset_recommended">%1$s (recommandé)</string>
+    <string name="res_preset_game_own">%1$s (celui du jeu)</string>
+    <string name="res_preset_about">environ %1$s</string>
+    <string name="res_preset_window_own">celle du jeu</string>
+    <string name="res_preset_scene_own">la résolution dynamique du jeu</string>
+    <string name="res_preset_scene_floor">dynamique, au moins %1$s</string>
+    <string name="res_preset_detail">fenêtre %1$s · 3D %2$s</string>
 </resources>
