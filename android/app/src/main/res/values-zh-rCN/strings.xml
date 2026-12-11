@@ -1517,4 +1517,19 @@
     <string name="prepare_survey_running">正在读取游戏文件…</string>
     <string name="prepare_tool_stalled">准备工具已停止推进。</string>
     <string name="prepare_step_log_detail">详情请参阅该步骤的日志。</string>
+    <string name="game_res_up_to">最高 %1$s（动态）</string>
+    <string name="game_res_up_to_own">最高 %1$s（动态，游戏自带）</string>
+    <string name="game_res_draws_here">%1$s · 此处绘制 %2$s</string>
+    <string name="render_res_custom_setup">自定义设置</string>
+    <string name="game_res_not_live">游戏分辨率：此宿主无法在运行中更改；下次启动时生效</string>
+    <string name="render_res_window_not_live">分辨率：此宿主无法在运行中更改窗口；下次启动时生效</string>
+    <string name="render_res_not_live">分辨率：此宿主无法在运行中更改；下次启动时生效</string>
+    <string name="res_preset_note">窗口和 3D 画面一起设置；越低越快、越柔和。游戏运行中窗口立即改变，3D 画面在下次启动游戏时改变。</string>
+    <string name="res_preset_recommended">%1$s（推荐）</string>
+    <string name="res_preset_game_own">%1$s（游戏自带）</string>
+    <string name="res_preset_about">约 %1$s</string>
+    <string name="res_preset_window_own">游戏自带</string>
+    <string name="res_preset_scene_own">游戏自带的动态分辨率</string>
+    <string name="res_preset_scene_floor">动态，至少 %1$s</string>
+    <string name="res_preset_detail">窗口 %1$s · 3D %2$s</string>
 </resources>

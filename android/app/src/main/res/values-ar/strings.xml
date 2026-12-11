@@ -1572,4 +1572,19 @@
     <string name="prepare_survey_running">جارٍ قراءة ملفات اللعبة…</string>
     <string name="prepare_tool_stalled">توقفت أداة التحضير عن إحراز تقدم.</string>
     <string name="prepare_step_log_detail">راجع سجل الخطوة للتفاصيل.</string>
+    <string name="game_res_up_to">حتى %1$s (ديناميكية)</string>
+    <string name="game_res_up_to_own">حتى %1$s (ديناميكية، الخاصة باللعبة)</string>
+    <string name="game_res_draws_here">%1$s · ترسم %2$s هنا</string>
+    <string name="render_res_custom_setup">إعداد مخصص</string>
+    <string name="game_res_not_live">دقة اللعبة: لا يمكن لهذا المضيف تغييرها أثناء التشغيل؛ تسري عند البدء التالي</string>
+    <string name="render_res_window_not_live">الدقة: لا يمكن لهذا المضيف تغيير النافذة أثناء التشغيل؛ تسري عند البدء التالي</string>
+    <string name="render_res_not_live">الدقة: لا يمكن لهذا المضيف تغييرها أثناء التشغيل؛ تسري عند البدء التالي</string>
+    <string name="res_preset_note">النافذة وصورة ثلاثية الأبعاد معًا؛ الأقل أسرع وأنعم. في لعبة قيد التشغيل تتغير النافذة فورًا، وصورة ثلاثية الأبعاد عند بدء اللعبة التالي.</string>
+    <string name="res_preset_recommended">%1$s (موصى به)</string>
+    <string name="res_preset_game_own">%1$s (الخاص باللعبة)</string>
+    <string name="res_preset_about">نحو %1$s</string>
+    <string name="res_preset_window_own">الخاصة باللعبة</string>
+    <string name="res_preset_scene_own">دقة اللعبة الديناميكية الخاصة</string>
+    <string name="res_preset_scene_floor">ديناميكية، على الأقل %1$s</string>
+    <string name="res_preset_detail">النافذة %1$s · ثلاثي الأبعاد %2$s</string>
 </resources>

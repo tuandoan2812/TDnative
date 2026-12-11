@@ -1528,4 +1528,19 @@
     <string name="prepare_survey_running">Spieldateien werden gelesen…</string>
     <string name="prepare_tool_stalled">Die Vorbereitung macht keine Fortschritte mehr.</string>
     <string name="prepare_step_log_detail">Details stehen im Protokoll des Schritts.</string>
+    <string name="game_res_up_to">Bis %1$s (dynamisch)</string>
+    <string name="game_res_up_to_own">Bis %1$s (dynamisch, die des Spiels)</string>
+    <string name="game_res_draws_here">%1$s · zeichnet hier %2$s</string>
+    <string name="render_res_custom_setup">Eigene Einstellung</string>
+    <string name="game_res_not_live">Spielauflösung: Dieser Host kann sie nicht im laufenden Spiel ändern; sie gilt ab dem nächsten Start</string>
+    <string name="render_res_window_not_live">Auflösung: Dieser Host kann das Fenster nicht im laufenden Spiel ändern; es gilt ab dem nächsten Start</string>
+    <string name="render_res_not_live">Auflösung: Dieser Host kann sie nicht im laufenden Spiel ändern; sie gilt ab dem nächsten Start</string>
+    <string name="res_preset_note">Fenster und 3D-Bild zusammen; niedriger ist schneller und weicher. In einem laufenden Spiel ändert sich das Fenster sofort, das 3D-Bild beim nächsten Start des Spiels.</string>
+    <string name="res_preset_recommended">%1$s (empfohlen)</string>
+    <string name="res_preset_game_own">%1$s (vom Spiel)</string>
+    <string name="res_preset_about">etwa %1$s</string>
+    <string name="res_preset_window_own">die des Spiels</string>
+    <string name="res_preset_scene_own">die eigene dynamische Auflösung des Spiels</string>
+    <string name="res_preset_scene_floor">dynamisch, mindestens %1$s</string>
+    <string name="res_preset_detail">Fenster %1$s · 3D %2$s</string>
 </resources>

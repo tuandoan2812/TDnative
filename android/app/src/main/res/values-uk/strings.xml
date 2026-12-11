@@ -1550,4 +1550,19 @@
     <string name="prepare_survey_running">Читання файлів гри…</string>
     <string name="prepare_tool_stalled">Інструмент підготовки перестав просуватися.</string>
     <string name="prepare_step_log_detail">Подробиці дивіться в журналі етапу.</string>
+    <string name="game_res_up_to">До %1$s (динамічна)</string>
+    <string name="game_res_up_to_own">До %1$s (динамічна, власна гри)</string>
+    <string name="game_res_draws_here">%1$s · тут малює %2$s</string>
+    <string name="render_res_custom_setup">Власне налаштування</string>
+    <string name="game_res_not_live">Роздільна здатність гри: цей хост не може змінити її під час гри; застосовується з наступного запуску</string>
+    <string name="render_res_window_not_live">Роздільна здатність: цей хост не може змінити вікно під час гри; застосовується з наступного запуску</string>
+    <string name="render_res_not_live">Роздільна здатність: цей хост не може змінити її під час гри; застосовується з наступного запуску</string>
+    <string name="res_preset_note">Вікно і 3D-зображення разом; нижча — швидша і м’якша. У запущеній грі вікно змінюється одразу, 3D-зображення — під час наступного запуску гри.</string>
+    <string name="res_preset_recommended">%1$s (рекомендовано)</string>
+    <string name="res_preset_game_own">%1$s (власне гри)</string>
+    <string name="res_preset_about">приблизно %1$s</string>
+    <string name="res_preset_window_own">власне гри</string>
+    <string name="res_preset_scene_own">власна динамічна роздільна здатність гри</string>
+    <string name="res_preset_scene_floor">динамічна, щонайменше %1$s</string>
+    <string name="res_preset_detail">вікно %1$s · 3D %2$s</string>
 </resources>
