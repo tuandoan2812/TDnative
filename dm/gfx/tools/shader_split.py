@@ -89,6 +89,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
 from typing import NoReturn
 from romfs import os, open, is_image, ArchiveReader, archive_reader, archive_reads, sequential_archive, unpack_from, mapped_blob
 import nup
+import sarc
+from sarc import zs_dict_id
 import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../games')); import game as _game
 from profile_guess import glsl_sources
@@ -534,17 +536,40 @@ def ndve_shaders(d, label):
         st = nvn2_stage(ctl, code)
         if st is None or check(label, st, ctl, code): continue
         out.append((f'{label}#NDVE#NDSR@{c:#x}', st, ctl, code))
+    return out + roulibr_networks(d, label, 'NDVE', version=0x14)
+
+
+def roulibr_networks(d, label, tag, version=None):
+    """Read compute shaders with contiguous control sections and code from a Rouleau pack."""
+    out = []
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
-        if c + NVN2_KEY_CTL > len(d) or not nvn2_ctl(d[c:c + NVN2_KEY_CTL]) or struct.unpack_from('<I', d, c + 8)[0] != 0x14: continue
+        if c + NVN2_KEY_CTL > len(d) or not nvn2_ctl(d[c:c + NVN2_KEY_CTL]): continue
+        if version is not None and struct.unpack_from('<I', d, c + 8)[0] != version: continue
         rel, n = struct.unpack_from('<Q', d, c + 0x30)[0], struct.unpack_from('<I', d, c + 0x44)[0]
         if not rel or c + rel + n > len(d) or not n: continue
         if rel < 0x68: continue   # the section must reach its thread group and shared memory
         ctl, code = d[c:c + rel], d[c + rel:c + rel + n]
         st = nvn2_stage(ctl, code)
         if st is None or check(label, st, ctl, code): continue
-        out.append((f'{label}#NDVE@{c:#x}', st, ctl, code))
+        out.append((f'{label}#{tag}@{c:#x}', st, ctl, code))
     return out
+
+
+def roulibr_table(d):
+    """Recognize a bare Rouleau pack by checking its first network's table against its control sections."""
+    if len(d) < 0x20:
+        return False
+    count, one, table_size, _ = struct.unpack_from('<4I', d)
+    if one != 1 or not 0 < count <= 64 or table_size != 16 + 16 * count or table_size > len(d):
+        return False
+    for offset, ctl_size, code_size, reserved in struct.iter_unpack('<4I', d[16:table_size]):
+        if (reserved or offset & 3 or offset < table_size or ctl_size < 0x68 or not code_size
+                or offset + ctl_size + code_size > len(d) or not nvn2_ctl(d[offset:offset + NVN2_KEY_CTL])
+                or struct.unpack_from('<Q', d, offset + 0x30)[0] != ctl_size
+                or struct.unpack_from('<I', d, offset + 0x44)[0] != code_size):
+            return False
+    return True
 
 BAHS_VAR = {}   # BAHS entry label → the program variation it belongs to (bahs_variations; var_pairs pairs by it)
 def bahs_binary_records(d, region, taken):
@@ -4024,20 +4049,10 @@ def yaz0(s, label='Yaz0'):
     return bytes(out[:n])
 
 def sarc_members(d, label='SARC'):
-    """(name, bytes) of each member of a SARC: the header, SFAT (its entries), SFNT (the names), then the data, where every member lies. A member range outside the data
-    (one spanning the whole archive would be scanned as the archive again, without end) is a damaged archive"""
-    hl, bom, size, doff = field(d, '<HHII', 4, f'{label} SARC header')
-    n = field(d, '<H', hl + 6, f'{label} SFAT header')[0]
-    names = hl + 12 + 16 * n + 8
-    if not names <= doff <= len(d): red(f'{label}: SARC data at {doff:#x}, its {n} entries and the names end at {names:#x}, the archive at {len(d):#x}')
-    for i in range(n):
-        h, attr, s, e = struct.unpack_from('<IIII', d, hl + 12 + 16 * i)
-        if not s <= e <= len(d) - doff: red(f'{label}: SARC member {i} at {s:#x}..{e:#x} of the data lies outside its {len(d) - doff:#x} bytes')
-        if attr >> 24:   # up to the name's own NUL: splitting the rest of the archive per member was quadratic (Fire Emblem Fortune's Weave's Layout/Common.arc.zst: 6 minutes)
-            o = names + (attr & 0xffffff) * 4; z = d.find(b'\0', o)
-            nm = d[o:z if z >= 0 else len(d)].decode('utf-8', 'replace')
-        else: nm = f'#{i}'
-        yield nm, d[doff + s:doff + e]
+    try:
+        yield from sarc.members(d, label)
+    except ValueError as e:
+        red(str(e))
 
 NV_STAGES = ['vs', 'ps', 'gs', 'hs', 'ds', 'cs']   # NVN stage order
 UNITY_NVN2_HEADER = '<37i'
@@ -4052,18 +4067,10 @@ def _pool_init(common, trees, zdicts={}, large_lock=None):
     COMMON, TREES, ZDICTS, LARGE_LOCK = common, trees, zdicts, large_lock
 
 def zs_dicts(romfs):
-    """Tears of the Kingdom compresses its RomFS files with zstd dictionaries (the frame header names one, ID 1 for the shader packages). They ship as Pack/ZsDic.pack.zs:
-    a SARC (itself plain zstd) of *.zsdic files, each a zstd dictionary (magic 0xEC30A437, then its ID). → {ID: dictionary}; {} without that file (Mario's .zs are plain zstd)"""
-    p = os.path.join(romfs, 'Pack/ZsDic.pack.zs')
-    if not os.path.exists(p): return {}
-    d = zstd_mod().decompress(open(p, 'rb').read())
-    return {struct.unpack_from('<I', m, 4)[0]: m for _, m in sarc_members(d, '/Pack/ZsDic.pack.zs') if m[:4] == bytes.fromhex('37a430ec')}
-
-def zs_dict_id(d):
-    """The zstd dictionary a frame names (0: none)"""
-    fhd = d[4] if len(d) > 5 and d[:4] == ZSTD_MAGIC else 0
-    n, o = (0, 1, 2, 4)[fhd & 3], 6 - (fhd >> 5 & 1)   # dictionary ID size; it follows the window descriptor, which single-segment frames omit
-    return int.from_bytes(d[o:o + n], 'little')
+    try:
+        return sarc.zs_dicts(romfs, zstd_mod)
+    except ValueError as e:
+        red(str(e))
 
 def unzs_dict(d, did, where):
     """zstd frames that name dictionary did, decompressed with it from ZDICTS"""
@@ -4580,6 +4587,7 @@ def scan_blob(d, label, out, depth=0, left=None):
     if d[:4] == b'BAHS': out.extend(bahs_shaders(d, label)); return
     if d[:4] == b'NDSR': out.extend(ndsr_shaders(d, label)); return
     if d[:4] == b'NDVE': out.extend(ndve_shaders(d, label)); return
+    if roulibr_table(d): out.extend(roulibr_networks(d, label, 'ROULIBR')); return
     if shaders := sead_prim_shaders(d, label): out.extend(shaders); return
     if d[:len(TFXO)] == TFXO: out.extend(tfxo_shaders(d, label)); return
     if d[:4] == b'MSHD': out.extend(mshd_shaders(d, label)); return
