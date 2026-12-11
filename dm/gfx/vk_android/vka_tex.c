@@ -3055,8 +3055,8 @@ static int *g_sdirty; static int g_nsd, g_sdcap;
 static uint8_t *g_sdflag;
 static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDescriptorSet g_set;
 static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
-typedef struct { samp_par p; VkSampler s; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
-static VkSampler *g_sres; static int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
+typedef struct { samp_par p; VkSampler s[2]; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
+static VkSampler (*g_sres)[2]; static int g_nsres;   // the sampler of each registered ID, found once per registration (sampler_of searches every distinct sampler)
 static VkImageView g_null_view;
 
 // ---------- Texture pool reads (DM_VK_POOL_FB) ----------
@@ -3271,7 +3271,7 @@ void mtl_reg_samp(int id, const samp_par *p) {
     if (id < 0 || id >= 4096 * 4) return;
     pthread_mutex_lock(&g_tmu);
     if (id >= g_nsreg) { int n = g_nsreg ? g_nsreg : 256; while (n <= id) n *= 2; g_sreg = realloc(g_sreg, (size_t)n * sizeof *g_sreg); memset(g_sreg + g_nsreg, 0, (size_t)(n - g_nsreg) * sizeof *g_sreg); g_nsreg = n; }
-    if (id < g_nsres) g_sres[id] = VK_NULL_HANDLE;
+    if (id < g_nsres) g_sres[id][0] = g_sres[id][1] = VK_NULL_HANDLE;
     g_sreg[id] = *p; dirty(&g_sdirty, &g_nsd, &g_sdcap, &g_sdflag, 4096 * 4, id);
     if (!g_sver) g_sver = calloc(4096 * 4, sizeof *g_sver);
     if (g_sver) atomic_fetch_add_explicit(&g_sver[id], 1, memory_order_release);
@@ -3292,9 +3292,11 @@ static void sampler_lod(const samp_par *p, float *lo, float *hi) {
     *lo = isnan(p->lod_min) ? 0.0f : p->lod_min;
     *hi = p->lod_max > *lo ? p->lod_max : *lo;
 }
-static VkSampler sampler_of(const samp_par *p) {
-    for (int i = 0; i < g_nsamp; i++) if (!memcmp(&g_samp[i].p, p, sizeof *p)) return g_samp[i].s;
-    if (g_nsamp >= (int)g_nsamp_slots) { VRED_ONCE("more than %u distinct samplers", g_nsamp_slots); return VK_NULL_HANDLE; }
+static VkSampler sampler_of(const samp_par *p, int integer) {
+    int i = 0;
+    for (; i < g_nsamp; i++) if (!memcmp(&g_samp[i].p, p, sizeof *p)) break;
+    if (i < g_nsamp && g_samp[i].s[integer]) return g_samp[i].s[integer];
+    if (i == g_nsamp && g_nsamp >= (int)g_nsamp_slots) { VRED_ONCE("more than %u distinct samplers", g_nsamp_slots); return VK_NULL_HANDLE; }
     int mip = p->minf >= NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST;
     float lod_min, lod_max; sampler_lod(p, &lod_min, &lod_max);
     float aniso = p->aniso > 1 ? (p->aniso < V.props.limits.maxSamplerAnisotropy ? p->aniso : V.props.limits.maxSamplerAnisotropy) : 1;
@@ -3316,9 +3318,20 @@ static VkSampler sampler_of(const samp_par *p) {
         if (V.minmax) ci.pNext = &red;
         else VRED_ONCE("sampler reduction mode %d not applied: the device has no samplerFilterMinmax", p->reduction);
     } else if (p->reduction) VRED_ONCE("sampler reduction mode %d not applied: not an NVN reduction mode", p->reduction);
+    if (integer) {   // Integer image views cannot use linear filtering. Keep the sampler's addressing and LOD range.
+        ci.magFilter = ci.minFilter = VK_FILTER_NEAREST;
+        ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        ci.anisotropyEnable = ci.compareEnable = VK_FALSE;
+        ci.borderColor = white ? VK_BORDER_COLOR_INT_OPAQUE_WHITE : opaque ? VK_BORDER_COLOR_INT_OPAQUE_BLACK : VK_BORDER_COLOR_INT_TRANSPARENT_BLACK;
+        ci.pNext = NULL;
+    }
     VkSampler s = VK_NULL_HANDLE;
     if (vk.vkCreateSampler(V.dev, &ci, NULL, &s)) return VK_NULL_HANDLE;
-    g_samp = realloc(g_samp, (size_t)(g_nsamp + 1) * sizeof *g_samp); g_samp[g_nsamp++] = (samp_ent){*p, s};
+    if (i == g_nsamp) {
+        g_samp = realloc(g_samp, (size_t)(g_nsamp + 1) * sizeof *g_samp);
+        g_samp[g_nsamp++] = (samp_ent){.p = *p};
+    }
+    g_samp[i].s[integer] = s;
     return s;
 }
 static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSwizzle)(n + 1) : VK_COMPONENT_SWIZZLE_IDENTITY; }   // NVN ZERO ONE R G B A = Vulkan's minus 1
@@ -3602,7 +3615,7 @@ int vka_tex_id_ds_planes(int id) {
     return r;
 }
 typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; uint64_t fence; } vmemo;
-static vmemo g_vm[2048]; static struct { int id; uint32_t ver; VkSampler s; } g_sm[512];
+static vmemo g_vm[2048]; static struct { int id; uint32_t ver; VkSampler s; } g_sm[2][512];
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[((unsigned)id * 7u + dim) & 2047]; }
 static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
     return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && !in_fb(m->im);
@@ -3651,12 +3664,13 @@ int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo h
     if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
     return vka_tex_id_pending(id);
 }
-VkSampler vka_samp_id_rec(int id) {
-    if (id <= 0 || id >= 4096 * 4 || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return vka_samp_id(id);
+static VkSampler samp_id(int id, int integer);
+VkSampler vka_samp_id_rec(int id, int integer) {
+    if (id <= 0 || id >= 4096 * 4 || !g_sver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return samp_id(id, integer);
     uint32_t ver = atomic_load_explicit(&g_sver[id], memory_order_acquire);
-    typeof(g_sm[0]) *m = &g_sm[id & 511];
+    typeof(g_sm[0][0]) *m = &g_sm[integer][id & 511];
     if (m->id == id && m->ver == ver && m->s) return m->s;
-    VkSampler sp = vka_samp_id(id);
+    VkSampler sp = samp_id(id, integer);
     m->id = id; m->ver = ver; m->s = sp;
     return sp;
 }
@@ -3925,12 +3939,12 @@ int vka_tex_id_pending(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-VkSampler vka_samp_id(int id) {
+static VkSampler samp_id(int id, int integer) {
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;
     if (id > 0 && id < g_nsreg) {
         if (id >= g_nsres) { int n = g_nsreg; g_sres = realloc(g_sres, (size_t)n * sizeof *g_sres); memset(g_sres + g_nsres, 0, (size_t)(n - g_nsres) * sizeof *g_sres); g_nsres = n; }
-        if (!(s = g_sres[id])) s = g_sres[id] = sampler_of(&g_sreg[id]);
+        if (!(s = g_sres[id][integer])) s = g_sres[id][integer] = sampler_of(&g_sreg[id], integer);
     }
     pthread_mutex_unlock(&g_tmu);
     return s;
@@ -4203,7 +4217,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {
     for (int k = 0; k < g_nsd; k++) {
         int id = g_sdirty[k]; g_sdflag[id] = 0;
         if (id >= (int)g_nsamp_slots) { VRED_ONCE("sampler ID %d beyond the table (%u)", id, g_nsamp_slots); continue; }
-        VkSampler s = sampler_of(&g_sreg[id]); if (!s) continue;
+        VkSampler s = sampler_of(&g_sreg[id], 0); if (!s) continue;
         ii[nw] = (VkDescriptorImageInfo){s, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
         w[nw] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = 1, .dstArrayElement = (uint32_t)id, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = &ii[nw]};
         if (++nw == BATCH) { vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL); nw = 0; }

@@ -1820,6 +1820,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Limit:** the translator marks a 64-bit max or min on RG32Uint with a pair of 32-bit atomics. The Metal host supports only 32-bit atomic formats, so `dmsh_atomic.py` rejects that marker before compiling the MSL.
 - **Check:** `dm/tools/tests/test_image_atomic_bounds.py` with the rebuilt translator, `DMSH_TEST_METAL=1 DMSH_TEST_GPU=1`: synthetic Maxwell atomics on buffer, 2D, 2D-array and 3D images, compare-and-swaps among them, run on native atomic textures of a Mac GPU under the Metal validation layer (`t_atomic_return.m`). `t_refl.m` checks the atomic flag of a reflected image.
 
+### Indexed image atomics in Vulkan translation
+
+- **Symptom:** an Android shader build reports `Metal image atomics require a statically resolved image handle`. The Vulkan replay skips that shader's dispatch.
+- **Cause:** `Program.cs` passes `TranslationFlags.MetalImageAtomics` when targeting Vulkan. The vendor translator rejects an atomic whose bindless handle it cannot resolve statically. Without that flag, the SPIR-V generator uses an Image-storage scalar pointer as the result type of an access chain through a UniformConstant array of image descriptors.
+- **Open:** a local translator probe removed the Metal restriction and gave the descriptor access chain a UniformConstant pointer to the image element type. The resulting modules passed Vulkan 1.3 validation. Descriptor resolution and image-atomic bounds semantics still need to be verified before running the modules on a phone.
+- **Found on:** [Persona 3 Reload](../../dm/games/040091C0232EE000/README.md#character-lighting-at-iwatodai-station) and [Stellar Blade](../../dm/games/0400341027E14000/README.md#android-opening-on-ayn-thor).
+
 ### A size query on a 2D slot holding a 3D texture (Android)
 
 - **Symptom:** `[RED] vk: shader … binding …: texture ID … has no view of shape 0x81: it reads as unbound` naming a texture of target 2 (`3D`), in a compute shader that writes that same texture as a 3D image. What reads the volume later finds it empty: Orbitals' walls and ground came out black in its split-screen gameplay (the scene colour was right, a later composite multiplied it by a G-buffer channel taken from the empty volume).
@@ -2364,3 +2371,11 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 The Ryujinx translator handles the register-sign form of `PLOP3`, supported 8-bit `IMMA` shapes, `HMNMX2` NaN and BF16 modes, and saturating `I2I` narrowing. Per-thread half accumulators round at the same blocks of eight as the compute lowering. Unverified encodings continue to report unsupported instructions.
 
 The opcode fixtures exercise these forms and check the emitted SPIR-V.
+
+### Vulkan storage-image arrays with a handle in a compute uniform buffer
+
+- **Symptom:** a compute shader has a 32-element storage-image array in set 0, and a binding dump shows every element unbound.
+- **Cause:** reflection can leave an image without a slot when the shader obtains its handle from a word in a uniform buffer addressed through the NVN2 driver constants. The shader clamps the low 20 bits of the handle to select an element.
+- **Candidate fix:** Vulkan replay verifies that every access uses the same fixed word of the same dispatch uniform buffer. It binds that word's image at the element selected by the shader, records the GPU write, and leaves accesses it cannot prove on their existing path. On-device testing confirmed the bindings. The image change alone did not resolve the device loss.
+- **Storage texel buffers:** With one proven uniform handle, replay can lower the array to a scalar descriptor and use the registered texel buffer. The integer image rewrite preserves the values stored by a workgroup-count producer. Shaders that read multiple handle offsets still need separate translation.
+- **Found on:** [Stellar Blade Complete Edition](../../dm/games/0400341027E14000/README.md).

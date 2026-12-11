@@ -559,18 +559,21 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     }
     return w;
 }
-static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp) {
+static void resolve_uniform_images(vka_shader *s, uint32_t *w, size_t nw, int only_lower);
+static VkShaderModule spv_module_(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, vka_shader *compute) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
     if (!w) { *why = err; return VK_NULL_HANDLE; }
+    if (compute) resolve_uniform_images(compute, w, nb / 4, 0);
     if (fcomp && vka_spv_fout_comps(w, nb / 4, fcomp)) memset(fcomp, 0xf, 8);   // a pixel shader's output components (the colour write mask: vka_draw.c)
     prep_words(e, key, &w, &nb);
+    if (compute && e->mod_count == 1) compute->empty_compute = vka_spv_compute_empty(w, nb / 4);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
     VkShaderModule mod = VK_NULL_HANDLE; VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
     free(w);
     if (r) { snprintf(err, errn, "vkCreateShaderModule %d (variant %u of %016llx)", r, m->variant, (unsigned long long)key); *why = err; return VK_NULL_HANDLE; }
     return mod;
 }
-static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(L, e, m, key, why, err, errn, NULL); }
+static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn) { return spv_module_(L, e, m, key, why, err, errn, NULL, NULL); }
 // An instanced variant (vka_draw.c's instanced runs): the base module with the uniform block at `binding` read at data[i + d] (vka_spv_instance), made from the
 // library's SPIR-V; the caller caches it. VK_NULL_HANDLE (the reason logged a few times) when the shader cannot take it
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc) {
@@ -817,6 +820,7 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
     int var = cs_variant(s);
     const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, var);
     size_t nb = 0; uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    if (w && s->resolved_binds) resolve_uniform_images(s, w, nb / 4, 1);
     if (w) prep_words(s->e, s->key, &w, &nb);
     size_t on = 0; uint32_t *o = w ? vka_spv_img_retype(w, nb / 4, 0, umask, smask, &on, err, sizeof err) : NULL;   // (compute: stage 0's binding range)
     if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
@@ -942,6 +946,39 @@ int vka_shader_fout_retyped(vka_shader *s, uint32_t umask, uint32_t smask) {
     VkShaderModule m = vka_shader_fout_module(s, umask, smask);
     return m && m != vka_shader_module(s, DMSH_VK_MOD_BASE);
 }
+// An older library can leave a storage image array without handles even when its index is constant across the dispatch.
+static void resolve_uniform_images(vka_shader *s, uint32_t *w, size_t nw, int only_lower) {
+    unsigned n = s->e->bind_count, driver = UINT32_MAX;
+    const dmsh_vk_bind *binds = vka_shlib_binds(s->lib, s->e);
+    for (unsigned i = 0; i < n; i++) if (binds[i].kind == DMSH_VK_KIND_DRVCB && !binds[i].reg) driver = binds[i].binding;
+    if (driver == UINT32_MAX) return;
+    for (unsigned i = 0; i < n; i++) {
+        const dmsh_vk_bind *im = &binds[i];
+        int texel = im->desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+        if (im->kind != DMSH_VK_KIND_IMG || !(im->flags & DMSH_VK_BF_NOSLOT) || im->count < 2 ||
+            (!texel && im->desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)) continue;
+        if (only_lower && !(s->b[i].flags & VKA_IMAGE_UNIFORM_INDEX)) continue;
+        for (unsigned j = 0; j < n; j++) {
+            const dmsh_vk_bind *buf = &binds[j]; unsigned off;
+            if (buf->kind != DMSH_VK_KIND_UBO_PTR || buf->reg < 0 || buf->reg >= DMSH_C0_CS_UBO_SLOTS || buf->count != 1 || (buf->flags & DMSH_VK_BF_RW)) continue;
+            unsigned row = DMSH_C0_CS_UBO / DMSH_C0_ROW + (unsigned)buf->reg;
+            if (!s->resolved_binds) {
+                s->resolved_binds = malloc(n * sizeof *s->resolved_binds);
+                if (!s->resolved_binds) return;
+                memcpy(s->resolved_binds, s->b, n * sizeof *s->resolved_binds);
+            }
+            if (!vka_spv_uniform_image(w, nw, im->binding, driver, buf->binding, row, s->lib->h->ssbo_align, im->count, texel, &off)) continue;
+            if (only_lower) break;
+            dmsh_vk_bind *b = &s->resolved_binds[i];
+            b->kind = DMSH_VK_KIND_IMG_UBO; b->reg = buf->reg; b->off = off;
+            if (texel) b->count = 1;
+            b->flags = (b->flags & ~DMSH_VK_BF_NOSLOT) | DMSH_VK_BF_RW | VKA_IMAGE_UNIFORM_INDEX;
+            VLOG("shader %016llx binding %u: storage %s handle in uniform slot %d at byte %u", (unsigned long long)s->key, b->binding, texel ? "texel buffer" : "image", b->reg, off);
+            break;
+        }
+    }
+    if (!only_lower && s->resolved_binds) s->b = s->resolved_binds;
+}
 // A new shader of key from L (not in the table yet)
 static vka_shader *make_new(const vka_shlib *L, uint64_t key) {
     vka_shader *s = calloc(1, sizeof *s); if (!s) return NULL;
@@ -954,9 +991,10 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key) {
         why = refusal(L, e);
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";
+        vka_shader *compute = e->stage == DMSH_VK_STAGE_CS && !vka_shlib_module(L, e, DMSH_VK_MOD_SHUFFLE_LDS) ? s : NULL;
         memset(s->fcomp, 0xf, sizeof s->fcomp);
         if (m && V.memu && (e->stage == DMSH_VK_STAGE_TS || e->stage == DMSH_VK_STAGE_MS)) {}   // drawn through compute: its converted modules are made at its first draw (vka_memu.c)
-        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL);
+        else if (m) s->mods[DMSH_VK_MOD_BASE] = spv_module_(L, e, m, key, &why, err, sizeof err, e->stage == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_FOUT_COMPS", 1) ? s->fcomp : NULL, compute);
         if (!why && e->stage == DMSH_VK_STAGE_GS && VKA_ENV("DM_VK_GS_CLAIM", 1)) {   // memory writes: made once per primitive (vka_spv_gs_claim)
             char e2[256] = ""; s->gs_fx = gs_words(s, NULL, NULL, e2, sizeof e2);
             if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
@@ -977,6 +1015,7 @@ static vka_shader *sh_settle(uint64_t key, const vka_shlib *tag, uint64_t ch, vk
         vka_shader *existing = h ? h->sh : NULL;
         pthread_mutex_unlock(&g_mu);
         if (s->mods[0]) vk.vkDestroyShaderModule(V.dev, s->mods[0], NULL);
+        free(s->resolved_binds);
         free(s);
         if (own) { vka_shlib_close(own); free(own); }
         if (!existing) VRED_ONCE("out of host memory while caching a shader");
