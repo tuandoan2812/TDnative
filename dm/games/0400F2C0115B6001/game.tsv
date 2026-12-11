@@ -28,6 +28,8 @@ zip_store	.bwav:.png:.webm:.zs:.metallib
 # Not tested without them on this program.
 tex_flush_upload	on
 tex_dirty_upload	on
+# The Android prologue issues SetRenderEnableConditional, as the Switch version does.
+render_cond	on
 
 # ---- Memory ----
 # The NPDM declares 72 MB of system resource (virtual address memory), and nninitStartup asks for a 7.88 GB heap (0x1f8a00000).
