@@ -1086,6 +1086,15 @@ vka_shader *vka_shader_by_key(uint64_t key) {
     return ok ? vka_shader_make(&g_lib, key) : NULL;
 }
 int vka_shader_lib_has(uint64_t key) { int ok = lib_ready(); return ok && (vka_shlib_find(&g_lib, key) || mod_find(key) || sibling_find(key)); }
+// key names no shader this run can make: a library is there and neither it nor its module and sibling libraries have key, and key is no compute or vertex form of a
+// task / mesh shader drawn through compute. With no library (g_lib_empty) every shader comes from the run-time layer, which may still gain it: never absent then.
+// The prewarm threads ask before vka_shader_by_key, so a record of an earlier game or shader library version is dropped with a line saying so, instead of make_new's
+// [RED] "its draws are skipped", which is for a draw (Pokemon Pokopia's first start after its 3.0.0 update: four 2.0.1 keys of the list read as skipped draws)
+int vka_shader_absent(uint64_t key) {
+    if (!lib_ready() || g_lib_empty) return 0;
+    if (vka_shlib_find(&g_lib, key) || mod_find(key) || sibling_find(key)) return 0;
+    return !(V.memu && vka_shader_memu_key(key));
+}
 int vka_shader_memu_key(uint64_t key) {
     int ok = lib_ready();
     if (!ok || vka_shlib_find(&g_lib, key)) return 0;

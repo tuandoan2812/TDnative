@@ -133,6 +133,8 @@ The first boot shows the language list: `A`, `LUp`, `A` picks English. The chara
 
 ## Found on this game
 
+- [Prewarm records of an earlier shader library](../../../docs/reference/rendering.md#prewarm-records-of-an-earlier-shader-library-read-as-skipped-draws).
+
 - [A save on removable Android storage aborted at mount](../../../docs/reference/services.md#a-save-on-removable-android-storage-aborted-at-mount): native save ownership on the Thor's removable card.
 
 - [Range reads for LINKDATA and IDRK archives in packed dumps](../../../docs/reference/memory.md#trinity-shader-scans-materialized-the-entire-archive-android).
