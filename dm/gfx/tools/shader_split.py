@@ -1168,6 +1168,15 @@ KPKA_BLOCKS = 0x20         # header feature: a block table follows the entries
 KPKA_HASH_TABLE = 0x40    # header feature: a hash table before the optional block table
 KPKA_IN_BLOCKS = 0x1000000   # entry attribute: the entry's data is in the block table's blocks
 SDF_STAGES = ['vs', 'hs', 'ds', 'gs', 'ps', 'cs']   # an SDF entry's stage offsets, in BNSH order
+
+def kpka_header(f, path):
+    h = f.read(16)
+    if h[:4] != KPKA: return None
+    if len(h) != 16: red(f'{path}: truncated KPKA header')
+    ver, feat, n = struct.unpack_from('<BxHI', h, 4)
+    if ver != 4 or feat & ~(KPKA_BLOCKS | KPKA_HASH_TABLE): red(f'{path}: unsupported PAK version {ver} or features {feat:#x}')
+    return feat, n
+
 def kpka_entries(path):
     """Capcom's RE Engine PAK (Monster Hunter Rise: re_chunk_000.pak plus 16 .patch_NNN.pak, 19.6 GB): 'KPKA', u8 version 4, u8 minor version, u16 features, u32 count, u32 fingerprint,
     then count 0x30-byte entries {u64 path hash, u64 offset, u64 stored length, u64 length, u64 attributes, u64 checksum}. Monster Hunter Rise's PAKs are minor version 0 with no feature
@@ -1175,11 +1184,12 @@ def kpka_entries(path):
     Resident Evil Requiem patch PAKs also place a hash table between the entries and the block table.
     Attribute bits 0-3: 0 stored, 1 raw deflate, 2 zstd. → [(path hash, offset, stored length, length, attributes)]"""
     with open(path, 'rb') as f:
-        h = f.read(16)
-        if h[:4] != KPKA: return None
-        ver, feat, n = h[4], struct.unpack_from('<H', h, 6)[0], struct.unpack_from('<I', h, 8)[0]
-        if ver != 4 or feat & ~(KPKA_BLOCKS | KPKA_HASH_TABLE): red(f'{path}: unsupported PAK version {ver} or features {feat:#x}')
-        t = f.read(0x30 * n)
+        header = kpka_header(f, path)
+        if header is None: return None
+        _, n = header
+        table_size = 0x30 * n
+        if table_size > os.path.getsize(path) - 16: red(f'{path}: truncated KPKA entry table')
+        t = f.read(table_size)
     return [e[:5] for e in struct.iter_unpack('<Qqqqqq', t)]
 
 @functools.lru_cache(maxsize=8)
@@ -1189,9 +1199,9 @@ def kpka_blocks(path):
     is stored, any other is one zstd frame of a whole block (the last block of an entry is padded). An entry with attribute KPKA_IN_BLOCKS starts at the block its offset field names, and its
     stored length is the sum of its blocks' stored lengths. → (block length, [(offset, stored length)]), or None"""
     with open(path, 'rb') as f:
-        h = f.read(16)
-        if h[:4] != KPKA: return None
-        feat, n = struct.unpack_from('<HI', h, 6)
+        header = kpka_header(f, path)
+        if header is None: return None
+        feat, n = header
         if not feat & KPKA_BLOCKS: return None
         size = os.path.getsize(path)
         offset = 16 + 0x30 * n
