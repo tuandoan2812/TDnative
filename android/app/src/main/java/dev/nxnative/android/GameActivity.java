@@ -46,7 +46,6 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1115,11 +1114,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             }
 
             // Only use sibling packs published by this root pack. An older Prepare can leave extra directories.
-            Map<Integer, String> programRomfs = new LinkedHashMap<>();
             Pack rootPack = program == 0 ? pack : Pack.read(basePack);
-            programRomfs.putAll(rootPack.romfsProgramPaths(game));
-            programRomfs.putAll(pack.romfsProgramPaths(game));
-            if (program > 0) programRomfs.putIfAbsent(0, rootPack.romfsPath(game));
+            Map<Integer, String> programRomfs = rootPack.romfsProgramPaths(game);
+            if (program > 0) {
+                programRomfs.putAll(pack.romfsProgramPaths(game));
+                if (!programRomfs.containsKey(0) && rootPack.titleId.endsWith("00"))
+                    programRomfs.put(0, rootPack.romfsPath(game));
+            }
             long activeId = Long.parseUnsignedLong(progId, 16);
             for (int i : rootPack.siblingPrograms(program)) {
                 File siblingDir = i == 0 ? basePack : new File(basePack, "p" + i);
