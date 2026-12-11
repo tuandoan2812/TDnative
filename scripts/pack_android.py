@@ -1108,6 +1108,11 @@ def pack_programs(a, folder, out, work, g):
     return done
 
 
+def combined_xenoblade_romfs(app, romfs):
+    # This edition's flattened root package holds both the original and edition archive pairs.
+    return app == 0x0400453019AA8001 and all((romfs / name).is_file() for name in ('sts.arh', 'sts.ard', 'stso.arh', 'stso.ard'))
+
+
 def main():
     ap = argparse.ArgumentParser(description='Pack a dumped game for the Android launcher: its code modules rewritten with --target android, no RomFS')
     ap.add_argument('game', type=Path, help='the game folder (base/exefs, base/romfs or an update\'s romfs, updates/<version>/, dlc/), or a .nup file')
@@ -1210,6 +1215,8 @@ def main():
         top = folder.parent if pack_dump.nup.is_nup(folder) else folder   # a NUP file's paths are `<name>.nup:<package>/...`, relative to its folder
         rel = lambda p: p.relative_to(top).as_posix()
         sibling_romfs = []
+        if not a.program and combined_xenoblade_romfs(app, romfs):
+            sibling_romfs.append(('romfs_program', f'0\t{rel(romfs)}'))
         for n, _ in progs:
             found_program = pack_dump.program_dir(folder, n)
             if found_program and (program_romfs := found_program[1] / 'romfs').is_dir():

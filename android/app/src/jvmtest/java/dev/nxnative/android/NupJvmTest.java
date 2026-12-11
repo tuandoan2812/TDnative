@@ -178,6 +178,7 @@ public final class NupJvmTest {
             packRows(z, t);
         }
         packRows(raw, t);
+        combinedRomfs(repo, t);
         picked(raw, d, t);
         // A .nup without the add-on: its aoc row's own .nup (beside it, with the add-on) is linked instead
         File nodlc = pack(repo, d, new File(t, "NoDlc.nup"), PYTHON, true, "--only", "base,update");
@@ -390,6 +391,35 @@ public final class NupJvmTest {
         check(p.romfsPath(nup) == null, tag + "a missing package: null");
         p = Pack.read(packDir(t, "pack-addon", nup.getName() + ":addon/" + AOC + "/romfs", null));
         check(p.romfsPath(nup).equals(abs + ":addon/" + AOC + "/romfs"), tag + "addon selector");
+    }
+
+    static void combinedRomfs(File repo, File t) throws Exception {
+        String title = "0400453019AA8001";
+        File game = new File(t, "Combined"), romfs = new File(game, "base/romfs");
+        write(new File(game, "base/exefs/main.npdm"), npdm(Long.parseUnsignedLong(title, 16), 0));
+        write(new File(game, "base/exefs/main"), nso(1, 200));
+        for (String file : List.of("sts.arh", "sts.ard", "stso.arh", "stso.ard"))
+            write(new File(romfs, file), new byte[] {1});
+        File archive = pack(repo, game, new File(t, "Combined.nup"), PYTHON, true);
+        File dir = new File(t, "combined-pack");
+        write(new File(dir, "main.patched.bin"), new byte[1]);
+        File manifest = new File(dir, "pack.tsv");
+        String rows = "format\t1\ntarget\tandroid\ntitle_id\t" + title + "\nname\tGame\nversion\t0\nromfs\tbase/romfs\nmodules\tmain\n";
+        Files.writeString(manifest.toPath(), rows);
+        Pack p = Pack.read(dir);
+        check(p.romfsProgramPaths(game).equals(Map.of(0, romfs.getPath())), "legacy folder pack maps combined RomFS to index 0");
+        check(p.romfsProgramPaths(archive).equals(Map.of(0, Nup.spec(archive, "base", "romfs"))), "legacy .nup pack maps combined RomFS to index 0");
+        Files.delete(new File(romfs, "sts.ard").toPath());
+        check(p.romfsProgramPaths(game).isEmpty(), "legacy folder pack needs both programs' archive pairs");
+        Files.writeString(manifest.toPath(), rows.replace(title, "040015100B514001"));
+        check(Pack.read(dir).romfsProgramPaths(archive).isEmpty(), "another program-1 title gets no implicit index 0");
+        Files.writeString(manifest.toPath(), rows + "romfs_program\t0\tbase/romfs\n");
+        check(Pack.read(dir).romfsProgramPaths(archive).equals(Map.of(0, Nup.spec(archive, "base", "romfs"))), "explicit shared row follows the main row across formats");
+        write(new File(game, "original/romfs/file"), new byte[] {1});
+        Files.writeString(manifest.toPath(), rows + "romfs_program\t0\toriginal/romfs\n");
+        write(new File(romfs, "sts.ard"), new byte[] {1});
+        check(Pack.read(dir).romfsProgramPaths(game).equals(Map.of(0, new File(game, "original/romfs").getPath())), "an explicit separate index-0 RomFS wins");
+        check(Pack.read(dir).romfsProgramPaths(archive).isEmpty(), "a missing explicit index-0 RomFS stays missing");
     }
 
     /**
