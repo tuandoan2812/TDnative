@@ -346,7 +346,7 @@ static partial class SwshXlate
                     var stores = new JsonArray();
                     foreach (var store in p.Info.FirstStores)
                     {
-                        stores.Add(new JsonObject { ["reg"] = store.Reg, ["word"] = store.Word, ["value"] = store.Value });
+                        stores.Add((JsonNode)new JsonObject { ["reg"] = store.Reg, ["word"] = store.Word, ["value"] = store.Value });
                     }
                     res["first_store"] = stores;
                 }

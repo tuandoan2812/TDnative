@@ -153,7 +153,10 @@ def graphicsScaleOf = { String game ->
     def labels = rows.findAll { c -> c.size() > 4 }.collect { c -> "${c[1].trim()}=${c[4].trim()}" }.join(',')
     'scale:' + scales + (labels.isEmpty() ? '' : ';' + labels)
 }
-def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' : graphicsScaleOf(game) }
+// A res_levels game with res_choice rows gets "window;<choice>=<largest size>|<same choice>|…,…" (Profile.windowChoices: the choices it offers, in that order, and what each gives)
+def windowChoicesOf = { String game -> tsvRows(game, 'res_choice').collect { c -> c.collect { it.trim() }.findAll { !it.isEmpty() } }.findAll { it.size() >= 3 }
+    .collect { c -> "${c[1]}=${c.drop(2).join('|')}" }.join(',') }
+def resolutionOf = { String game -> !renderOf(game).isEmpty() ? renderOf(game) : !windowTableOf(game).isEmpty() ? windowTableOf(game) : !tsvRows(game, 'window_fn').isEmpty() || !tsvRows(game, 'res_levels').isEmpty() ? 'window' + (windowChoicesOf(game).isEmpty() ? '' : ';' + windowChoicesOf(game)) : graphicsScaleOf(game) }
 // The RomFS checks (game.tsv romfs_check rows, as "<path>|<line>|<expected or main>", ';' between them: Profile.romfsChecks, RomfsCheck.java)
 def romfsChecksOf = { String game -> tsvRows(game, 'romfs_check').findAll { it.size() >= 4 }.collect { c -> [c[1].trim(), c[2].trim(), c[3].trim().replaceAll(/[\\"]/, ' ')].join('|') }.join(';') }
 // The profile's GPU timestamp mode (game.tsv gpu_timestamps: segment or submission, the host's default when it has no row): Game settings › GPU timing names it as "Game default"

@@ -1550,4 +1550,19 @@
     <string name="prepare_survey_running">Odczytywanie plików gry…</string>
     <string name="prepare_tool_stalled">Narzędzie przygotowania przestało pracować.</string>
     <string name="prepare_step_log_detail">Szczegóły znajdują się w dzienniku tego etapu.</string>
+    <string name="game_res_up_to">Do %1$s (dynamiczna)</string>
+    <string name="game_res_up_to_own">Do %1$s (dynamiczna, własna gry)</string>
+    <string name="game_res_draws_here">%1$s · tutaj rysuje %2$s</string>
+    <string name="render_res_custom_setup">Własna konfiguracja</string>
+    <string name="game_res_not_live">Rozdzielczość gry: ten host nie może jej zmienić w trakcie gry; zadziała od następnego uruchomienia</string>
+    <string name="render_res_window_not_live">Rozdzielczość: ten host nie może zmienić okna w trakcie gry; zadziała od następnego uruchomienia</string>
+    <string name="render_res_not_live">Rozdzielczość: ten host nie może jej zmienić w trakcie gry; zadziała od następnego uruchomienia</string>
+    <string name="res_preset_note">Okno i obraz 3D razem; niższa jest szybsza i mniej ostra. W uruchomionej grze okno zmienia się od razu, obraz 3D przy następnym uruchomieniu gry.</string>
+    <string name="res_preset_recommended">%1$s (zalecane)</string>
+    <string name="res_preset_game_own">%1$s (własne gry)</string>
+    <string name="res_preset_about">około %1$s</string>
+    <string name="res_preset_window_own">własne gry</string>
+    <string name="res_preset_scene_own">własna rozdzielczość dynamiczna gry</string>
+    <string name="res_preset_scene_floor">dynamiczna, co najmniej %1$s</string>
+    <string name="res_preset_detail">okno %1$s · 3D %2$s</string>
 </resources>
