@@ -229,6 +229,13 @@
 - **Fix:** Use the bounds-checked C decoder bundled in `libnxpack.so`. The existing Python decoder serves desktop builds, older packers and diagnostic replay of invalid streams.
 - **Found on:** Android host and tool checks.
 
+### Dictionary-compressed NROs
+
+- **Symptom:** Prepare cannot find a registered NRO and stops before rewriting the game's code.
+- **Cause:** A loose `.nro.zs` names a Zstandard dictionary from the RomFS's `Pack/ZsDic.pack.zs`. A decoder without that dictionary cannot read its NRO header.
+- **Fix:** Share the SARC and dictionary readers with the shader split. Decode the loose module with the dictionary named by its frame, check its declared size and use the registered NRR hash to identify it.
+- **Found on:** [Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md).
+
 ### The NRO scan fills the disk with temporary copies of a file inside an `.nx`
 
 - **Symptom:** `pack_android.py` of an `.nx` stops at "finding the NROs": `[RED] nro_collect.py exit code 1`, `OSError: [Errno 28] No space left on device` in `nx.py` `fileno`. The drive of `TEMP` (or `DM_TEMP`) fills by tens of GB within a minute.
