@@ -1735,7 +1735,7 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** the indexed `MountRom` overload originally took only index 0 as `DM_ROMFS`. Xenoblade X's Switch 2 Edition runs program 1 and mounts `rom` with index 0 and `romo` with index 1. Its flattened root package contains both programs' archive pairs in one RomFS. The switch to explicit sibling mounts exposed old packs that had only a single RomFS row for that package.
 - **Fix:** the active program's index falls back to `DM_ROMFS` (`hle_fs.c`). The Android packer records `romfs_program 0` for the combined Xenoblade X package. For old root packs the launcher verifies both archive pairs before supplying `DM_ROMFS_PROGRAM_0`. An absent sibling's mount still fails as a missing target.
 - **Check:** `t_fs`: the program's own index mounts `DM_ROMFS`, with a program 1 profile and a program 0 one; another program's index fails as a missing target without its `DM_ROMFS_PROGRAM_<n>` and mounts it when set.
-- **Found on:** Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition (`0400453019AA8001`).
+- **Found on:** [Xenoblade Chronicles X: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400453019AA8001/README.md#files-and-shaders).
 
 ### `nn::jit` taken over by the host
 

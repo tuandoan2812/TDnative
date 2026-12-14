@@ -720,8 +720,12 @@ final class SidePanel extends FrameLayout {
                 int v = Prefs.FPS_CAPS[i];
                 RadioButton b = new RadioButton(act);
                 b.setId(2000 + i);
-                b.setText(v == 0 ? Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
-                if (v == cur || v == 0 && cur < 0) b.setChecked(true);   // a cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it
+                boolean one = Prefs.ownRateCap(game(), v);   // fps_own: the game's own and its rate are one choice, Default, <fps> fps
+                b.setText(v == 0 ? one ? Tx.s(R.string.game_default_n_fps, Prefs.fpsOwn(game())) : Tx.s(R.string.game_the_game_s_own) : Tx.s(R.string.game_n_fps, v));
+                if (one && v > 0) b.setVisibility(GONE);   // kept as a child: refresh enables the choices by index
+                // A cap the launcher does not offer (40, 45 from env.txt or DM_CTL): none checked, the line below says it. The hidden row of the game's own rate is never
+                // checked: Default, <fps> fps stands for it (the RadioGroup keeps the last row checked, which would leave the visible choices unchecked)
+                if (!(one && v > 0) && (v == cur || v == 0 && (cur < 0 || Prefs.ownRateCap(game(), cur)))) b.setChecked(true);
                 caps.addView(b);
             }
             caps.setOnCheckedChangeListener((g, id) -> {
@@ -992,13 +996,13 @@ final class SidePanel extends FrameLayout {
         }
         Button r = row(ID_RES, winTitle, (Prefs.ownWindow(act, game()) ? GameSettings.windowChoiceLabel(p, cur) : Tx.s(R.string.game_game_default_dot, GameSettings.windowChoiceLabel(p, cur))));
         r.setOnClickListener(v -> {
-            String[] wins = p.windowChoices(Prefs.WINDOWS);   // a res_levels game's res_choice rows, else every size
-            String[] labels = new String[wins.length + 1];
+            String[] ws = Prefs.windows(game());   // a game named by its 3D scene lists its own (Profile.sceneWindows), a res_levels game its res_choice rows, else every size
+            String[] labels = new String[ws.length + 1];
             labels[0] = Tx.s(R.string.game_default_value, GameSettings.windowChoiceLabel(p, Prefs.defaultWindow(act, game())));
-            for (int i = 0; i < wins.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, wins[i]);
-            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(wins).indexOf(p.windowChoice(cur))) : 0;
+            for (int i = 0; i < ws.length; i++) labels[i + 1] = GameSettings.windowChoiceLabel(p, ws[i]);
+            int checked = Prefs.ownWindow(act, game()) ? 1 + Math.max(0, java.util.Arrays.asList(ws).indexOf(Prefs.windowValue(game(), cur))) : 0;
             new AlertDialog.Builder(act).setTitle(winTitle).setSingleChoiceItems(labels, checked, (d, w) -> {
-                Prefs.gameWindow(act, game(), w == 0 ? null : wins[w - 1]);   // the game's own setting: the next start takes it too
+                Prefs.gameWindow(act, game(), w == 0 ? null : ws[w - 1]);   // the game's own setting: the next start takes it too
                 if (!ps.isEmpty()) Prefs.resPreset(act, game(), ResPresets.ADVANCED);   // a window chosen under Advanced keeps Advanced
                 if (now) {
                     int[] m = p.resolutionLive(Prefs.gameWindow(act, game()));

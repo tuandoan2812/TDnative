@@ -335,6 +335,8 @@ def header_one(g):
     if mfb not in ('on', 'off'): sys.exit(f"{g.id}: mem_fileback must be on or off: {mfb}")
     pgb = g.get('pool_giveback', 'sync')   # Android: where a finalized pool's placed memory is given back (vka_mem.c mtl_pool_del; DM_VK_GIVEBACK_ASYNC overrides): sync on the game's thread, async on a worker
     if pgb not in ('sync', 'async'): sys.exit(f"{g.id}: pool_giveback must be sync or async: {pgb}")
+    acqw = g.get('acquire_wait', 'sync')   # where nvnWindowAcquireTexture's wait for its slot runs (hle_nvn.c acq_blocking; DM_NVN_ACQ_BLOCKING overrides): sync = the acquire sync's, as on the console (on Android the image comes back after the next present's rendering); acquire = in the acquire, the sync standing for the image's own present (the host before #642)
+    if acqw not in ('sync', 'acquire'): sys.exit(f"{g.id}: acquire_wait must be sync or acquire: {acqw}")
     utp = g.get('ue_texture_pool', '0')   # Unreal's r.Streaming.PoolSize in MB, raised to this on the Mac (hle_uecvar.c; DM_UE_TEXTURE_POOL overrides, and turns it on for iOS): 0 = the game's own pool
     if not utp.isdigit(): sys.exit(f"{g.id}: ue_texture_pool must be megabytes (0 = the game's own pool): {utp}")
     ufc = g.get('ue_fps_cvar', 't.MaxFPS')   # the Unreal console variable the host writes fps_target into (hle_fpslock.c; found by name by the rewriter, ue_cvar.py NAMES): a game's own frame limit its settings apply to t.MaxFPS
@@ -506,6 +508,24 @@ def header_one(g):
         if wfn: sys.exit(f'{g.id}: graphics_scale and window_fn are two levers for one setting: keep one')
     # Dynamic resolution level lists, one row per main build: <main build ID> <size table offset> <levels> <list offset>:<length>... (loader.c levels_apply): for a game
     # with no window getter, DM_WINDOW_SIZE=WxH caps the render size by lowering the lists (Game resolution as with window_fn: build.gradle resolutionOf)
+    # A frame size in main's read-only data, one row per main build: <main build ID> <offset> <the game's own WxH> [<the largest WxH>] (loader.c row_apply): DM_WINDOW_SIZE=WxH
+    # writes a size no larger than the largest there (the game's own without it: the largest a mode of the game uses, whose targets it sizes; Game resolution as with window_fn:
+    # build.gradle resolutionOf)
+    wrow = []
+    for r in g.values('window_row') if g.get('window_row', '') else []:
+        m = re.fullmatch(r'(\d{1,5})x(\d{1,5})', r[2]) if len(r) in (3, 4) else None
+        mx = re.fullmatch(r'(\d{1,5})x(\d{1,5})', r[3]) if m and len(r) == 4 else m
+        if not m or not mx or not re.fullmatch(r'[0-9a-f]{32}', r[0]) or not re.fullmatch(r'0x[0-9a-fA-F]+', r[1]) or not int(m.group(1)) or not int(m.group(2)) \
+                or int(mx.group(1)) < int(m.group(1)) or int(mx.group(2)) < int(m.group(2)):
+            sys.exit(f"{g.id}: window_row takes <main build ID (32 hex)> <offset> <the game's own WxH> [<the largest WxH, no smaller than the game's own>]: {r}")
+        wrow.append('{' + q(r[0]) + f', {r[1]}, {m.group(1)}, {m.group(2)}, {mx.group(1)}, {mx.group(2)}' + '}')
+    # The 3D scene's size as a part of the frame (the Android launcher names Game resolution's choices by it: build.gradle resolutionOf): window_scene <n>, the scene 1/n of the frame
+    if g.get('window_scene', ''):
+        if not wrow or not re.fullmatch(r'[1-4]', g.get('window_scene', '').strip()):
+            sys.exit(f"{g.id}: window_scene takes <n> (1 to 4: the 3D scene is 1/n of the frame on each axis), with window_row rows")
+    if wrow:
+        for k in ('graphics_scale', 'window_fn', 'res_levels'):
+            if g.get(k, ''): sys.exit(f'{g.id}: window_row and {k} are two levers for one setting: keep one')
     rlv = []
     if g.get('res_levels', ''):
         for r in g.values('res_levels'):
@@ -549,7 +569,7 @@ def header_one(g):
             ow, oh = map(int, sz(kv['original']).groups()); mw, mh = map(int, sz(kv['max_render']).groups())
             rows_c = ', '.join('{' + ', '.join(e.groups()) + '}' for e in ents)
             rcf.append('{' + q(r[0]) + f', {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {{{rows_c}}}, {ow}, {oh}, {mw}, {mh}, {kv["min"]}' + '}')
-        for k in ('graphics_scale', 'window_fn', 'res_levels'):
+        for k in ('graphics_scale', 'window_fn', 'res_levels', 'window_row'):
             if g.get(k, ''): sys.exit(f'{g.id}: render_cfg and {k} are two levers for one setting: keep one')
         qr = g.values('render_quality')
         words = dict(w.split('=', 1) for w in ' '.join(qr[0]).split() if '=' in w) if len(qr) == 1 else {}
@@ -761,6 +781,7 @@ def header_one(g):
          f'#define DM_GAME_UE_LOD_SCALE {uls_f!r}f',
          f'#define DM_GAME_MEM_FILEBACK {int(mfb == "on")}',
          f'#define DM_GAME_POOL_GIVEBACK_ASYNC {int(pgb == "async")}',
+         f'#define DM_GAME_ACQ_BLOCKING {int(acqw == "acquire")}',
          f'#define DM_GAME_UE_FPS_CVAR {q(ufc)}',
          *([f'#define DM_GAME_UE_SET {{' + ', '.join(f'{{{q(n)}, {q(v)}, {q(e)}, {ref}}}' for n, v, e, ref in ues) + '}'] if ues else []),
          f'#define DM_GAME_PRESENT_SNAP {int(ps == "on")}',
@@ -813,6 +834,7 @@ def header_one(g):
          '#define DM_GAME_RT_POOL {' + (', '.join(rtp) or '{"", "", 0, 0, 0, 0, {0}, {0}, {0}, 0}') + '}', f'#define DM_GAME_NRT_POOL {len(rtp)}',
          '#define DM_GAME_RES_LEVELS {' + (', '.join(rlv) or '{"", 0, 0, 0, {{0, 0}}}') + '}', f'#define DM_GAME_NRES_LEVELS {len(rlv)}',
          *fgl,
+         '#define DM_GAME_WINDOW_ROW {' + (', '.join(wrow) or '{"", 0, 0, 0, 0, 0}') + '}', f'#define DM_GAME_NWINDOW_ROW {len(wrow)}',
          *wtl,
          *([f'#define DM_GAME_NVN_API_MAJOR {api.split(".")[0]}', f'#define DM_GAME_NVN_API_MINOR {api.split(".")[1]}'] if g.get('device_api', '') else []),   # without the key: by the SDK version (hle_nvn.c nvn_api)
          '']

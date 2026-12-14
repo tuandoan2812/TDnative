@@ -808,14 +808,18 @@ final class GameSettings {
     }
 
     static String windowChoiceLabel(Profile p, String choice) {
-        String name = Prefs.windowName(choice, false);
+        // by the 3D scene for a game that names it (Profile.sceneWindows, sceneName)
+        String name = p != null && p.sceneWindows() != null ? p.sceneName(p.sceneChoice(choice), false) : Prefs.windowName(choice, false);
         return p == null ? name : p.windowLabel(choice, name);
     }
 
     static String capLabel(MainActivity a, String id) {
-        String l = Prefs.limited(id) ? Prefs.paceLabel(Prefs.paceCap(a, id)) : MainActivity.capLabel(Prefs.fpsCap(a, id));
-        return l;
+        if (Prefs.limited(id)) return Prefs.paceLabel(Prefs.paceCap(a, id));
+        return capName(id, Prefs.fpsCap(a, id));
     }
+
+    /** A cap's name for this game: fps_own's one choice is Default, <fps> fps */
+    static String capName(String id, int v) { return Prefs.ownRateCap(id, v) ? Tx.s(R.string.game_default_n_fps, Prefs.fpsOwn(id)) : MainActivity.capLabel(v); }
 
     /** Registers a row of a recommended setting: refresh gives it its tag and its "Recommended: …" line */
     private static Ui.Setting track(java.util.Map<String, Ui.Setting> rows, String setting, Ui.Setting s) { rows.put(setting, s); return s; }
@@ -1007,14 +1011,13 @@ final class GameSettings {
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
-        String[] wins = mp != null ? mp.windowChoices(Prefs.WINDOWS) : Prefs.WINDOWS;   // a res_levels game's res_choice rows, else every size
-        String[] labels = new String[wins.length + 1];
+        String[] ws = Prefs.windows(g.titleId);   // a game named by its 3D scene lists its own (Profile.sceneWindows), a res_levels game its res_choice rows, else every size
+        String[] labels = new String[ws.length + 1];
         labels[0] = Tx.s(R.string.game_default_value, windowChoiceLabel(mp, Prefs.defaultWindow(a, g.titleId)));
-        for (int i = 0; i < wins.length; i++) labels[i + 1] = windowChoiceLabel(mp, wins[i]);
-        String cur = mp != null ? mp.windowChoice(Prefs.gameWindow(a, g.titleId)) : Prefs.gameWindow(a, g.titleId);
-        int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(wins).indexOf(cur)) : 0;
+        for (int i = 0; i < ws.length; i++) labels[i + 1] = windowChoiceLabel(mp, ws[i]);
+        int checked = Prefs.ownWindow(a, g.titleId) ? 1 + Math.max(0, Arrays.asList(ws).indexOf(Prefs.windowValue(g.titleId, Prefs.gameWindow(a, g.titleId)))) : 0;
         new PadFocus.Builder(a).setTitle(windowTitle(g) + " · " + g.name).setSingleChoiceItems(labels, checked, (x, w) -> {
-            Prefs.gameWindow(a, g.titleId, w == 0 ? null : wins[w - 1]);
+            Prefs.gameWindow(a, g.titleId, w == 0 ? null : ws[w - 1]);
             keepAdvanced(a, g);
             x.dismiss();
             done.run();
@@ -1100,21 +1103,27 @@ final class GameSettings {
             }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();
             return;
         }
-        int n = Prefs.FPS_CAPS.length;
-        String[] labels = new String[n + 2];
-        Integer rc = Prefs.recCap(a, g.titleId);
-        labels[0] = firstLabel(rc != null ? MainActivity.capLabel(rc) : null, MainActivity.capLabel(Prefs.fpsCap(a)));
-        labels[1] = MainActivity.capLabel(-1);
-        int checked = 0;
-        boolean own = Prefs.ownFpsCap(a, g.titleId);
-        int cur = Prefs.fpsCap(a, g.titleId);
-        if (own && cur < 0) checked = 1;
-        for (int k = 0; k < n; k++) {
-            labels[k + 2] = MainActivity.capLabel(Prefs.FPS_CAPS[k]);
-            if (own && Prefs.FPS_CAPS[k] == cur) checked = k + 2;
+        // Settings' (or the recommended) cap first, then Default, the game's own and the caps; for a game with fps_own, Default, the game's own and its rate are one choice,
+        // Default, <fps> fps
+        String id = g.titleId;
+        Integer rc = Prefs.recCap(a, id);
+        List<String> labels = new ArrayList<>();
+        List<Integer> vals = new ArrayList<>();   // the cap each choice stores (null: Settings' again)
+        int sv = Prefs.fpsCap(a);   // Settings' cap; fps_own's one choice by its rate here (Default (Settings: 60 fps), not Default twice)
+        labels.add(firstLabel(rc != null ? capName(id, rc) : null, Prefs.ownRateCap(id, sv) ? Tx.s(R.string.game_n_fps, Prefs.fpsOwn(id)) : capName(id, sv)));
+        vals.add(null);
+        boolean merged = Prefs.fpsOwn(id) > 0;
+        if (!merged) { labels.add(MainActivity.capLabel(-1)); vals.add(-1); }
+        for (int v : Prefs.FPS_CAPS) {
+            if (merged && v == Prefs.fpsOwn(id)) continue;   // in Default, <fps> fps
+            labels.add(capName(id, v));
+            vals.add(v);
         }
-        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_frame_rate_cap), g.name)).setSingleChoiceItems(labels, checked, (x, w) -> {
-            Prefs.fpsCap(a, g.titleId, w == 0 ? null : w == 1 ? -1 : Prefs.FPS_CAPS[w - 2]);
+        int checked = 0;
+        int cur = Prefs.fpsCap(a, id);
+        if (Prefs.ownFpsCap(a, id)) for (int k = 1; k < vals.size(); k++) if (vals.get(k) == cur || merged && vals.get(k) == 0 && Prefs.ownRateCap(id, cur)) checked = k;
+        new PadFocus.Builder(a).setTitle(Tx.s(R.string.game_title_for, Tx.s(R.string.common_frame_rate_cap), g.name)).setSingleChoiceItems(labels.toArray(new String[0]), checked, (x, w) -> {
+            Prefs.fpsCap(a, id, vals.get(w));
             x.dismiss();
             done.run();
         }).setNegativeButton(Tx.s(R.string.common_cancel), null).show();

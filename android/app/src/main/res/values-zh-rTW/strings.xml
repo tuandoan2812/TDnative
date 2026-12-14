@@ -618,6 +618,7 @@
     <string name="game_menu_gpu_driver">GPU driver: %1$s</string>
     <string name="game_menu_system_driver">System</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">預設，%1$d fps</string>
     <string name="game_size_percent">大小 %1$d %%</string>
     <string name="game_button_mapping_applies">按鍵映射：%1$s，下次啟動生效</string>
     <string name="game_whole_frames">此遊戲以整影格執行：%1$d fps 將以 %2$d fps 執行，保持完整遊戲速度。</string>
@@ -1040,6 +1041,8 @@
     <string name="game_phone_540p_960x540">手機 540p (960x540)</string>
     <string name="game_phone_720p_1280x720">手機 720p (1280x720)</string>
     <string name="game_phone_900p_1600x900">手機 900p (1600x900)</string>
+    <string name="game_scene_window">%1$s · 3D %2$s，畫面 %3$s</string>
+    <string name="game_scene_window_own">%1$s · 3D %2$s，畫面 %3$s（遊戲自己的）</string>
     <string name="game_phone_1080p_1920x1080">手機 1080p (1920x1080)</string>
     <string name="game_phone_1440p_2560x1440">手機 1440p (2560x1440)</string>
     <string name="game_original_the_game_s_own">原始（遊戲自己的大小）</string>

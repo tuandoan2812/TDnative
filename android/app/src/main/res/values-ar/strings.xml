@@ -634,6 +634,7 @@
     <string name="game_menu_gpu_driver">برنامج تشغيل GPU: %1$s</string>
     <string name="game_menu_system_driver">النظام</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">افتراضي، %1$d fps</string>
     <string name="game_size_percent">الحجم %1$d %%</string>
     <string name="game_button_mapping_applies">تعيين الأزرار: %1$s، يسري عند التشغيل التالي</string>
     <string name="game_whole_frames">تتحرك هذه اللعبة بإطارات كاملة: %1$d fps تعمل بمعدل %2$d fps، بسرعة اللعبة الكاملة.</string>
@@ -1076,6 +1077,8 @@
     <string name="game_phone_540p_960x540">الهاتف 540p (960x540)</string>
     <string name="game_phone_720p_1280x720">الهاتف 720p (1280x720)</string>
     <string name="game_phone_900p_1600x900">الهاتف 900p (1600x900)</string>
+    <string name="game_scene_window">%1$s · 3D %2$s، الإطار %3$s</string>
+    <string name="game_scene_window_own">%1$s · 3D %2$s، الإطار %3$s (الخاص باللعبة)</string>
     <string name="game_phone_1080p_1920x1080">الهاتف 1080p (1920x1080)</string>
     <string name="game_phone_1440p_2560x1440">الهاتف 1440p (2560x1440)</string>
     <string name="game_original_the_game_s_own">أصلية (حجم اللعبة نفسه)</string>

@@ -622,6 +622,7 @@
     <string name="game_menu_gpu_driver">GPU sürücüsü: %1$s</string>
     <string name="game_menu_system_driver">Sistem</string>
     <string name="game_n_fps">%1$d fps</string>
+    <string name="game_default_n_fps">Varsayılan, %1$d fps</string>
     <string name="game_size_percent">Boyut %1$d %%</string>
     <string name="game_button_mapping_applies">Düğme eşleme: %1$s, bir sonraki başlangıçta uygulanır</string>
     <string name="game_whole_frames">Bu oyun tam karelerle ilerler: %1$d fps, tam oyun hızında %2$d fps olarak çalışır.</string>
@@ -1048,6 +1049,8 @@
     <string name="game_phone_540p_960x540">Telefon 540p (960x540)</string>
     <string name="game_phone_720p_1280x720">Telefon 720p (1280x720)</string>
     <string name="game_phone_900p_1600x900">Telefon 900p (1600x900)</string>
+    <string name="game_scene_window">%1$s · 3D %2$s, kare %3$s</string>
+    <string name="game_scene_window_own">%1$s · 3D %2$s, kare %3$s (oyunun kendi)</string>
     <string name="game_phone_1080p_1920x1080">Telefon 1080p (1920x1080)</string>
     <string name="game_phone_1440p_2560x1440">Telefon 1440p (2560x1440)</string>
     <string name="game_original_the_game_s_own">Orijinal (oyunun kendi boyutu)</string>
