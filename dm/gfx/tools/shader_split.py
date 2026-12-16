@@ -2375,7 +2375,8 @@ def bnd4_members(d, label):
     byte's bits are stored reversed, +0x0c u32 count, +0x10 u64 0x40, +0x18 8 bytes of version, +0x20 u64 entry length, +0x30 u8 UTF-16 names, +0x31 u8 format (read in the
     order +0x0a says: 0x02 IDs, 0x04 / 0x08 names, 0x10 64-bit offsets, 0x20 a second length), then at +0x40 the entries {u8 flags, 3 bytes 0, i32 -1, u64 length,
     [u64 second length], offset, [u32 ID], [u32 name offset]}. The game's formats are 0x2e and 0x2a (the second length, 32-bit offsets, IDs, names), every entry stored
-    as it is (both lengths equal). Names are paths with '\\'. An archive of another shape is red (the file is then left out, scan_file). → (name, data) of each entry"""
+    as it is (both lengths equal). Elden Ring: Tarnished Edition stores these same layouts as 0x74 and 0x54 with reversed bits (+0x0a = 1): both have 0x24-byte entries.
+    Names are paths with '\\'. An archive of another shape is red (the file is then left out, scan_file). → (name, data) of each entry"""
     if len(d) < 0x40: red(f'{label}: a BND4 archive of {len(d)} bytes')
     n, = struct.unpack_from('<I', d, 0x0c); size, = struct.unpack_from('<Q', d, 0x20)
     wide, fmt = d[0x30], d[0x31]
@@ -2402,20 +2403,36 @@ def bnd4_members(d, label):
         yield name.replace('\\', '/'), d[off:off + length]
 
 CGSB_STAGE = {0: 'vs', 1: 'hs', 2: 'ds', 3: 'gs', 4: 'ps', 5: 'cs', 6: 'ts', 7: 'ms'}   # CGSB +0x0a, as the entry names say ('.vpo', '.hpo', '.dpo', '.gpo', '.ppo', '.cpo', '.apo', '.mpo'); each is checked against the shader itself
-def cgsb_shaders(d, label):
+def cgsb_shaders(d, label, strict=True):
     """FromSoftware's compiled shader for NVN2 (The Duskbloods Network Test: 2,641 entries of its eight .shaderbnd archives, and those of the 492 material bundles in
     shaderbdle.shaderbdlebnd): 'CGSB', u32 0x00112233, u16 1, u16 stage (CGSB_STAGE), u32 0, u64 0x18, then at +0x18 'NVN ', u32 1, u64 0 and three {u64 offset,
     u64 length} pairs: the code area (Ampere code after its 0x80-byte SPH, no code header), the NVN2 control section (version 0xc9; 0xe0 bytes) and the engine's own
-    reflection data, which is not read. One stage each: the engine combines them per draw (separable_pairs). → [(key, stage, control, code)]"""
-    if len(d) < 0x58 or d[0x18:0x1c] != b'NVN ': red(f'{label}: a CGSB shader without an NVN block at +0x18 ({d[0x18:0x1c]!r})')
+    reflection data, which is not read. One stage each: the engine combines them per draw (separable_pairs). Not strict (cgsb_scan): [] for a container that fails a check.
+    → [(key, stage, control, code)]"""
+    fail = red if strict else (lambda _: [])
+    if len(d) < 0x58 or d[0x18:0x1c] != b'NVN ': return fail(f'{label}: a CGSB shader without an NVN block at +0x18 ({d[0x18:0x1c]!r})')
     kcode, ncode, kctl, nctl = struct.unpack_from('<4Q', d, 0x28)
-    if kcode + ncode > len(d) or kctl + nctl > len(d) or not ncode: red(f'{label}: CGSB code area {kcode:#x}+{ncode:#x} or control section {kctl:#x}+{nctl:#x} outside its {len(d):#x} bytes')
+    if kcode + ncode > len(d) or kctl + nctl > len(d) or not ncode: return fail(f'{label}: CGSB code area {kcode:#x}+{ncode:#x} or control section {kctl:#x}+{nctl:#x} outside its {len(d):#x} bytes')
     code, ctl = d[kcode:kcode + ncode], d[kctl:kctl + nctl]
-    if not nvn2_ctl(ctl): red(f'{label}: CGSB control section at {kctl:#x} is not an NVN2 one ({ctl[:8].hex()})')
+    if not nvn2_ctl(ctl): return fail(f'{label}: CGSB control section at {kctl:#x} is not an NVN2 one ({ctl[:8].hex()})')
     st = nvn2_stage(ctl, code)
-    if not st or CGSB_STAGE.get(d[0x0a]) != st: red(f'{label}: CGSB stage {d[0x0a]} ({CGSB_STAGE.get(d[0x0a])}), its control section and SPH say {st}')
-    if why := check(label, st, ctl, code): red(f'{label} ({st}): {why}')
+    if not st or CGSB_STAGE.get(d[0x0a]) != st: return fail(f'{label}: CGSB stage {d[0x0a]} ({CGSB_STAGE.get(d[0x0a])}), its control section and SPH say {st}')
+    if why := check(label, st, ctl, code): return fail(f'{label} ({st}): {why}')
     return [(f'{label}#CGSB', st, ctl, code)]
+
+def cgsb_scan(d, label):
+    """Embedded FromSoftware CGSB shaders in an executable (Elden Ring: Tarnished Edition). Bound each container by its code and control spans before copying it,
+    and skip a candidate cgsb_shaders rejects (a CGSB-like header in other data), so that the shaders after it are still found."""
+    out = []
+    for m in re.finditer(b'CGSB\x33\x22\x11\x00', d):
+        p = m.start()
+        if p + 0x58 > len(d): continue
+        if struct.unpack_from('<Q', d, p + 0x10)[0] != 0x18 or d[p + 0x18:p + 0x1c] != b'NVN ': continue
+        kcode, ncode, kctl, nctl = struct.unpack_from('<4Q', d, p + 0x28)
+        end = max(kcode + ncode, kctl + nctl)
+        if kcode < 0x58 or kctl < 0x58 or not ncode or nctl < NVN2_KEY_CTL or end > len(d) - p: continue
+        out.extend(cgsb_shaders(d[p:p + end], f'{label}#CGSB@{p:#x}', strict=False))
+    return out
 
 def bnd3_members(d, label):
     """FromSoftware's BND3 archive: 'BND3', 8 bytes of version, u8 format, u8 big-endian, u8 bit-big-endian, u8 0, i32 count, i32 header end, 8 bytes 0, then count 28-byte entries {u8 flags, 3 bytes 0,
@@ -5248,7 +5265,7 @@ def scan_file_in(args):
     if len(args) > 2:   # a range of LINKDATA entries (linkdata_jobs)
         linkdata_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if head[:4] == DCX:   # a loose FromSoftware container (The Duskbloods Network Test: every archive is one): decoded, then scanned as the archive it holds (scan_blob)
+    if head[:4] == DCX:   # a loose FromSoftware container (The Duskbloods Network Test, Elden Ring: Tarnished Edition): decoded, then scanned as the archive it holds (scan_blob), whatever its name
         with open(path, 'rb') as f: scan_blob(f.read(), '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == BND2:   # a Criterion Bundle 2 (Need for Speed: Hot Pursuit Remastered's SHADERS.BNDL): GLSLC outputs in its zlib resources (bnd2_shaders)
@@ -5945,6 +5962,7 @@ def split_main():
         found += glslc_shaders(img, 'main' + ('@' + tag if tag else ''), need=False)
         found += tfxo_streams(img, 'main' + ('@' + tag if tag else ''))   # YEBIS's effect file, a zlib stream in main (Pokémon Sword)
         if b'rgxd' in img: found += rgxd_shaders(img, 'main' + ('@' + tag if tag else ''))
+        if CGSB in img: found += cgsb_scan(img, 'main' + ('@' + tag if tag else ''))   # FromSoftware's embedded CGSB shaders (Elden Ring: Tarnished Edition)
         found += retro_main_forms(img, 'main' + ('@' + tag if tag else ''))   # Retro's startup material archive, LZSS in main (Donkey Kong Country: Tropical Freeze)
         found += raw_shaders(img, 'main' + ('@' + tag if tag else ''), {c[:struct.unpack_from('<I', c, 0x20)[0]] for _, _, c, _ in found})   # compared at their own length, as raw_shaders reads them
         main_shaders = Shaders()

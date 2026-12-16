@@ -86,6 +86,9 @@ DM_DOCKED_SR_IDX	internal	Diagnostics			text			both						A/B of a game patch, no
 DM_DRS	developer	Graphics			text			both							
 DM_DRS_BACKOFF	developer	Graphics			text			both							
 DM_DRS_SLACK	developer	Graphics			text			both							
+DM_DSU	advanced	Input	DSU motion server	motion controls do nothing with a controller whose gyro an app streams over DSU (cemuhook)	toggle	Off=0;On=1	Off	both							
+DM_DSU_SERVER	developer	Input			text			both							
+DM_DSU_SLOTS	developer	Input			text			both							
 DM_DYNAMIC_RESOLUTION	developer	Game			text			both							
 DM_ENTITLEMENTS	developer	Diagnostics			text			both							
 DM_ENV_FILE	developer	Diagnostics			text			both							
@@ -622,6 +625,7 @@ DM_VK_DRAW_SKIP_KEY	developer	Diagnostics			text			both
 DM_VK_DRIVER	advanced	Graphics	GPU driver		toggle			game		Settings > GPU driver					
 DM_VK_DRV_MEMO	developer	Memory			text			both							
 DM_VK_DRV_STAMP	developer	Graphics			text			both							
+DM_VK_DS_CLEAR_PASS	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both							
 DM_VK_DS_FIRST_HERE	developer	Graphics			text			both							
 DM_VK_DYN_FILTER	developer	Diagnostics			text		0 on Qualcomm drivers before 512.800, 1 elsewhere	both							
 DM_VK_EAGER_TEX	developer	Diagnostics			text			both							
@@ -861,6 +865,9 @@ DM_VK_RC_LOG	developer	Diagnostics			text			both
 DM_VK_RC_LOG_FROM	developer	Diagnostics			text			both							
 DM_VK_RC_QUERY_MEM	developer	Diagnostics			text			both							
 DM_VK_RD_GW	developer	Graphics			text			both							
+DM_VK_RD_GWADDR	developer	Graphics			text			both							
+DM_VK_RD_GWBOX	developer	Graphics			text			both							
+DM_VK_RD_GWLOC	developer	Graphics			text			both							
 DM_VK_RD_SPLIT	developer	Graphics			text			both							
 DM_VK_RD_TOUCH	developer	Graphics			text			both							
 DM_VK_READTEXELS	developer	Graphics			text			both							
@@ -902,6 +909,7 @@ DM_VK_STORAGE_FIRST_USE	developer	Graphics			text			both
 DM_VK_STRETCH	developer	Graphics			text			both							
 DM_VK_SUBGROUP_GS	developer	Graphics			text		0 (one-lane geometry subgroups) with Turnip, 1 with other drivers	both							
 DM_VK_SUBGROUP_PIN	developer	Performance			text			both							
+DM_VK_SUB_SLOTS	developer	Performance			text		64	both							
 DM_VK_SWAP_RB	developer	Diagnostics			text			both							
 DM_VK_SYNCLOG	developer	Diagnostics			text			both							
 DM_VK_TBUF	developer	Graphics			text			both							

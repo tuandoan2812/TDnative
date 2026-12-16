@@ -643,6 +643,10 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 void vka_rp_refused(VkRenderPass rp, VkResult r);   // the driver refused a whole pipeline made against rp: not given to later pipelines (vka_rplist.h)
 void vka_rp_crash_note(uint64_t rp);   // the crash report's line on a render pass being begun (signal handler)
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state record, taken
+// The submission slots (vka_exec.c mtl_sub_begin): each has a command buffer, its timestamp queries and its descriptor pools (vka_draw.c), and is reused only once its last
+// submission is done, so a frame with more submissions than slots waits for its own earlier ones on the GPU (Elden Ring: ~24 a frame against 8 slots before 2026-12-12,
+// 13-23 ms a frame in the slot wait). VKA_NSLOT is the most; DM_VK_SUB_SLOTS (restart, default VKA_NSLOT, 8 to VKA_NSLOT) the ring in use
+enum { VKA_NSLOT = 64 };
 // The render pass the draws of a submission go into: opened at a draw, closed by anything that is not a draw or state (vka_rp_end), and by a new SET_RT
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
 void vka_pso_trim(void);   // called by the replay thread between submissions
@@ -719,8 +723,11 @@ void vka_tex_gw_fill(uint64_t dst, uint64_t n, uint32_t value);
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out);   // [addr, addr + n) as the GPU sees it now (guest RAM + pending gw_t writes); out NULL = only whether known (no opaque write)
+int vka_tex_gw_read_placed(uint64_t addr, uint64_t n, void *out);   // caller already proved [addr, addr + n) is in placed memory on this thread
 int vka_tex_gml_take(VkDescriptorBufferInfo *bi);  // a raw global memory write log for one draw or dispatch, read when its submission is done (0 = none free)
 void vka_tex_gw_commit(uint64_t fence);
+void vka_tex_gw_stats(unsigned long long *skip, unsigned long long *lskip, unsigned long long *scan, unsigned long long *fail, int *ngw_max);   // vka_tex_gw_read's interval test: lock-free skips, locked skips (refilter or DM_VK_RD_GWLOC=0), reads that scanned, fallback tries with the test on, longest pending list
+void vka_tex_gw_stats2(unsigned long long *over, unsigned long long *none);   // of the reads that scanned: one whose range a pending write overlaps, one that found no pending write over it
 void vka_tex_watch_dispatch(uint64_t key);         // DM_VK_NANSCAN: compute shaders by submission, for the storage watch             // the writes recorded since the last commit belong to this submission
 void vka_nan_draw(uint64_t vs, uint64_t fs);
 void vka_nan_pass(VkCommandBuffer cb, vka_img *const *ims, const uint32_t *lvs, const uint32_t *l0s, int n);

@@ -14,6 +14,7 @@ NXHOST_API int nxhost_input_device_added(int device, const char *name, int label
 NXHOST_API void nxhost_input_device_removed(int device);
 NXHOST_API void nxhost_input_device_map(int device, const char *spec);   // per-device button map (NULL/"" falls back to DM_PAD_MAP)
 NXHOST_API int nxhost_input_device_player(int device);   // -1 when the device has no player
+NXHOST_API int nxhost_input_player_named(const char *name);   // the player of a connected device of that name, -1 when none has one
 // The device becomes player 1 (connected first if it was not; name as for added): player 1's holder moves to the device's old player (pad_slot_first). Both players' buttons
 // and sticks are let go. 0, or -1 with every player taken
 NXHOST_API int nxhost_input_device_first(int device, const char *name);

@@ -7,6 +7,7 @@
 #include "../pad_join.h"
 #include "input_android.h"
 #include "pad_motion.h"
+#include "../motion_dsu.h"
 #include <android/looper.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -203,6 +204,11 @@ int nxhost_input_device_first(int device, const char *name) {
     pthread_mutex_unlock(&g_mu); return p;
 }
 int nxhost_input_device_player(int device) { pthread_mutex_lock(&g_mu); int p = pad_slot_of(&g_slots, owner(device)); pthread_mutex_unlock(&g_mu); return p; }
+int nxhost_input_player_named(const char *name) {
+    pthread_mutex_lock(&g_mu);
+    int p = -1; for (int i = 0; p < 0 && i < DM_PLAYERS; i++) if (g_slots.owner[i] && !strcmp(g_slots.last[i], name)) p = i;
+    pthread_mutex_unlock(&g_mu); return p;
+}
 bool nxhost_input_key(int device, int keycode, bool down) {
     pthread_mutex_lock(&g_mu);
     const nxin_map *m = device_map(device); int src = nxin_src_of_key(keycode);
@@ -507,9 +513,11 @@ bool nxhost_motion_start(void) {
     }
     int on = g_mo_on;
     pthread_mutex_unlock(&g_mo_mu);
+    dm_dsu_motion_start();
     return on;
 }
 void nxhost_motion_stop(void) {
+    dm_dsu_motion_stop();
     pthread_mutex_lock(&g_mo_mu);
     if (g_mo_on) {
         atomic_store(&g_mo_run, 0);

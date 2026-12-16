@@ -59,6 +59,8 @@ typedef struct {
     struct { char name[48]; uint64_t off; } ue_cvar[16];   // Unreal console variables found by their registered names (patch_nso.py, ue_cvar.py; UE_CVAR:<name>): each one's TAutoConsoleVariable
     int n_ue_cvar;
     uint64_t monolith_interval; // Monolith's native frame interval, an int32 at main + this (monolith_fps.py; hle_fpslock.c); 0 = not found
+    uint64_t fromsoft_flipper_table;   // FromSoftware's CSFlipper target frame-time table, floats of seconds in main's rodata (patch_nso.py, fps_target.py; hle_fpslock.c); 0 = none
+    uint32_t fromsoft_flipper_count;   // its slots
     int native_fps_blocked;    // a required timing correction did not match (the fixups table's NATIVE_FPS_BLOCKED): this main keeps its own engine frame limits
     uint64_t ue_fixed_ptr;     // Unreal's GEngine (main's offset of the global) and UEngine::FixedFrameRate in it, a float (patch_nso.py, ue_fixed_rate.py; hle_fpslock.c); 0 = none
     uint32_t ue_fixed_field;
