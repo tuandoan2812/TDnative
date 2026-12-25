@@ -469,3 +469,11 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** A normal latency mixer can request several bursts back to back before the producer runs.
 - **Fix:** Buffer one mixer period plus the usual margin for short bursts on normal latency streams. Keep renderer output direct by default.
 - **Found on:** Dragon Ball Sparking! ZERO upstream. Reproduced with 384-frame callbacks in `t_audio_feed`.
+
+### Game volume follows the other screen on AYN Thor
+
+- **Symptom:** The volume buttons move the main slider but the game stays audible at zero. More presses at the end of the range can change the sound.
+- **Cause:** The Thor applies the lower display's volume to audio from the process showing the black window. The game and `SecondScreenActivity` used to share a process. Making the window non-focusable or returning activity focus to display 0 left the AAudio track at −20 dB through speaker steps 0, 1, 2, 1, 0 with the secondary volume at 6.
+- **Fix:** Run the black window in `:secondary` and leave audio in `:game`. The game [binds the other process while playing](memory.md#a-launcher-on-a-two-screen-phones-other-display-takes-the-games-place-android). No volume setting or game gain needs to change.
+- **Check:** On both the system and Turnip drivers, with both displays held, the same five steps in `dumpsys media.audio_flinger` gave mute, −51 dB, −42 dB, −51 dB and mute, including after a tap on the lower display. The secondary volume stayed at 6. After Home and a return through the launcher on Turnip, one press up gave −51 dB and one down muted the same track.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) on the AYN Thor.

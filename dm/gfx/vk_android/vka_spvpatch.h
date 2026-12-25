@@ -98,3 +98,7 @@ uint32_t vka_half_bcast_size(const vka_half_bcast_in *in, const char **why);
 uint32_t *vka_spv_local_selects(const uint32_t *w, size_t nw, size_t *out_nw);
 // Keep retired lanes at workgroup barriers in a straight-line compute reduction.
 uint32_t *vka_spv_reduction_barriers(const uint32_t *w, size_t nw, size_t *out_nw);
+
+// The module's set 0 texel buffers read, written and measured past the elements their views start early by, a count per binding in the uniform block uvec4[16] at set 0
+// `binding` (the word of buffer binding b at b % 64): the accesses rewritten (*out malloc'd, *out_nw words), 0 with *out NULL when there is none, -1 with the reason in err
+int vka_spv_tbuf_skip(const uint32_t *w, size_t nw, uint32_t binding, uint32_t **out, size_t *out_nw, char *err, size_t errn);

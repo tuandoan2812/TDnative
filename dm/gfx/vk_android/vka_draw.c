@@ -1606,8 +1606,9 @@ typedef struct { VkBuffer buf; VkDeviceSize off; vka_span first_store_support; }
 static struct { int valid; vka_span s; uint64_t k[3]; uint8_t b[DMSH_DRV_SIZE]; } g_dm[VKA_NSTAGE][3];   // k: what the bytes were filled from (drv_key)
 static struct { int valid; uint64_t gen; vka_span s; } g_gm;
 static struct { int valid; uint32_t ref; vka_span s; } g_sm_ref;   // the support buffer with the alpha test's reference (stage_writes)
+static struct { int valid; vka_span s; uint32_t v[VKA_TB_SKIP_BYTES / 4]; } g_tbs[VKA_NSTAGE];   // the elements a stage's texel buffer views start early by, as last bound (tb_skips)
 static int g_drv_memo = 1, g_drv_stamp = 1; static uint64_t g_dm_hit, g_dm_miss, g_dm_stamp;
-static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); }
+static void drv_memo_reset(void) { for (int st = 0; st < VKA_NSTAGE; st++) for (int b = 0; b < 3; b++) g_dm[st][b].valid = 0; for (int st = 0; st < VKA_NSTAGE; st++) g_tbs[st].valid = 0; g_gm.valid = 0; g_sm_ref.valid = 0; g_drv_memo = VKA_ENV("DM_VK_DRV_MEMO", 1); g_drv_stamp = VKA_ENV("DM_VK_DRV_STAMP", 1); }
 // What a graphics stage's segment is filled from (vka_bind.c vka_drv_fill), as stamps and values: c0 from the stage's storage buffers, the base instance and the sample
 // count; c2 from the stage's texture, sampler and image handles (and the pools' bases when the shader reads the pools); the push bank from the pushed constants. The same
 // key as the memo's: the same bytes, so the draw binds the memo's span without filling the segment and comparing it (DM_VK_DRV_STAMP, live from the next submission,
@@ -1639,6 +1640,18 @@ static int drv_seg(const vka_dstate *d, int st, int bank, int pool, VkDescriptor
     *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz};
     if (bank == 0 && c0) { c0->buf = s.buf; c0->off = s.off; }
     return 1;
+}
+// The block of the elements a shader's texel buffer views start early by (vka_spvpatch.c vka_spv_tbuf_skip), v by binding % 64: the zero span when every view starts at its
+// buffer's first element, the last draw's span when its counts are the same
+static int tb_skips(int st, const uint32_t v[VKA_TB_SKIP_BYTES / 4], VkDescriptorBufferInfo *bi) {
+    uint32_t any = 0; for (int i = 0; i < VKA_TB_SKIP_BYTES / 4; i++) any |= v[i];
+    if (!any) { *bi = (VkDescriptorBufferInfo){g_zero.buf, g_zero.off, VKA_TB_SKIP_BYTES}; return 1; }
+    if (!g_drv_memo || !g_tbs[st].valid || memcmp(g_tbs[st].v, v, VKA_TB_SKIP_BYTES)) {
+        g_tbs[st].valid = 0;
+        if (!vka_scratch(VKA_TB_SKIP_BYTES, V.ub_align, &g_tbs[st].s)) return 0;
+        memcpy(g_tbs[st].s.ptr, v, VKA_TB_SKIP_BYTES); memcpy(g_tbs[st].v, v, VKA_TB_SKIP_BYTES); g_tbs[st].valid = 1;
+    }
+    *bi = (VkDescriptorBufferInfo){g_tbs[st].s.buf, g_tbs[st].s.off, VKA_TB_SKIP_BYTES}; return 1;
 }
 // Raw global memory's table (dmsh_abi.h DMSH_GMEM_MAP_*): entry 0 empty (its last 8 bytes: the sink, vka_mem_sink), then the placed chunks by address with delta = device address - guest address, unused entries at ~0,
 // and the chunks' lookup hints in word 6 (vka_gmem.h)
@@ -1782,6 +1795,7 @@ static VkViewport draw_viewport(const vka_dstate *d) {
 
 // One stage's results as descriptor writes. 0 = the draw cannot run (logged)
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0, int depth_copy) {
+    uint32_t skip[VKA_TB_SKIP_BYTES / 4]; if (sh->tb_mask) memset(skip, 0, sizeof skip);
     for (int i = 0; i < n; i++) {
         if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
         uint32_t k = g_w.n;
@@ -1872,13 +1886,21 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             break; }
         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {   // a buffer texture over guest memory (vka_tbuf.c)
             int storage = r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-            VkBufferView bv = (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid ? vka_tbuf_view(r[i].tid, storage, r[i].dim & DMSH_VK_DIM_UINT ? 1 : r[i].dim & DMSH_VK_DIM_SINT ? 2 : 0, sh->key, st, r[i].binding) : VK_NULL_HANDLE;
+            VkBufferView bv = (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid ? vka_tbuf_view(r[i].tid, storage, r[i].dim & DMSH_VK_DIM_UINT ? 1 : r[i].dim & DMSH_VK_DIM_SINT ? 2 : 0, sh->e->key, st, r[i].binding,
+                                sh->tb_mask >> (r[i].binding % DMSH_VK_STAGE_BINDINGS) & 1 ? &skip[r[i].binding % DMSH_VK_STAGE_BINDINGS] : NULL) : VK_NULL_HANDLE;
+            if (!bv && sh->tb_mask) skip[r[i].binding % DMSH_VK_STAGE_BINDINGS] = 0;   // (no view: its size is 0, not less)
             if (!bv && !V.null_desc) { VRED_ONCE("an unbound texel buffer and no null descriptors: the draw is skipped"); g_skip_dev[VKS_FEATURE]++; return 0; }
             g_w.bv[k] = bv; w->pTexelBufferView = &g_w.bv[k];
             break; }
         default: VRED_ONCE("descriptor type %u in a binding record", r[i].desc); return 0;
         }
         g_w.n++;
+    }
+    if (sh->tb_mask) {   // (also when every view starts at its buffer: the layout has the block)
+        if (g_w.n == 512) { VRED_ONCE("more than 512 descriptors in one draw"); return 0; }
+        uint32_t k = g_w.n; if (!tb_skips(st, skip, &g_w.bi[k])) return 0;
+        g_w.ad[k] = 0; g_w.dim[k] = 0; g_w.n++;
+        g_w.w[k] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = VKA_TB_SKIP_BINDING(sh->e->stage), .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &g_w.bi[k]};
     }
     return 1;
 }

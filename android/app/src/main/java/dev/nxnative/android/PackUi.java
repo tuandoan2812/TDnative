@@ -215,7 +215,7 @@ final class PackUi {
                 throw new IOException("the pack needs " + SaveStore.size(need) + ", and the app's storage has " + SaveStore.size(packs.getParentFile().getUsableSpace()) + " free");
             File remembered = Job.remembered(a);
             if (remembered != null && remembered.isFile()) {
-                Job j = Job.read(remembered);
+                Job j = Job.look(remembered);   // the file is shared: another app's job there is no reason to refuse the import unless it writes to this folder
                 if (SaveStore.same(j.pack(), target) && !"done".equals(j.state()))
                     throw new IOException("a Prepare job of this game writes to " + target + " (" + j.statusText(false) + Tx.s(R.string.prepare_let_it_finish_or_forget));
             }

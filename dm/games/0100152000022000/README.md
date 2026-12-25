@@ -86,6 +86,7 @@ The launcher follow-up used PCHTXT to exchange the same course names and reorder
 - [Executable mods start with an empty shader library](../../../docs/reference/packing.md#executable-mods-start-with-an-empty-shader-library).
 - [A mod targets another game build](../../../docs/reference/packing.md#a-mod-targets-another-game-build).
 - [Imported mod files sit above the RomFS root](../../../docs/reference/packing.md#imported-mod-files-sit-above-the-romfs-root).
+- [Prepare rebuilds a test run's scratch pack and the game then plays from it](../../../docs/reference/packing.md#prepare-rebuilds-a-test-runs-scratch-pack-and-the-game-then-plays-from-it).
 
 - [Controller focus overlaps a choice label](../../../docs/reference/packing.md#controller-focus-overlaps-a-choice-label) in the Frame generation dialog.
 - Current on the Adreno 740 system driver. At frame 2400 two runs each requested 546 distinct graphics keys. Starting with the small existing cache gave 71 graphics lookups of 16 ms or more and 3004 ms in lookups of at least 1 ms. Reusing the saved driver cache, key list and [timing history](../../../docs/reference/rendering.md#learning-which-graphics-pipelines-a-scene-needs) gave 12 and 278 ms. Neither run retired graphics pipelines. The comparison measures combined cache reuse. It does not isolate ordering.

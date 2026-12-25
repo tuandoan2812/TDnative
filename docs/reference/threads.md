@@ -183,8 +183,8 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 
 - **Symptom:** Tomodachi Life: Living the Dream sometimes crashes during boot in the SDK's font metrics or glyph lookup.
 - **Cause:** NintendoWare keeps one scalable font engine per Horizon core. Two guest threads pinned to the same core can use it concurrently on the host. One can clear the font while the other reads it.
-- **Fix:** Serialize calls into the same engine and retain ownership between calls for same-core threads of equal or lower priority. The owner releases it when it blocks. The SDK still initializes and finalizes the engine, including the host work-buffer lifecycle.
-- **Found on:** [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md).
+- **Fix:** Serialize calls into the same engine and retain ownership between calls for same-core threads of equal or lower priority. The owner releases it when it blocks. The SDK still initializes and finalizes the engine, including the host work-buffer lifecycle. The host's table holds 1,024 engines in use at once (`hle_fontll.c`; `font engines: <n> in use at once` at 64 and each doubling), and a slot belongs to an engine only while a thread owns it, is in it or waits for it. With 64 slots, freed only by Finalize, a boot thread that sets up more engines than that before it blocks filled the table: `[RED] more than 64 font engines: engine … is used without the exclusion of a core`, and every engine after them had no exclusion (Kirby and the Forgotten Land). Check: `make -C dm/host/tests GAME=<id> fontll`.
+- **Found on:** [Tomodachi Life: Living the Dream](../../dm/games/010051F0207B2000/README.md), [Kirby and the Forgotten Land](../../dm/games/01004D300C5AE000/README.md#found-on-this-game) (the table).
 
 ## Synchronization and address arbitration
 

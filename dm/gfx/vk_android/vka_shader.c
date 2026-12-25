@@ -613,6 +613,13 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
         }
     }
     if (w && e && e->stage == DMSH_VK_STAGE_FS) kill_demote(e->key, &w, nb);   // early discards ahead of implicit derivatives made demotions, in every module of a pixel shader
+    if (w && e && vka_tbuf_mask(e, vka_shlib_binds(L, e))) {   // texel buffers read past the elements their views start early by, in every module of the shader (vka_tbuf.c vka_tbuf_view)
+        size_t on = 0; char e2[160] = ""; uint32_t *o = NULL;
+        if (vka_spv_tbuf_skip(w, *nb / 4, VKA_TB_SKIP_BINDING(e->stage), &o, &on, e2, sizeof e2) < 0) {
+            vka_tbuf_refuse(e->key);
+            static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("shader %016llx: its texel buffers cannot start before the game's (%s): one between two aligned offsets is not bound", (unsigned long long)e->key, e2);
+        } else if (o) { free(w); w = o; *nb = on * 4; }
+    }
     return w;
 }
 static void resolve_uniform_images(vka_shader *s, uint32_t *w, size_t nw, int only_lower);
@@ -1060,6 +1067,7 @@ static vka_shader *make_new(const vka_shlib *L, uint64_t key) {
     if (!e) why = "not in the shader library";
     else {
         s->e = e; s->b = vka_shlib_binds(L, e); s->chash = vka_shlib_entry_hash(L, e);
+        s->tb_mask = vka_tbuf_mask(e, s->b);
         why = refusal(L, e);
         const dmsh_vk_module *m = why ? NULL : vka_shlib_module(L, e, DMSH_VK_MOD_BASE);
         if (!why && !m) why = "no base module";

@@ -71,6 +71,11 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
         d->nsb += 2;
         if (d->nsb > V.props.limits.maxPerStageDescriptorStorageBuffers) { snprintf(err, sizeof err, "%u storage buffers with the arena and the records, the device's compute stage takes %u", d->nsb, V.props.limits.maxPerStageDescriptorStorageBuffers); d->state = -1; }
         if (d->L.threads > V.props.limits.maxComputeWorkGroupInvocations) { snprintf(err, sizeof err, "a workgroup of %u invocations", d->L.threads); d->state = -1; }
+        if (d->L.clip_count && !V.clip_distance) { snprintf(err, sizeof err, "the device lacks shaderClipDistance"); d->state = -1; }
+        else if (d->L.clip_count > V.props.limits.maxClipDistances || d->L.clip_count > V.props.limits.maxCombinedClipAndCullDistances) {
+            snprintf(err, sizeof err, "the device cannot export %u clip distances", d->L.clip_count);
+            d->state = -1;
+        }
         d->ce = *s->e; d->ce.stage = DMSH_VK_STAGE_CS; d->ce.key = s->key ^ VKA_MEMU_KEY_CS;
         memset(&d->ve, 0, sizeof d->ve); d->ve.key = s->key ^ VKA_MEMU_KEY_VS; d->ve.stage = DMSH_VK_STAGE_VS;
     } else d->state = -1;

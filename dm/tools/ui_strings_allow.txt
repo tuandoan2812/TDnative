@@ -102,6 +102,8 @@ ondevice/java/dev/nxnative/android/PackService.java	pausing: timeout: Android's 
 ondevice/java/dev/nxnative/android/PackService.java	pausing: refused: Android did not let the job start in the background (
 ondevice/java/dev/nxnative/android/PackService.java	pause asked (from 
 ondevice/java/dev/nxnative/android/PackService.java	pausing: game: a game started (from 
+ondevice/java/dev/nxnative/android/PackService.java	a game started (from 
+ondevice/java/dev/nxnative/android/PackService.java	): the job is done and only deletes its working files, nothing to pause
 ondevice/java/dev/nxnative/android/PackService.java	pausing: game: a game is running; 
 ondevice/java/dev/nxnative/android/PackService.java	pausing: game: a game is running (
 ondevice/java/dev/nxnative/android/PackService.java	sticky restart deferred

@@ -409,6 +409,7 @@ Current test on the AYN Thor. The two imports produced seven and 47 files respec
 
 ## Found on this game
 
+- [Game volume follows the other screen on AYN Thor](../../../docs/reference/audio.md#game-volume-follows-the-other-screen-on-ayn-thor) (resolved).
 - [Parallel pipeline preparation before play](../../../docs/reference/rendering.md#prewarm-keys-made-beside-the-game-reached-its-first-3d-frame-unfinished-android) (1.9.0).
 - [Prewarm memory reserve](../../../docs/reference/memory.md#prewarm-workers-can-compile-below-the-memory-reserve-android) (1.9.0, on-device race retest open).
 - [A mod targets another game build](../../../docs/reference/packing.md#a-mod-targets-another-game-build).

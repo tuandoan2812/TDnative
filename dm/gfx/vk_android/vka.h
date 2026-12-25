@@ -121,7 +121,9 @@ typedef struct {
     int ray_query, rt_store;
     uint32_t as_scratch_alignment;
     int int64;   // shaderInt64: 64-bit integers in shaders (vka_shader.c lib_words rewrites the modules that use them only for buffer addresses when the device has none)
+    int clip_distance;  // shaderClipDistance for the vertex shader of a mesh drawn through compute
     int sampled_nonuniform;  // shaderSampledImageArrayNonUniformIndexing
+    uint32_t tb_test; uint8_t tb_skip;   // DM_VK_TBUF_ALIGN; 1 = the device takes no texel buffer view at every multiple of a texel (vka_tbuf.c vka_tbuf_init)
     uint32_t tb_align_u, tb_align_s; uint8_t tb_single_u, tb_single_s;   // Vulkan 1.3 texel buffer offset alignment, uniform / storage (vka_tbuf.c vka_tbuf_view)
     int mem_budget;                                 // VK_EXT_memory_budget: the texture cache's limit reads the image heap's budget and usage (vka_tex.c, vka_texlimit.h)
     int cal_ts;                                     // VK_KHR / EXT_calibrated_timestamps: GPU timestamps can be put on the host clock (vka_exec.c DM_VK_TSCAL)
@@ -540,7 +542,10 @@ int vka_tex_id_can_cube(int id);                    // 1 when texture ID id's im
 int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format);   // a buffer texture: its storage's guest address, elements and NVN format; 0 = not one
 int vka_tex_id_is_buffer(int id);                   // texture ID id was registered as a buffer texture (no lock)
 // ---------- Buffer textures (vka_tbuf.c) ----------
-VkBufferView vka_tbuf_view(int id, int storage, int want, uint64_t shader, int stage, unsigned binding);   // a texel buffer view over buffer texture id's guest memory, in the shader's class (want: 0 float, 1 uint,
+VkBufferView vka_tbuf_view(int id, int storage, int want, uint64_t shader, int stage, unsigned binding, uint32_t *skip);   // a texel buffer view over buffer texture id's guest memory, in the shader's class (want: 0 float, 1 uint,
+// *skip: the elements the view starts before the buffer texture, which the shader leaves out (NULL: the shader takes none, such a buffer texture is not bound)
+void vka_tbuf_init(void);                                   // vka_dev.c, once the device's limits are read: V.tb_skip
+void vka_tbuf_refuse(uint64_t key);                         // a module of shader key could not be made to leave elements out (vka_spv_tbuf_skip): its views never start early
                                                               // 2 sint); VK_NULL_HANDLE = none (logged)
 int vka_tbuf_pending(int id, uint8_t dim);           // buffer texture id read as an image of shape dim needs its copy refreshed (outside a render pass: vka_tbuf_refresh)
 void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb);   // copies buffer texture id's guest memory into its image (outside a render pass)
@@ -566,6 +571,7 @@ VkSampler vka_samp_pool_zero(void);                 // a sampler pool's slot 0, 
 #include "vka_shlib.h"
 #include "vka_bind.h"
 #include "vka_memu.h"
+uint64_t vka_tbuf_mask(const dmsh_vk_entry *e, const dmsh_vk_bind *b);   // vka_shader.tb_mask of a library entry with bindings b (0 where the device needs none)
 typedef struct vka_shader {
     uint64_t key; const dmsh_vk_entry *e; const dmsh_vk_bind *b;
     dmsh_vk_bind *resolved_binds;       // replay-derived bindings when the library holds an unresolved image array
@@ -577,6 +583,7 @@ typedef struct vka_shader {
     vka_span c1; VkDeviceSize c1_len;   // the c1 bytes in static memory (none when c1_len is 0)
     int bad;                            // refused: no module, an unknown binding, an NV-only capability (logged once with its key)
     int gs_fx;                          // a geometry shader's memory writes (vka_spv_gs_claim): above 0, its draws bind a claim buffer at VKA_GS_CLAIM_BINDING
+    uint64_t tb_mask;                   // where V.tb_skip: its texel buffer bindings (bit binding % 64) whose views may start early (vka_tbuf_mask): above 0, its draws bind VKA_TB_SKIP_BINDING
     VkShaderModule gs_claim;            // its module with those writes under the per-primitive claim, made when a pipeline first asks
     VkShaderModule frz[2]; int frz_none;   // a task / mesh module with its specialization constants folded, by GL depth (vka_shader_spec_module); frz_none: it needs none
     struct vka_imgmod *img;             // compute modules with float storage images retyped for integer textures, by masks (vka_shader_img_module)
@@ -632,6 +639,8 @@ VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t sma
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc);   // an instanced variant of the base module (vka_spv_instance), made each call
 VkShaderModule vka_shader_gs_module(vka_shader *s);   // a geometry shader's module with its memory writes made once per primitive (vka_spv_gs_claim)
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim);   // with the pixel inputs it does not write added (VK_NULL_HANDLE: none to add)
+#define VKA_TB_SKIP_BINDING(stage) (5 * DMSH_VK_STAGE_BINDINGS + (stage))   // set 0: the elements a shader's texel buffer views start early by (vka_spv_tbuf_skip), by DMSH_VK_STAGE_*; past the stages' ranges
+#define VKA_TB_SKIP_BYTES 256   // (its block: uvec4 skip[16])
 #define VKA_GS_CLAIM_BINDING (DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1)   // set 0: the claim words of such a shader (the stage's last binding)
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask);
 typedef struct { int variant; uint32_t vin_u, vin_s, fout_u, fout_s; int frz; uint64_t tex_u, tex_s; unsigned tess_mode, early_bounds; } vka_texmod_key;   // variant: DMSH_VK_MOD_*; frz: -1 or the folded GL depth

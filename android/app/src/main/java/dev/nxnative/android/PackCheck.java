@@ -51,7 +51,7 @@ final class PackCheck {
         for (File f : cands) {
             if (f == null || !f.isFile()) continue;
             try {
-                Job j = Job.read(f);
+                Job j = Job.look(f);   // another app's too: the pack beside the dump is shared
                 if (j.pack().getAbsolutePath().equals(packDir.getAbsolutePath()) && !"done".equals(j.state()) && "running".equals(j.stepState("rewrite"))) return j;
             } catch (IOException e) {
                 // not a job of this app's format: it rewrites nothing

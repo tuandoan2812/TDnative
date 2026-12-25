@@ -3137,12 +3137,14 @@ void vka_img_written_lv_at(vka_img *im, uint32_t lv, int color_level, const char
     { uint64_t f = vka_frame(); if (im->wr_frame != f) { im->wr_prev = im->wr_frame; im->wr_frame = f; } }   // (vka_draw.c pass_redrawn)
     touch_fence_locked(im);
     bc_sync_queue_locked(im);
+    const void *place = NULL; uint64_t place_len = 0;
     int wbk = img_wb_kind(im);
     if (wbk) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // which GPU writes a copied-back texture takes (the copy-back covers the whole image)
         VLOG("%s texture serial %llu %ux%u format %#x pool flags %#x: GPU write at frame %llu (%s:%d)%s", wbk == 1 ? "linear" : "block-linear",
              (unsigned long long)im->serial, im->w, im->h, im->d.format, im->pool ? pool_flags(im->pool) : 0, (unsigned long long)vka_frame(), file, line, im->wb_pending ? ", a copy-back already queued" : ""); }
     if (wbk) {   // a whole-image copy-back of the kind found now (im->wb_gob), or below the render-written mips of a block-linear texture
         if (!im->wb_pending) { wb_queue_locked(im); if (im->wb_pending) im->wb_gob = wbk == 2; }
+        if (wbk == 2) { place = im->mem; place_len = im->L.size > 512 ? im->L.size : 512; }
     }
     else if (color_level >= 0 && color_level < 32 && V.push_desc
              && ((VKA_ENV("DM_VK_TILED_WB", 2) == 1 && tiled_wb_kind(im))   // off by default until the compute pass's GPU cost per submission is measured (DM_VK_TILED_WB=1 on)
@@ -3151,6 +3153,9 @@ void vka_img_written_lv_at(vka_img *im, uint32_t lv, int color_level, const char
         if (im->wb_pending) im->tiled_wb_levels |= UINT32_C(1) << color_level;
     }
     pthread_mutex_unlock(&g_tmu);
+    // The copy-back writes the storage on the GPU, so it must be placed memory. A linear texture asks when it is made (hle_nvn.c nvnTextureInitialize); a small block-linear one
+    // here, at its first GPU write: most are never written, and an ask can place 16 MiB or a whole pool. Without g_tmu: placing takes vka_mem.c's locks
+    if (place) mtl_pool_need(place, place_len, "a block-linear texture's copy-back");
 }
 void vka_tex_writeback(VkCommandBuffer cb) {
     pthread_mutex_lock(&g_tmu);
@@ -3176,9 +3181,11 @@ void vka_tex_writeback(VkCommandBuffer cb) {
             if (!gob || !img_wb_gob(im, &trb, &trows, &tbase, &th, &td)) {
                 VRED_ONCE("block-linear texture serial %llu %ux%u format %#x queued for a copy-back of no known kind: not copied, the CPU reads what its storage held", (unsigned long long)im->serial, im->w, im->h, im->d.format);
                 unref_locked(im); continue; }
-            if ((im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || !vka_addr((uint64_t)(uintptr_t)im->mem, tbase + 512, &b, &o, NULL) || o % 16) {
-                VRED_ONCE("block-linear texture serial %llu (format %#x, pool flags %#x) cannot be copied back into its storage: the CPU reads what it held", (unsigned long long)im->serial, im->d.format,
-                          im->pool ? pool_flags(im->pool) : 0); unref_locked(im); continue; }
+            const char *no = im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen ? "its pool is gone" :
+                             !vka_addr((uint64_t)(uintptr_t)im->mem, tbase + 512, &b, &o, NULL) ? "not in placed memory" : o % 16 ? "not aligned to 16 bytes" : NULL;
+            if (no) {
+                VRED_ONCE("block-linear texture serial %llu (format %#x, pool flags %#x) cannot be copied back into its storage (%s): the CPU reads what it held", (unsigned long long)im->serial, im->d.format,
+                          im->pool ? pool_flags(im->pool) : 0, no); unref_locked(im); continue; }
             VkBufferImageCopy c[32]; uint32_t n = 0;
             for (uint32_t y = 0; y < trows && y < h; y++)
                 for (uint32_t x = 0; x < trb && x < im->w * bpb; x += 16) {

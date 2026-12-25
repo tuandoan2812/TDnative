@@ -894,8 +894,24 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 
 - **Symptom:** After switching APKs, resuming a shared preparation job fails when writing the pack under another package's Android/data directory.
 - **Cause:** Both apps find the same job beside the dump. A matching version does not establish access to the recorded pack.
-- **Fix:** Compare the normalized pack path and running application ID case-insensitively on Android shared storage before accepting a saved job or its Try anyway flag. A queued path whose job changed owners can start fresh. Shared pack paths outside Android/data remain eligible.
+- **Fix:** Compare the normalized pack path and running application ID case-insensitively on Android shared storage before accepting a saved job or its Try anyway flag. A queued path whose job changed owners can start fresh. A pack outside Android/data can be written by every app, so its path does not name the owner: see the next entry.
 - **Found on:** Ori and the Blind Forest in the [Peanuts Native report](https://github.com/igawa6/peanuts-native/commit/dfa15b40).
+
+### Prepare rebuilds a test run's scratch pack and the game then plays from it
+
+- **Symptom:** the pack step ends with `done: <title ID>-work/<a test run's folder>`, not `android-pack` or the app's `packs/<title ID>`, and the game's card uses that folder from then on. Its own pack stays at the older code. Deleting the scratch folder takes the game's pack away.
+- **Cause:** `job.json` is beside the dump, one file for every app. A test app's unfinished job had replaced the release's own, under the path the release remembers. The owner check looked only for a pack in another app's Android/data folder, and a scratch pack in the work folder is in none.
+- **Fix:** a job names the app that made it (`app`, `Job.create`), and `Job.read` refuses another app's (`OtherApp.foreignJob`): Prepare starts its own job, which finds the game's pack. A `job.json` from before that field is refused while it is unfinished and its pack is a folder of its work folder other than `android-pack`. The finished shaders are in the app's own storage, so a new job keeps them. The check that no job is rewriting a pack's code before a game starts reads any app's job (`Job.look`), because the pack beside the dump is shared.
+- **Check:** `python3 dm/tools/tests/test_android_job_owner.py`.
+- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md#found-on-this-game), 0.4.1 Preview on an AYN Thor.
+
+### A finished Prepare is paused by the game it starts
+
+- **Symptom:** the log of the pack step ends with `done: <pack>` and then `pausing: game: a game started (from launcher)` in the same second. When deleting the working files takes longer than 20 s, `the tool did not stop within 20 s of the game pause: ending the process` follows and the finished job shows as paused. Queued games do not go on after the game.
+- **Cause:** the job says done before it deletes the split and the library's working copy, and the launcher starts a waiting game as soon as it says so. The service took that start as a pause: it armed the 20 s limit meant for a tool that does not stop, and kept the queue as for an unfinished job.
+- **Fix:** `PackService.finishing`: a job that is done and only deletes its working files is not stopped by a game or by Pause. The queue goes on to its next job, which waits for the game and is the one the launcher resumes (`Job.remember`). Android's own time limit still stops the service.
+- **Check:** `python3 dm/tools/tests/test_android_packpolicy.py`.
+- **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game), 0.4.1 Preview on an AYN Thor: 13.5 s of deletion on an exFAT card; four other games in the same evening started inside a shorter one.
 
 ### Duplicate program trees in an NX archive
 

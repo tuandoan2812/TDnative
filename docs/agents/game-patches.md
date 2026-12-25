@@ -193,6 +193,8 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Stray](#stray) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [Super Mario 3D All-Stars: Super Mario Sunshine](#super-mario-3d-all-stars-super-mario-sunshine) | 2 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](#super-mario-bros-wonder---nintendo-switch-2-edition) | 1 | 0 | 0 | 0 | 0 | `build` → `host` |
+| [Super Mario Odyssey](#super-mario-odyssey) | 0 | 0 | 2 | 0 | 0 | `game` |
+| [Super Mario Odyssey - Nintendo Switch 2 Edition](#super-mario-odyssey---nintendo-switch-2-edition) | 0 | 0 | 2 | 0 | 0 | `game` |
 | [Super Smash Bros. Ultimate](#super-smash-bros-ultimate) | 11 | 0 | 0 | 1 | 0 | `game` |
 | [Taiko Risshiden V DX](#taiko-risshiden-v-dx) | 1 | 0 | 0 | 2 | 0 | `game` |
 | [Tetris Effect: Connected](#tetris-effect-connected) | 4 | 0 | 0 | 0 | 0 | `build` → `engine` |
@@ -1011,6 +1013,22 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 - **1.2.1 `main`** `ec47e6f8…` ([patches.py:11](../../dm/games/040015100B514001/patches.py#L11))
   - cut `+0x130514`: resource heap size: adds w0,w8,#8 -> adds w0,w8,#0x4000 (ExpHeap size +16 KB - 8)
+
+### Super Mario Odyssey
+
+[Super Mario Odyssey](../../dm/games/0100000000010000/README.md), `0100000000010000`, [patches.py](../../dm/games/0100000000010000/patches.py).
+
+- **`game`**, race, at goal, checked: Switch 2 1.4.1 (dfc5bb2d…), Switch 1 1.4.1 (b424be15…), and Switch 1 1.0.0 (3ca12dfa…) mains: disassembled HakoniwaStateDemoOpening::exeStart, HakoniwaSequence::initSystem, AsyncFunctorThread::start/isDone, and unlocked StationedResourceHeap; structural locator verified offline with zero false positives across 40 unrelated mains and live Mac fresh-save boots on Switch 2 1.4.1 (all of that by nxnative, where the rule comes from). In this tree, Linux on an AYN Odin 3, Switch 2 1.4.1 only: the rule matched at main+0x4a3a6c, and of 12 starts without a save 12 ran with the patched pack against 6 with the unpatched one; the Switch 1 builds were not run: serialize InitSystem before opening scene initialization. On a fresh save, HakoniwaStateDemoOpening starts InitializeThread and InitSystem together (both priority 47, core 0); on the host they run in parallel and race unlocked StationedResourceHeap and al::ResourceSystem tables. Deferring createSceneAsync until InitSystem completes matches HakoniwaStateBootLoadData without a host per-core lock
+
+- **anchored stub** (`main` build `b424be150a8e7d78701cbe7a439d9ebf`) for serialize InitSystem before opening scene initialization checks 2 sites via HakoniwaStateDemoOpening::exeStart (StartOpeningDemo + InitSystem + Sequence=ProductSequence).
+
+### Super Mario Odyssey - Nintendo Switch 2 Edition
+
+[Super Mario Odyssey - Nintendo Switch 2 Edition](../../dm/games/0400000000010000/README.md), `0400000000010000`, [patches.py](../../dm/games/0400000000010000/patches.py).
+
+- **`game`**, race, at goal, checked: Switch 2 1.4.1 (dfc5bb2d…), Switch 1 1.4.1 (b424be15…), and Switch 1 1.0.0 (3ca12dfa…) mains: disassembled HakoniwaStateDemoOpening::exeStart, HakoniwaSequence::initSystem, AsyncFunctorThread::start/isDone, and unlocked StationedResourceHeap; structural locator verified offline with zero false positives across 40 unrelated mains and live Mac fresh-save boots on Switch 2 1.4.1 (all of that by nxnative, where the rule comes from). In this tree, Linux on an AYN Odin 3, Switch 2 1.4.1 only: the rule matched at main+0x4a3a6c, and of 12 starts without a save 12 ran with the patched pack against 6 with the unpatched one; the Switch 1 builds were not run: serialize InitSystem before opening scene initialization. On a fresh save, HakoniwaStateDemoOpening starts InitializeThread and InitSystem together (both priority 47, core 0); on the host they run in parallel and race unlocked StationedResourceHeap and al::ResourceSystem tables. Deferring createSceneAsync until InitSystem completes matches HakoniwaStateBootLoadData without a host per-core lock
+
+- **anchored stub** (`main` build `dfc5bb2d13bddab19e37f703dc40dff8`) for serialize InitSystem before opening scene initialization checks 2 sites via HakoniwaStateDemoOpening::exeStart (StartOpeningDemo + InitSystem + Sequence=ProductSequence).
 
 ### Super Smash Bros. Ultimate
 

@@ -182,6 +182,10 @@ public final class PackService extends Service {
             String from = intent.getStringExtra(EXTRA_FROM);
             boolean running = worker != null && worker.isAlive();
             Job j = job;
+            if (finishing(j)) {   // Prepare, then play: the launcher starts the game as soon as the job says done, while its working files are still being deleted
+                stepLog(j, "a game started (from " + (from != null ? from : "an intent without \"from\"") + "): the job is done and only deletes its working files, nothing to pause");
+                return START_NOT_STICKY;
+            }
             stepLog(j, "pausing: game: a game started (from " + (from != null ? from : "an intent without \"from\"") + (running ? "" : ", nothing running") + "); " + readings());
             if (running) {
                 if (j != null && !"done".equals(j.state()) && j.next() >= 0) {
@@ -221,7 +225,7 @@ public final class PackService extends Service {
         }
         if (worker != null) {
             boolean forGame = "game".equals(PackPolicy.reason(batteryPct, charging, thermal, autoReason, heatOverride, Ondevice.gameRunning(this)));
-            if (forGame && !"game".equals(stopReason)) {
+            if (forGame && !"game".equals(stopReason) && !finishing(job)) {
                 Job runningJob = job;
                 stepLog(runningJob, "pausing: game: a game is running; " + readings());
                 if (runningJob != null && !"done".equals(runningJob.state()) && runningJob.next() >= 0) {
@@ -240,6 +244,7 @@ public final class PackService extends Service {
             j.state("paused", "game", null);
             j.reasonDetail(readings(), false);
             save(j, true);
+            Job.remember(this, j.file);   // the next job of the queue too: the launcher resumes the job it remembers when the game ends (maybeResumeAfterGame)
             if (intent != null) startForeground(j);
             stopForeground(STOP_FOREGROUND_DETACH);
             nm.notify(NOTE, note(j));
@@ -353,7 +358,14 @@ public final class PackService extends Service {
         }
     }
 
+    /** The job is done (work() says so before it deletes the working files) and its worker still deletes them: nothing to pause, and a stop now would record it as paused */
+    private boolean finishing(Job j) {
+        Thread w = worker;
+        return j != null && w != null && w.isAlive() && "done".equals(j.state()) && j.next() < 0;
+    }
+
     private void requestStop(String reason) {
+        if (finishing(job) && !"timeout".equals(reason)) return;   // the deletion can take longer than the 20 s below on a memory card; Android's time limit is not ours to extend
         stopReason = reason;
         if ("timeout".equals(reason) || "game".equals(reason)) preserveWaiting = true;
         engine.interrupt();
@@ -364,6 +376,7 @@ public final class PackService extends Service {
         main.postDelayed(() -> {
             if (w != null && w.isAlive() && worker == w) {
                 Job j = job;
+                if (finishing(j) && !"timeout".equals(reason)) return;   // the last step ended as the stop came in
                 stepLog(j, "the tool did not stop within 20 s of the " + reason + " pause: ending the process (the step runs again on Resume)");
                 if (j != null) {
                     if ("game".equals(reason)) {
