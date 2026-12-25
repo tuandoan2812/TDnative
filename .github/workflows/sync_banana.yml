@@ -1,10 +1,17 @@
 name: Sync BananaNative Upstream
 
 on:
+  schedule:
+    # Tự động đồng bộ hàng ngày lúc 06:00 sáng giờ Việt Nam (23:00 UTC) — trước FoxStream 30 phút
+    - cron: "0 23 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: sync-banananative-upstream
+  cancel-in-progress: false
 
 jobs:
   sync:
@@ -15,12 +22,71 @@ jobs:
         with:
           ref: android
           fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
 
       - name: Sync from BananaNative
+        env:
+          HAS_SYNC_PAT: ${{ secrets.SYNC_PAT != '' && 'true' || 'false' }}
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git remote remove upstream 2>/dev/null || true
           git remote add upstream https://git.eden-emu.dev/Wick3dPhant0m/BananaNative.git
           git fetch upstream android
-          git merge upstream/android --no-edit
+
+          # Nếu đã trùng với upstream/android thì bỏ qua không cần commit rỗng
+          if git merge-base --is-ancestor upstream/android HEAD; then
+            echo "=== TDnative đã ở bản mới nhất của BananaNative ==="
+            exit 0
+          fi
+
+          # Gộp không commit ngay để xử lý an toàn thư mục .github/workflows/
+          if ! git merge --no-commit --no-ff upstream/android; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            for F in $CONFLICTS; do
+              case "$F" in
+                .github/workflows/sync_banana.yml)
+                  git checkout --ours -- "$F"
+                  git add "$F"
+                  ;;
+                .github/workflows/*)
+                  if [ "$HAS_SYNC_PAT" = "true" ]; then
+                    git checkout --theirs -- "$F"
+                    git add "$F"
+                  else
+                    if git cat-file -e "HEAD:$F" 2>/dev/null; then
+                      git checkout --ours -- "$F"
+                      git add "$F"
+                    else
+                      git rm -f "$F"
+                    fi
+                  fi
+                  ;;
+                *)
+                  echo "[auto-resolve] Nhận bản mới từ BananaNative: $F"
+                  if git cat-file -e ":3:$F" 2>/dev/null; then
+                    git checkout --theirs -- "$F"
+                    git add "$F"
+                  else
+                    git rm -f "$F"
+                  fi
+                  ;;
+              esac
+            done
+          fi
+
+          # GitHub cấm GITHUB_TOKEN mặc định tạo/sửa file trong .github/workflows/ (lỗi 'workflows' permission).
+          # Khi không đặt Secret SYNC_PAT, giữ nguyên toàn bộ .github/workflows/ của TDnative để push thành công 100%.
+          if [ "$HAS_SYNC_PAT" != "true" ]; then
+            echo "=== Giữ nguyên .github/workflows/ của TDnative (tương thích GITHUB_TOKEN mặc định) ==="
+            git checkout HEAD -- .github/workflows/
+            while IFS= read -r WF; do
+              [ -n "$WF" ] && git rm -f "$WF"
+            done < <(git diff --cached --name-only --diff-filter=A -- .github/workflows/)
+          fi
+
+          git commit --allow-empty -m "sync: merge BananaNative upstream/android ($(git rev-parse --short upstream/android))"
           git push origin android
+          echo "=== Đồng bộ TDnative từ BananaNative thành công! ==="
