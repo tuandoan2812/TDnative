@@ -2,6 +2,20 @@
 
 Three projects from Ryujinx 1.3.2: `Ryujinx.Graphics.Shader`, `Ryujinx.Common` and `Spv.Generator`, with these local changes:
 
+- The 0.4.0 preview updates the translator dependencies in `Directory.Packages.props` to Gommon 2.8.2 and Microsoft.IO.RecyclableMemoryStream 4.0.1. The desktop and NativeAOT builds share these pins.
+
+- Android source revision 2026-12-21.2 stores 0 for every component of a vector attribute store from RZ on, as the hardware reads RZ: `Ryujinx.Graphics.Shader/Instructions/InstEmitAttribute.cs` (`EmitAst`, `AST.64` / `.96` / `.128`) and `Instructions/InstEmitAmpereMem.cs` (`AAst`, the `AST.P` loop) stopped at RZ, so `AST.128 a[x], RZ` stored only x ([the entry](../../../docs/reference/shaders.md#vector-attribute-stores-from-rz-kept-the-old-components)). Marked `nxnative:` in the code; `dm/gfx/tests/test_dmsh_ast_rz.py` covers both.
+
+- Android source revision 2026-12-21.1 imports the [nxnative closest-hit carry fix](https://github.com/seedds/nxnative/commit/80f970a1a1bf1d33c6aec5ceb87fbb941aa67823) by seedds and FifteenPen. Only `RayTracingHitContext.cs` changes in the vendor tree. The upstream regression suite is in `dm/gfx/tests/rt_hit_context`.
+
+- Android source revision 2026-12-19.3 combines nxnative's [per-location interpolation](https://github.com/seedds/nxnative/commit/a7df99f84) and [indexed input loads](https://github.com/seedds/nxnative/commit/c24d35bfd). Fragment shaders read statically known locations directly and select dynamic locations with a structured switch. This keeps interpolation qualifiers on their individual Vulkan inputs without gathering them into a private array. The translator emits separate Vulkan locations for indexed vertex, tessellation evaluation and geometry outputs to match indexed fragment inputs. Qualcomm failed pipeline creation when the producer used one array and the consumer used separate vectors. Dynamic stores select a location with a structured switch. Revision .3 also exports the NVN2 mesh primitive ID as a per-primitive SPIR-V built-in in both output paths. It adapts the unsigned task payload widths from [nxnative a82d66e2c](https://github.com/seedds/nxnative/commit/a82d66e2c) to Vulkan, with atomic updates for adjacent subword stores.
+
+- Android source revision 2026-12-19.1 adds nxnative's [Ampere BRX chaining](https://github.com/seedds/nxnative/commit/3100a2a0d) and [FMNMX simplification](https://github.com/seedds/nxnative/commit/a2e949f67). The Android operand comparison accepts identical objects and matching register, constant or constant-buffer operands. It leaves distinct modifier and denormal-flush expressions alone.
+
+- Android source revision 2026-12-19 advances the physical ALD and AST byte address by four per word, including across location boundaries. ALD captures its address before writing any destination register.
+
+- Android source revision 2026-12-17 adds Ampere [AL2P](https://github.com/seedds/nxnative/commit/e86111427), [SURED order and eviction fields](https://github.com/seedds/nxnative/commit/71f334fd5) and Maxwell [PIXLD.COVMASK](https://github.com/seedds/nxnative/commit/9085e4116). The SURED decoder retains this branch's U32 and U64 size checks. The SPIR-V pixel input reads SampleMask word zero.
+
 - Maxwell `FMUL` and `FFMA` emit the `.FMZ` zero-factor selection with flush-to-zero. [nxnative a167b5ecb](https://github.com/seedds/nxnative/commit/a167b5ecb).
 - `BranchElimination` preserves branches whose edges supply distinct phi inputs. [nxnative b1c871552](https://github.com/seedds/nxnative/commit/b1c871552).
 - `TensorPass` tracks additional operand reuse and gather hints for NDSR HMMA. Android's Vulkan lowering uses the original operands and the final output pointer. [nxnative b51e9cb42](https://github.com/seedds/nxnative/commit/b51e9cb42).

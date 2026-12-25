@@ -2,6 +2,8 @@
 
 A Switch 2 game: v131072, SDK 22.2.0 built for the Switch 2 (`Ounce`), NVN2 API 231.40. Intelligent Systems' engine on NintendoWare (G3d, Ui2d, Vfx, Atk), PhysX 5.6, a deferred renderer. Modules `main`, `subsdk2` (movies) and `sdk`; `subsdk0` (DLSS) and `subsdk1` (CUDA) are not loaded. **Plays on the Mac**: the opening movie, the dialogue and the first battle map, whose first turn matches published footage, and its battle scenes in the user's playtest. No IPA has been built.
 
+**Android prewarm (v131072, 2026-12-24, open).** Turnip captures supplied 4 additional [draw recipes](vk_prewarm.tsv). The frame-path log recorded a link of at least 16 ms for each pair. Each pair matched only one state in its capture. Startup and gameplay impact remain unmeasured.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -62,6 +64,9 @@ Keyboard in a window: J K U I are A B X Y, WASD the left stick, Shift + arrows t
 - `dm/games/profile_guess.py` does not recognise the SDK's `Generic` version name.
 
 ## Found on this game
+
+- [Android builds omit the FSR depth conversion shader](../../../docs/reference/rendering.md#android-builds-omit-the-fsr-depth-conversion-shader) (resolved, 2026-12-21). On AYN Thor with Turnip 27.0 R3, the opening used reversed depth and upscaled 960×540 to 1920×1080 without a flip. A separate diagnostic run with `DM_VK_FSR3_DEPTH=forward` executed the conversion and the FSR passes. This tests the pipeline, not the image quality of a game with forward depth.
+- [Prepare retains Python tool globals between steps](../../../docs/reference/packing.md#prepare-retains-python-tool-globals-between-steps-android). After the full shader build on a Thor, Android reported about 2.3 GiB of swap for the idle packer. How much belonged to Python cycles remains open.
 
 - [The Switch 2's order inside a GOB](../../../docs/reference/nvn-objects.md#the-switch-2s-order-inside-a-gob): its native SDK 22.2.0 driver confirms the owning-device layout flag; its main initializes device flags `0x400` (offline evidence, not a gameplay retest).
 - [Scaled shared memory addresses](../../../docs/reference/shaders.md#scaled-shared-memory-addresses) and IMAD.HI adds a register pair, and IMAD.X its carry: the dark map.

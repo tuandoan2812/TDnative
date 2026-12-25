@@ -87,6 +87,7 @@ import base64, collections, concurrent.futures as cf, ctypes, functools, glob, h
 from contextlib import contextmanager, nullcontext
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
 from typing import NoReturn
+import vc2k
 from romfs import os, open, is_image, ArchiveReader, archive_reader, archive_reads, sequential_archive, unpack_from, mapped_blob
 import nup
 import sarc
@@ -96,7 +97,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from profile_guess import glsl_sources
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
-GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
+NOTE = GAME.get('shader_note')
+# A profile with no shader_groups row that says the game has no NVN shaders (its shader_note says so, or it lists the shaders captured from a run instead: vk_capture.tsv,
+# gl_capture.tsv; the rule of scripts/pack_android.py no_nvn_shaders and build.gradle noShaderStepOf) has nothing to split: the split writes empty tables and an empty
+# package and ends with exit code 0 (no_nvn_split). Any other profile needs its shader_groups
+NO_NVN = not GAME.values('shader_groups') and ('no nvn shaders' in NOTE.lower() or any((GAME.dir / f).is_file() for f in ('vk_capture.tsv', 'gl_capture.tsv')))
+GROUPS = [] if NO_NVN else GAME.pairs('shader_groups')
 KEY_SKIP = tuple(int(x, 0) for x in GAME.get('shader_key_skip', '0+0').split('+'))   # control bytes the keys hash as zeros (key_ctl); dm/games/game.py checks the form
 # The sources are what the game files hold, with no profile switch: GLSLC outputs in main (glslc_shaders), the outputs the game compiles at run time when a capture is there (DM_GLSLC_CAPTURE,
 # hle_glslc.c), the shader code archives of Unreal paks once decoded on the Mac (uepak.py, DM_OODLE_JOB, hle_oodle.c), the NSP script deciding from the files which of these two to make; and shaders the
@@ -105,7 +111,7 @@ KEY_SKIP = tuple(int(x, 0) for x in GAME.get('shader_key_skip', '0+0').split('+'
 CTL_MAGIC, GFX_MAGIC, CS_MAGIC = bytes.fromhex('34127698'), bytes.fromhex('78563412'), bytes.fromhex('79563412')
 STAGES = ['vs', 'hs', 'ds', 'gs', 'ps', 'cs']
 # An NVN2 BNSH program has stage slots past those six: 7 holds the task shader and 8 the mesh shader (The Legend of Zelda: Ocarina of Time's Model and Foliage .bfsha,
-# 1,699 task and 1,739 mesh shaders; read from the six slots alone, every mesh-shaded draw was missing from the map and dropped). Slot 6 holds Nintendo Switch 2 Welcome Tour's ray tracing shader, which is left out (bnsh_shaders)
+# 1,699 task and 1,739 mesh shaders; read from the six slots alone, every mesh-shaded draw was missing from the map and dropped). Slot 6 can hold a stage-8 RTCore module.
 NVN2_SLOTS = [None, None, None]
 SPH_STAGE = {1: 'vs', 2: 'hs', 3: 'ds', 4: 'gs', 5: 'ps'}
 def sph_stage(code):
@@ -115,7 +121,7 @@ def sph_stage(code):
     if len(code) < 0x34: return None   # shorter than the header and SPH word 0
     w = struct.unpack_from('<I', code, 0x30)[0]
     return 'vs' if (w >> 10) & 0xf == 0 and w & 0x1f == 1 else SPH_STAGE.get((w >> 10) & 0xf)
-STAGE_NAME = {'vs': 'vertex', 'hs': 'hull', 'ds': 'domain', 'gs': 'geometry', 'ps': 'pixel', 'cs': 'compute', 'ts': 'task', 'ms': 'mesh'}   # shader_map.tsv column 3 (task / mesh: NVN2 only)
+STAGE_NAME = {'vs': 'vertex', 'hs': 'hull', 'ds': 'domain', 'gs': 'geometry', 'ps': 'pixel', 'cs': 'compute', 'ts': 'task', 'ms': 'mesh', 'rt': 'raytracing'}   # shader_map.tsv column 3 (task / mesh: NVN2 only)
 
 def red(msg) -> NoReturn: sys.exit('[RED] ' + msg)
 
@@ -222,7 +228,7 @@ def entry(where, st, ctl, code, key):
     (KEEP) keeps only what the tables need of it: the first 0x80 bytes of its code area (a pixel shader's SPH input map: ps_inputs, mesh_facts) and of its control section
     (0x760 of a compute shader's: its thread group and shared memory). Task and mesh programs are kept whole (mesh_facts reads their code)"""
     meta = (shader_sig(ctl, code), record_problem(ctl, code))
-    if KEEP is not None and key not in KEEP and st not in ('ts', 'ms'): return (where, st, ctl[:0x760 if st == 'cs' else 0x80], code[:0x80], meta + (False,))
+    if KEEP is not None and key not in KEEP and st not in ('ts', 'ms', 'rt'): return (where, st, bytes(ctl[:0x760 if st == 'cs' else 0x80]), bytes(code[:0x80]), meta + (False,))
     return (where, st, bytes(ctl), bytes(code), meta + (True,))
 
 _REGISTERED = None
@@ -264,6 +270,11 @@ def check(where, st, ctl, code):
     """control section and code area consistent; returns the reason if not"""
     if ctl[:4] != CTL_MAGIC or len(ctl) < 0x24 or len(ctl) < ctl_len(ctl): return 'bad control section'
     if nvn2_ctl(ctl):   # NVN2: Ampere code, a 0x80-byte SPH and no code header; the control section names the code area's length at +0x44 (dmsh_ampere.py)
+        if st == 'rt':
+            if len(ctl) < 0x68 or ctl[0x56] != 8: return 'invalid RTCore header'
+            size, offset, length = struct.unpack_from('<III', ctl, 0x5c)
+            if not size or offset < 0x68 or offset % 8 or offset + size > len(ctl): return 'invalid RTCore metadata extent'
+            if length != len(code): return 'RTCore code length mismatch'
         return None if struct.unpack_from('<I', ctl, 0x44)[0] == len(code) else 'control +0x44 does not match the code area length'
     # a compute code area may have no header (SDK 10's Super Mario 3D World + Bowser's Fury and D2R: instructions start at +0; dmsh_build strips only a 0x12345679 header)
     if st == 'cs' and code[:4] in (CS_MAGIC, GFX_MAGIC) and code[:4] != CS_MAGIC or st != 'cs' and code[:4] != GFX_MAGIC: return 'code area header magic does not match the stage'
@@ -289,10 +300,10 @@ def bnsh_shaders(d, base, label):
                 pctl, pcode, ncode, nctl = struct.unpack_from('<QQII', d, base + sc + 8)
                 if not (0x48 <= nctl < 0x10000 and base + pctl + nctl <= len(d) and base + pcode + ncode <= len(d)) or not nvn2_ctl(d[base + pctl:base + pctl + nctl]): continue
                 st = nvn2_stage(d[base + pctl:base + pctl + nctl], d[base + pcode:base + pcode + ncode])
-                # Another kind of NVN2 shader in these slots (Nintendo Switch 2 Welcome Tour: slot 6 of libexgfx_resident.ounce.bea's gfxshaderrt/multi_bounce_opaque.bnsh,
-                # a ray tracing shader by its folder; the host has no ray tracing, nvnProgramBuilderSetRayTracingModules is unimplemented) is left out with this shader alone.
-                # red() here stopped the whole file: the archive's other 1,006 shaders were left out of the split with it, as upstream's split, which reads only the task and mesh slots, never did
-                if st not in ('ts', 'ms'):
+                # Slot 6 is an optional RTCore module, with its own metadata following the control header.
+                if si == 6 and nctl > 0x56 and d[base + pctl + 0x56] == 8:
+                    st = 'rt'
+                elif st not in ('ts', 'ms'):
                     ctl6 = d[base + pctl:base + pctl + nctl]
                     print(f'[RED] {where} variation {v}: NVN2 stage slot {si} holds a shader of stage byte {ctl6[0x56] if len(ctl6) > 0x56 else None} ({st}), not a task or mesh shader; left out', flush=True)
                     continue
@@ -1599,7 +1610,7 @@ def mvgl_jobs(files, parts=64):
     import mvgl
     found, consumed, errors = [], set(), []
     for path, rel in files:
-        with open(path, 'rb') as f:
+        with open(path, 'rb', buffering=4) as f:
             if f.read(4) != MDB1: continue
         try:
             with mvgl.Archive(path) as a:
@@ -1649,7 +1660,7 @@ def cra_jobs(files, parts=64, nros=()):
     one of nros (runtime_nros). → ([(path, rel, entries), …], the archive paths)"""
     jobs, arcs = [], set()
     for p, r in files:
-        with open(p, 'rb') as f: h = f.read(4)
+        with open(p, 'rb', buffering=4) as f: h = f.read(4)
         if h != CRA: continue
         import cra
         idx = None
@@ -1684,7 +1695,7 @@ def pdat_jobs(files, parts=64):
     each. → ([(path, rel, (PDAT, start, end)), …], the PDAT paths)"""
     ds = []
     for p, r in files:
-        with open(p, 'rb') as f: h = f.read(4)
+        with open(p, 'rb', buffering=4) as f: h = f.read(4)
         if h == PDAT: ds.append((p, r, os.path.getsize(p)))
     step = max(sum(n for *_, n in ds) // parts, 1 << 24)
     return [(p, r, (PDAT, a, min(a + step, n))) for p, r, n in ds for a in range(0, n, step)], {p for p, _, _ in ds}
@@ -1729,33 +1740,195 @@ VZIP = b'VZIP'   # Star Fox's data.zip: a zip archive behind the engine's own 18
 VIPER_GLSLC = b'\x91\x68\x86\x19'
 VIPER_CHUNK = 0x10000
 
+def _viper_decompress_chunk(lz4_block, zfp, info, n, want, off, mv, pos):
+    blk = zfp.read(n)
+    if len(blk) != n: red(f'{info.filename}: LZ4 chunk of {n} bytes truncated at {off:#x}')
+    try:
+        if pos: return lz4_block.decompress(blk, uncompressed_size=want, dict=bytes(mv[max(0, pos - VIPER_CHUNK):pos]))
+        return lz4_block.decompress(blk, uncompressed_size=want)
+    except lz4_block.LZ4BlockError as e: red(f'{info.filename}: LZ4 chunk at {off - 4:#x}: {e}')
+
 def viper_zip_member(z, info):
     """A member of Star Fox's data.zip (its engine's vfs.zip.c): the central directory calls it stored, but a member whose size on disk differs from its file size is a chain of 64 KB chunks,
     each a u32 length and an LZ4 block of that length, compressed against the previous chunk's output as its dictionary (a chunk whose length equals what is left is stored raw).
-    The CRC the directory keeps is the decoded data's, so zipfile's own read stops on it; 114,154 members, 33 GB, all check"""
+    The CRC the directory keeps is the decoded data's, so zipfile's own read stops on it; streams chunks into a single bytearray so decoded output is never duplicated"""
     import lz4.block
     z.fp.seek(info.header_offset); h = z.fp.read(30)
-    if h[:4] != ZIP: red(f'{z.filename or "zip"}/{info.filename}: no local header at {info.header_offset:#x}')
+    if len(h) != 30 or h[:4] != ZIP: red(f'{z.filename or "zip"}/{info.filename}: no local header at {info.header_offset:#x}')
     nlen, xlen = struct.unpack_from('<HH', h, 26)
-    z.fp.seek(info.header_offset + 30 + nlen + xlen); d = z.fp.read(info.compress_size); u = info.file_size
-    out, off = bytearray(), 0
-    while off + 4 <= len(d) and len(out) < u:
-        n = struct.unpack_from('<I', d, off)[0]; off += 4; want = min(VIPER_CHUNK, u - len(out))
-        if not 0 < n <= len(d) - off: red(f'{info.filename}: LZ4 chunk of {n} bytes at {off - 4:#x} runs past the member ({len(d)} bytes)')
-        if n == want: out += d[off:off + n]
+    z.fp.seek(info.header_offset + 30 + nlen + xlen)
+    left, u, off, pos, crc = info.compress_size, info.file_size, 0, 0, 0
+    max_iters = left // 5 + 1
+    if u < 0 or u > max_iters * VIPER_CHUNK: red(f'{info.filename}: declared size {u} exceeds bound for {left} stored bytes')
+    out = bytearray(u)
+    mv = memoryview(out)
+    try:
+        for _ in range(max_iters):
+            if left < 4 or pos >= u: break
+            hb = z.fp.read(4)
+            if len(hb) != 4: break
+            n = struct.unpack('<I', hb)[0]; left -= 4; off += 4; want = min(VIPER_CHUNK, u - pos)
+            if not 0 < n <= left: red(f'{info.filename}: LZ4 chunk of {n} bytes at {off - 4:#x} runs past the member ({info.compress_size} bytes)')
+            if n == want:
+                got = z.fp.readinto(mv[pos:pos + n])
+                if got != n: red(f'{info.filename}: raw chunk of {n} bytes truncated at {off:#x}')
+                crc = zlib.crc32(mv[pos:pos + n], crc); pos += n
+            else:
+                chunk = _viper_decompress_chunk(lz4.block, z.fp, info, n, want, off, mv, pos)
+                mv[pos:pos + len(chunk)] = chunk; crc = zlib.crc32(chunk, crc); pos += len(chunk)
+            off += n; left -= n
+    finally:
+        mv.release()
+    if left != 0 or pos != u: red(f'{info.filename}: the LZ4 chunks make {pos} of {u} bytes from {off} of {info.compress_size}')
+    if (crc & 0xFFFFFFFF) != info.CRC: red(f'{info.filename}: CRC mismatch after the LZ4 chunks')
+    return out
+
+CPCK = b"CPCK"
+
+def local_zip_member(z, info):
+    """A member whose local header spells its name with backslashes where the central directory has slashes (CryEngine's .pak files in Crysis 2 and 3 Remastered:
+    'config\\CVarGroups\\sys_spec_Full.cfg' against 'config/CVarGroups/sys_spec_Full.cfg'), which zipfile refuses as a name mismatch: read from the local header
+    with the same checks zipfile makes otherwise (the names equal once the separators are, stored or Deflate, the size and the CRC)"""
+    if info.flag_bits & 1: red(f'{info.filename}: encrypted member')
+    z.fp.seek(info.header_offset); h = z.fp.read(30)
+    if len(h) < 30 or h[:4] != ZIP: red(f'{z.filename or "zip"}/{info.filename}: no local header at {info.header_offset:#x}')
+    flags, method = struct.unpack_from('<HH', h, 6)
+    if method != info.compress_type: red(f'{info.filename}: local header compression method {method} differs from directory {info.compress_type}')
+    nlen, xlen = struct.unpack_from('<HH', h, 26)
+    local = z.fp.read(nlen)
+    if len(local) != nlen: red(f'{info.filename}: truncated local header name')
+    try: local_name = local.decode('utf-8' if flags & 0x800 else (getattr(z, 'metadata_encoding', None) or 'cp437'))
+    except UnicodeDecodeError: red(f'{info.filename}: undecodable local header name {local!r}')
+    if local_name.replace('\\', '/') != info.orig_filename.replace('\\', '/'):
+        red(f'{info.filename}: the local header names {local!r}')
+    z.fp.seek(info.header_offset + 30 + nlen + xlen); d = z.fp.read(info.compress_size)
+    # CryEngine also marks empty placeholders as Deflate without storing a stream.
+    if info.compress_type == 8 and info.compress_size == info.file_size == 0: out = b''
+    elif info.compress_type == 0: out = d[:info.file_size]
+    elif info.compress_type == 8:
+        dec = zlib.decompressobj(-15)
+        try: out = dec.decompress(d, info.file_size + 1)
+        except zlib.error as e: red(f'{info.filename}: invalid Deflate stream ({e})')
+        if not dec.eof: red(f'{info.filename}: incomplete or oversized Deflate stream')
+    else: red(f'{info.filename}: compression method {info.compress_type}, not stored or Deflate')
+    if len(out) != info.file_size or zlib.crc32(out) & 0xFFFFFFFF != info.CRC: red(f'{info.filename}: {len(out)} of {info.file_size} bytes, or a CRC mismatch, from the local header')
+    return out
+
+def zip_member(z, name, viper):
+    """Standard ZIP reads use the member's original size and verify its CRC, including Saber's stored members with alignment padding."""
+    import zipfile
+    info = z.getinfo(name)
+    if viper and info.compress_type == 0 and info.compress_size != info.file_size: return viper_zip_member(z, info)
+    try: return z.read(info)
+    except zipfile.BadZipFile as e:
+        if 'File name in directory' not in str(e): raise
+        return local_zip_member(z, info)
+
+def saber_sdc_blocks(d, label, combined):
+    """Saber's Switch caches use either a dated, single-stream header or an index followed by consecutive zlib streams."""
+    first, second, third = field(d, '<3I', 0, label)
+    if combined:
+        if first != 20230112 or second != len(d) - 12 or not 0 < third <= 1 << 30:
+            red(f'{label}: invalid combined shader cache header')
+        streams = [(12, second, third)]
+    else:
+        data = len(d) - third
+        if not 16 <= data <= len(d) or not 0 < first <= (data - 16) // 8:
+            red(f'{label}: invalid indexed shader cache header')
+        streams, at, index_count, offset = [], 16, 0, data
+        for i in range(first):
+            size, entries = field(d, '<2I', at, label)
+            at += 8
+            if at + entries * 12 > data or not 0 < size <= len(d) - offset:
+                red(f'{label}: invalid shader cache block {i}')
+            # Equal hashes can carry different suffixes. Each index entry is
+            # hash, decoded size, suffix length, then that many bytes.
+            for _ in range(entries):
+                at += 12 + field(d, '<I', at + 8, label)[0]
+                if at > data: red(f'{label}: invalid shader cache block {i}')
+            streams.append((offset, size, None))
+            index_count += entries
+            offset += size
+        if at != data or index_count != second or offset != len(d):
+            red(f'{label}: shader cache block sizes do not fill the file')
+    for offset, size, expected in streams:
+        where = f'{label} block at {offset:#x}'
+        budget = expected if expected is not None else min(1 << 30, max(1 << 20, 256 * size))
+        decoder = zlib.decompressobj()
+        try:
+            body = decoder.decompress(d[offset:offset + size], budget + 1)
+        except zlib.error as e:
+            red(f'{where}: invalid zlib stream ({e})')
+        if not decoder.eof or decoder.unused_data or len(body) > budget or (expected is not None and len(body) != expected):
+            red(f'{where}: zlib stream does not match its declared or bounded size')
+        yield offset, body
+
+def saber_sdc_shaders(d, label, combined):
+    """Byte-packed stages. Four u64s before the NVN control give control offset (0x20), control length, code length and code offset."""
+    out = []
+    for block, body in saber_sdc_blocks(d, label, combined):
+        end = 0
+        for magic in re.finditer(re.escape(CTL_MAGIC), body):
+            c = magic.start()
+            if c < end + 0x20 or field(body, '<Q', c - 0x20, label)[0] != 0x20: continue
+            where = f'{label}#SDC@{block:#x}:{c - 0x20:#x}'
+            nctl, ncode, pcode = field(body, '<3Q', c - 0x18, where)
+            if nctl < 0x754 or pcode != 0x20 + nctl or not ncode:
+                red(f'{where}: invalid shader record lengths')
+            ctl = span(body, c, nctl, where)
+            code = span(body, c + nctl, ncode, where)
+            st = glslc_stage(ctl, code)
+            why = check(where, st, ctl, code) if st else 'unknown stage'
+            if why: red(f'{where}: {why}')
+            out.append((where, st, ctl, code))
+            end = c + nctl + ncode
+    if not out: red(f'{label}: no NVN shader records in the cache')
+    return out
+
+def cry_lzss(src, n, label):
+    """CryEngine's LZSS (Okumura's: a flag byte per 8 items, bit set = a literal, else a 12-bit position and a 4-bit length + 3 in a 4 KB ring that starts at 4078, filled with
+    spaces) → n bytes. The fill matters: a record's first references reach into ring bytes nothing wrote yet, and with zeros there a shader came out with 0x00 where the game has 0x20
+    (control +0x0c and +0x70c, or one byte of the code: another key, so "not in the shader map")"""
+    ring, r, out, i, flags = bytearray(b' ' * 4096), 4078, bytearray(), 0, 0
+    while len(out) < n and i < len(src):
+        flags >>= 1
+        if not flags & 0x100: flags = src[i] | 0xff00; i += 1
+        if flags & 1:
+            if i >= len(src): break
+            out.append(src[i]); ring[r] = src[i]; r = (r + 1) & 4095; i += 1
         else:
-            try: out += lz4.block.decompress(d[off:off + n], uncompressed_size=want, dict=bytes(out[-VIPER_CHUNK:])) if out else lz4.block.decompress(d[off:off + n], uncompressed_size=want)
-            except lz4.block.LZ4BlockError as e: red(f'{info.filename}: LZ4 chunk at {off - 4:#x}: {e}')
-        off += n
-    if off != len(d) or len(out) != u: red(f'{info.filename}: the LZ4 chunks make {len(out)} of {u} bytes from {off} of {len(d)}')
-    if zlib.crc32(out) & 0xFFFFFFFF != info.CRC: red(f'{info.filename}: CRC mismatch after the LZ4 chunks')
+            if i + 1 >= len(src): break
+            pos, ln = src[i] | (src[i + 1] & 0xf0) << 4, (src[i + 1] & 0x0f) + 3; i += 2
+            for k in range(ln):
+                c = ring[(pos + k) & 4095]; out.append(c); ring[r] = c; r = (r + 1) & 4095
+    if len(out) != n: red(f'{label}: LZSS gives {len(out)} of {n} bytes')
     return bytes(out)
 
-def zip_member(z, name):
-    """A zip member's data: zipfile's, or viper_zip_member's for a member the directory calls stored at another size than its file size (Star Fox)"""
-    info = z.getinfo(name)
-    if info.compress_type == 0 and info.compress_size != info.file_size: return viper_zip_member(z, info)
-    return z.read(name)
+def cpck_shaders(d, label):
+    """CryEngine's shader cache files (.fxcb / .cfxb in Crysis 2 and 3 Remastered, Switch, Saber's port): 'CPCK', u32 version (10), u32 entry count, u32 directory offset; the directory has
+    12 bytes an entry: u32 name hash, u32 size (low 24 bits; 0x80 in the top byte = compressed), u32 offset. A compressed entry is a u32 size and CryEngine's LZSS (cry_lzss). An entry holds one
+    shader as a bare GLSLC record, no BNSH around it: the code area (magic 0x12345678 first, as long as the control section's +0x704) immediately before the control section (0x98761234)"""
+    out = []
+    if len(d) < 16: return out
+    ver, n, diroff = struct.unpack_from('<3I', d, 4)
+    if ver != 10 or not 16 <= diroff or diroff + 12 * n != len(d): return out   # another CPCK file with no such directory at its end (the caches' lookupdata.bin): no shaders
+    for k in range(n):
+        h, size, off = field(d, '<3I', diroff + 12 * k, label)
+        size, packed = size & 0xffffff, size >> 31
+        if off < 16 or off + size > diroff: red(f'{label}: CPCK entry {h:#010x} lies outside the data area')
+        if packed and size < 4: red(f'{label}: compressed CPCK entry {h:#010x} is shorter than its 4-byte decoded size')
+        e = cry_lzss(d[off + 4:off + size], field(d, '<I', off, label)[0], f'{label}#{h:08x}') if packed else d[off:off + size]
+        for m in re.finditer(re.escape(CTL_MAGIC), e):
+            c = m.start()
+            if c + 0x708 > len(e): continue
+            nctl, ncode = struct.unpack_from('<I', e, c + 0x20)[0], struct.unpack_from('<I', e, c + 0x704)[0]
+            if not 0 < ncode <= c or c + nctl > len(e): continue
+            ctl, code = e[c:c + nctl], e[c - ncode:c]
+            st = glslc_stage(ctl, code)
+            if st and not check(label, st, ctl, code): out.append((f'{label}#CPCK{h:08x}', st, ctl, code))
+    return out
+
+
 
 def viper_shader(d, label):
     """Star Fox's shader binaries (its engine's _vrender_shader_binary_t, one per data.zip member): the GLSLC output magic, u32 code length, u32 control length, u32 0, a 64-bit hash, then the
@@ -1771,19 +1944,34 @@ def viper_shader(d, label):
     if why := check(label, st, ctl, code): red(f'{label} ({st}): {why}')
     return [(f'{label}#VIPER', st, ctl, code)]
 
-def zip_jobs(files, parts=64):
+def _zip_targeted_entries(r, es, wanted):
+    ent = {nm for nm, _ in es}
+    hit = {n: next((n[:k] for k in [len(n)] + [k for k in range(len(n) - 1, 0, -1) if n[k] == '/'] if n[:k] in ent), None) for n in wanted}
+    if all(hit.values()):
+        want_e = set(hit.values()); keep = [e for e in es if e[0] in want_e]
+        print(f"targeted zip: /{r}: {len(keep):,} of {len(es):,} members hold the shaders of the profile's shader_map.tsv; only these are read", flush=True)
+        return keep
+    miss = sum(1 for v in hit.values() if not v)
+    print(f"[RED] /{r}: {miss:,} of the map's entries are not in the zip; every member is read", flush=True)
+    return es
+
+def zip_jobs(files, parts=64, names=None):
     """Every member of every zip archive in ranges of about equal length (Portal: the whole game in game.zip, 41,416 members, 4.6 GB inflated, Deflate or stored; its GLSLC outputs are the
-    221 nxcontent/nvsb/*.nvsb files, but no name is relied on). → ([(path, rel, (ZIP, members)), …], the zip paths). An archive zipfile cannot read is scanned as one file, as before"""
+    221 nxcontent/nvsb/*.nvsb files, but no name is relied on). → ([(path, rel, (ZIP, members)), …], the zip paths). An archive zipfile cannot read is scanned as one file, as before.
+    names ({rel: entry names}, zip_map_entries): targeted scan reads only those members when all are present (Star Fox's data.zip holds 114,154 members / 33 GB for ~2,856 map sources)"""
     import zipfile
     zs, shown = [], time.monotonic()
     for i, (p, r) in enumerate(files):
         # the full scan gives every RomFS file (186,583 in Ocarina of Time): a 'progress' line at most twice a second, so the phone's card counts them instead of
         # standing still (the scan's own lines start again from 0 after it)
         if len(files) >= 1000 and time.monotonic() - shown >= 0.5: print(f'progress: {i}/{len(files)}', flush=True); shown = time.monotonic()
-        with open(p, 'rb') as f: h = f.read(4)
+        with open(p, 'rb', buffering=4) as f: h = f.read(4)
         if h not in (ZIP, VZIP): continue   # VZIP: Star Fox's data.zip
         try:
-            with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
+            with open(p, 'rb') as source, zipfile.ZipFile(source) as z:
+                es = [(zi.filename, zi.file_size) for zi in z.infolist() if not zi.is_dir()]
+                if names and names.get(r): es = _zip_targeted_entries(r, es, names[r])
+                zs.append((p, r, es))
         except (zipfile.BadZipFile, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
     jobs, step = [], sum(n for _, _, es in zs for _, n in es) / parts
     for p, r, es in zs:
@@ -1799,10 +1987,27 @@ def zip_shaders(path, rel, names, out):
     GLSLC output of a vertex and a pixel shader)"""
     import zipfile
     with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
+        source.seek(0)
+        viper = source.read(4) == VZIP
         for nm in names:
-            d = zip_member(z, nm); n = len(out)
+            # CryEngine terrain tiles contain two dimensions and RGB pixels. Identify
+            # them before inflating the body (Crysis 3 ships a short Canyon tile).
+            if os.path.basename(rel).lower() == 'terraintexture.pak' and re.fullmatch(r'tile\d+_\d+\.raw', nm):
+                info = z.getinfo(nm)
+                if info.file_size > 8:
+                    with z.open(info) as tile: width, height = struct.unpack('<II', tile.read(8))
+                    if info.file_size == 8 + 3 * width * height: continue
+            d = zip_member(z, nm, viper)
+            label = f'/{rel}/{nm}'
+            name = nm.replace('\\', '/').rsplit('/', 1)[-1].lower()
+            if name == 'shadercachenx.sdc' or name.startswith(('common_nx64_', 'nx64_')) and name.endswith('.sdc'):
+                out.extend(saber_sdc_shaders(d, label, combined=name == 'shadercachenx.sdc'))
+                d = None
+                continue
+            n = len(out)
             scan_blob(d, f'/{rel}/{nm}', out)
             if len(out) == n and d[:4] != b'MSHD' and b'\x91\x68\x86\x19' in d: out += glslc_shaders(d, f'/{rel}/{nm}', need=False)
+            d = None
 
 def pgdat_members(d, label):
     """A PlatinumGames DAT archive: 'DAT\\0', u32 file count, then the offsets of five tables: file offsets (u32 each), extensions (4 bytes each), names (u32 name length, then one name of that
@@ -1820,7 +2025,7 @@ def pg_shader(d, label):
     """A PlatinumGames shader object (Bayonetta 3: 8,024 in root_000.pkz's shader*.dat and autoshadereff.dat): 'VSO\\0' / 'PSO\\0' / 'CSO\\0' / 'HSO\\0' / 'DSO\\0' (the stage), 4 version bytes
     (bytes 6 and 7: the GPU code version, 1.9 to 1.16, which the engine checks against the driver's, main+0xd0da20), u32 control length, u32 control offset (0x18), u32 code length, u32 code offset; nothing else. One stage each: the engine binds its programs per stage,
     so they are paired as single-stage programs (separable_pairs)"""
-    st = PG_STAGES[d[:4]]
+    st = PG_STAGES[bytes(d[:4])]
     nctl, octl, ncode, ocode = struct.unpack_from('<4I', d, 8)
     if octl + nctl > len(d) or ocode + ncode > len(d): red(f'{label}: shader object sections out of bounds')
     ctl, code = d[octl:octl + nctl], d[ocode:ocode + ncode]
@@ -3149,13 +3354,13 @@ def fb_refs(unpack, t, i):   # the tables / strings a vector of offsets points a
 
 def fb_root(unpack, at=0): return at + unpack('<I', at)[0]
 
-def trpfs_jobs(files, parts=64, targeted=False):
+def trpfs_jobs(files, parts=64, targeted=False, version=None):
     """Game Freak's Trinity engine (Pokémon Legends: Z-A): almost everything is in arc/data.trpfs, packs of files, with arc/data.trpfd as their index, both FlatBuffers. The descriptor's root table:
     0 file hashes [u64], 1 pack names [string], 2 file infos [{0 pack index u64}] (in file hash order), 3 pack infos [{0 pack size u64, 1 file count u64}]. The file system: 'ONEPACK\\0', u64 offset of its
     root table {0 pack name hashes [u64], 1 pack offsets [u64]}, each pack a table of its own at its offset. A pack is named through its first file's hash (its own name hash is not a plain FNV-1a of the
     descriptor's name). → ([(path, rel, ((pack offset, pack name), …)), …] in about equal sizes, the paths taken)"""
     jobs, taken = [], set()
-    sources = map_sources() if targeted else ()
+    sources = None
     for p, r in files:
         if not p.endswith('.trpfs') or not os.path.exists(p[:-1] + 'd'): continue
         with open(p, 'rb') as f:
@@ -3180,20 +3385,29 @@ def trpfs_jobs(files, parts=64, targeted=False):
                 h = unpack('<Q', st)[0] if n else None
                 if h not in pack_of: red(f'{r}: the pack at {off:#x} has no file the descriptor lists')
                 i = pack_of[h]; packs.append((off, names[i], sizes[i]))
+        selected = None
         if targeted:
             # Use the pack names recorded in the map. Other packs of the same resource types can supply variation pairs.
+            if sources is None: sources = version_sources(version) if version else map_sources()
             prefix = r + '#'
             wanted = {source[len(prefix):].split('#', 1)[0] for source in sources if source.startswith(prefix)}
-            if wanted and wanted.issubset(name for _, name, _ in packs):
+            # A union profile can name packs removed in this update. Keep its resource types
+            # and let the normal table comparison detect any missing keys or pairs.
+            if wanted and (version or wanted.issubset(name for _, name, _ in packs)):
                 count = len(packs)
                 suffixes = tuple({'.' + '.'.join(name.rsplit('.', 2)[-2:]) for name in wanted
                                   if name.count('.') >= 2 and name.endswith('.trpak')})
-                packs = [pack for pack in packs if pack[1] in wanted or pack[1].endswith(suffixes)]
-                print(f'targeted Trinity: /{r}: reading {len(packs):,} of {count:,} packs', flush=True)
+                selected = {off for off, name, _ in packs if name in wanted or name.endswith(suffixes)}
+                print(f'targeted Trinity: /{r}: reading {len(selected):,} of {count:,} packs', flush=True)
+        # Preserve full-scan boundaries. Each job keeps only its first source for a key
+        # before merge_results chooses among jobs using the registered sources.
         cur, size, step = [], 0, sum(s for _, _, s in packs) / parts
         for off, name, s in sorted(packs):
-            cur.append((off, name)); size += s
-            if size >= step: jobs.append((p, r, tuple(cur))); cur, size = [], 0
+            if selected is None or off in selected: cur.append((off, name))
+            size += s
+            if size >= step:
+                if cur: jobs.append((p, r, tuple(cur)))
+                cur, size = [], 0
         if cur: jobs.append((p, r, tuple(cur)))
         taken |= {p, p[:-1] + 'd'}
     return jobs, taken
@@ -3361,7 +3575,7 @@ def smash_arc_shaders(path, rel, ents, out):
 _OODLE = None
 def oodle_ask(comp, n):
     """The game's own decoder: OodleLZ_Decompress (Trinity's packs are Oodle Mermaid, Pokémon Legends: Arceus's GFPAK entries Oodle Kraken, and Oodle is linked into main), or LZ5_decompress_safe (DRAGON QUEST XI S's legacy Unreal paks):
-    The desktop starts a host in tool mode (DM_OODLE_HOST and DM_OODLE_MODULES). Android Prepare passes an open socket to its bound decoder service.
+    The desktop uses a configured host (DM_OODLE_HOST and DM_OODLE_MODULES) or pyooz for modern Oodle streams. Android Prepare passes an open socket to its bound decoder service.
     Both transports use the streaming protocol in dm/host/hle_oodle.c. Returns (decoded bytes or None, host is gone)."""
     global _OODLE
     if _OODLE is None:
@@ -3374,6 +3588,15 @@ def oodle_ask(comp, n):
                 red(f'Android game decoder unavailable: {why}')
             import tempfile
             host, mods = os.environ.get('DM_OODLE_HOST'), os.environ.get('DM_OODLE_MODULES')
+            # Desktop packs without an ARM64 host. Only pass supported Oodle blocks (including LZNA 5 and Bitknit 11) to
+            # ooz. LZ5 shares this transport but has a different stream format.
+            if not host and sys.platform != 'android' and len(comp) >= 2 and comp[0] in (0x8c, 0xcc) and (comp[1] & 127) in (5, 6, 10, 11, 12):
+                if not 0 < n <= 1 << 28: return None, False
+                try: import ooz
+                except ImportError: red('Oodle-compressed game files need pyooz (python -m pip install pyooz==0.0.8) or DM_OODLE_HOST')
+                try: decoded = ooz.decompress(bytes(comp), n)
+                except (ValueError, RuntimeError, OverflowError): return None, False
+                return (decoded if decoded is not None and len(decoded) == n else None), False
             if not host or not mods: red('Oodle- or LZ5-compressed game files: set DM_OODLE_HOST (the Mac host, make -C dm/host GAME=<id> dmhost) and DM_OODLE_MODULES (the rewritten modules) to decode them with the game\'s own decoder')
             err = tempfile.TemporaryFile()
             p = subprocess.Popen([host, mods], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, env=dict(os.environ, DM_OODLE_SERVE='1'))
@@ -3413,6 +3636,10 @@ def oodle_said():   # what the host wrote so far
     return err.read().decode(errors='replace')
 
 def oodle_red(comp, n) -> NoReturn:
+    # Only classify a refused stream. A zero prefix of this length cannot start an Oodle block.
+    if len(comp) and not any(comp[:16]):
+        red(f'the game file is damaged: a compressed block of {len(comp)} bytes starts with {min(16, len(comp))} zero bytes')
+    if _OODLE is None: red(f'pyooz failed to decode a {len(comp)} → {n} byte stream')
     red(f'the game\'s decoder failed on a {len(comp)} → {n} byte stream; ---- host output ----\n' + oodle_said()[-3000:])
 
 def oodle(comp, n):
@@ -3705,6 +3932,16 @@ def ue_legacy_jobs(files, parts=64, mains=()):
     return jobs, taken
 
 _PAKS = {}
+
+def retire_archives(keep=None):
+    """The worker visits consecutive batches of one container at a time."""
+    for name in list(_PAKS):
+        if name == keep: continue
+        item = _PAKS.pop(name)
+        if isinstance(item, uepak.Pak): item.f.close()
+        else:
+            for stream in item[0].files.values(): stream.close()
+
 def ue_packages(items, out, shown=8):
     """Cooked packages [(label, read() → bytes)] of one job, each scanned on its own: one that does not read costs that package, not the rest of its job (a job is about 1/64 of a pak's bytes, up to
     thousands of files), and only the first few of a job get a line, as a host that is gone fails every package after it, each with its output.
@@ -3824,17 +4061,25 @@ def ue_inline_shaders(d, label, out):
         why = check(label, st, ctl, code) if st else 'no stage'
         if why: red(f'{label}: shader at {at:#x} ({st}): {why}')
         out.append((f'{label}#UE{at:x}', st, bytes(ctl), bytes(code)))
+        emitted.add(at)
 
     # Some UE4 packages frame Oodle shaders individually (Dispatch and Borderlands 3).
     # A plausible header only nominates a candidate. Skip known table records and
     # reject short raw sizes before involving a game decoder.
     if _OODLE is not None or os.environ.get('DM_OODLE_ANDROID_FD') or (os.environ.get('DM_OODLE_HOST') and os.environ.get('DM_OODLE_MODULES')):
-        known = {loc for loc, _, _, _ in out}
         for match in uepak.OODLE_BLOCK.finditer(d):
             at = match.start()
-            if at < 12 or f'{label}#UE{at:x}' in known: continue
+            if at < 12 or at in emitted: continue
             raw, stored = struct.unpack_from('<QI', d, at - 12)
             if not uepak.LSLG_MIN_SIZE <= raw <= 1 << 26 or not 8 <= stored < raw or stored > len(d) - at: continue
+            # A blind match in material data can abort the game's decoder. Check the first
+            # Kraken-family quantum before probing. A single quantum must fill the frame.
+            if d[at + 1] in (6, 10, 12):
+                header = int.from_bytes(d[at + 2:at + 5], 'big')
+                size = header & 0x3ffff
+                if size == 0x3ffff and header != 0x7ffff: continue  # only a byte fill is valid
+                end = 6 if size == 0x3ffff else 2 + 3 + size + 1
+                if (end != stored if raw <= 0x40000 else end >= stored): continue
             decoded = oodle_supposed(d[at:at + stored], raw)
             if decoded is not None and decoded[:4] == b'LSLG': take(decoded, at, probe=True)
 
@@ -4101,25 +4346,51 @@ def zs_dicts(romfs):
     except ValueError as e:
         red(str(e))
 
-def unzs_dict(d, did, where):
+def unzs_dict(d, did, where, limit):
     """zstd frames that name dictionary did, decompressed with it from ZDICTS"""
     zstd = zstd_mod()
     if did not in ZDICTS: red(f'{where}: a frame needs zstd dictionary {did}, which Pack/ZsDic.pack.zs does not have')
     if did not in _ZD: _ZD[did] = zstd.ZstdDict(ZDICTS[did])
-    return zstd.decompress(d, zstd_dict=_ZD[did])
+    return zstd_bounded(d, limit, where, _ZD[did])
 
 import shutil
 _ZSTD_CMD = None if sys.platform == 'android' else shutil.which('zstd')
 
+def zstd_bounded(d, limit, where, zdict=None):
+    """every zstd frame of d decoded (skippable frames too), as zstd.decompress does, but never more than limit bytes held: a stream that holds more is a
+    red line naming where, or, with where None, the first limit + 1 bytes returned for the caller to refuse. A frame that ends early raises ZstdError. A 32 KB file of
+    zeros may say 1 GiB; decoded whole it took that much memory first, on the phone too, where the app shares its memory with the game"""
+    zstd = zstd_mod(); out, size, view, pos = [], 0, memoryview(d), 0
+    while True:
+        dec = zstd.ZstdDecompressor(zstd_dict=zdict)
+        while not dec.eof:   # the input in ZSTD_STEP slices: a frame's unused_data is then at most one slice, not the rest of the file (64 frames copied it 64 times)
+            if dec.needs_input:
+                if pos >= len(view): raise zstd.ZstdError('Compressed data ended before the end-of-stream marker was reached')
+                data = view[pos:pos + ZSTD_STEP]; pos += len(data)
+            else: data = b''
+            chunk = dec.decompress(data, max_length=limit + 1 - size)
+            if chunk: out.append(chunk); size += len(chunk)
+            if size > limit:
+                if where is None: return b''.join(out)
+                red(f'{where}: zstd stream expands beyond its {limit:#x} byte budget')
+        pos -= len(dec.unused_data)   # the next frame starts where this one ended
+        if pos >= len(view): return b''.join(out)
+
+ZSTD_STEP = 4 << 20   # bytes of input zstd_bounded gives the decoder at a time
+
 def unzs(path):
-    """A zstd file decompressed: frames without a dictionary through the zstd command as before (fed the bytes: inside a RomFS image the path is not a file the command can open),
-    frames that name one with that dictionary from ZDICTS"""
-    d = open(path, 'rb').read()
-    did = zs_dict_id(d)
-    if not did:
-        if _ZSTD_CMD: return subprocess.run([_ZSTD_CMD, '-d', '-c', '-q'], input=d, capture_output=True, check=True).stdout
-        return zstd_mod().decompress(d)   # no zstd command (the phone, android/ONDEVICE.md): the module, the same bytes
-    return unzs_dict(d, did, path)
+    """Read loose or virtual zstd files with the same expansion budget as the split."""
+    with open(path, 'rb') as f: d = f.read()
+    did, limit = zs_dict_id(d), max(GZIP_FLOOR, NEST * len(d))
+    if did: return unzs_dict(d, did, path, limit)
+    try: zstd_mod()
+    except SystemExit:
+        if not _ZSTD_CMD: raise
+        import io
+        out = io.BytesIO()
+        cli_zstd(io.BytesIO(d), out, path, limit)
+        return out.getvalue()
+    return zstd_bounded(d, limit, path)
 
 def nested_zstd(d, label, limit):
     """Decode one or more concatenated zstd frames within a byte budget."""
@@ -4153,7 +4424,7 @@ def frame_size(f):
     o = 6 - single + (0, 1, 2, 4)[fhd & 3]   # after the window descriptor and the dictionary ID
     return int.from_bytes(f[o:o + n], 'little') + (256 if n == 2 else 0)
 
-def lz4_frame(f):
+def lz4_frame(f, limit=None):
     """An LZ4 frame (lz4's Frame format) decompressed block by block with lz4.block, which every packing Python has: the phone's carries python-lz4's block module
     only (android/ondevice/build.sh), and the frame module's absence left the .cmp containers closed, among them the 9,092 of Kirby and the Forgotten Land's
     add-on that hold its Switch 2 Edition's shaders (BananaNative #356). A linked block decodes with the frame's last 64 KiB as its dictionary. The checksums are
@@ -4171,9 +4442,13 @@ def lz4_frame(f):
         stored, n = n >> 31, n & 0x7FFFFFFF
         if n > bmax or o + n > len(f): raise ValueError(f'an LZ4 block of {n} bytes (at most {bmax}, {len(f) - o} left)')
         b = f[o:o + n]; o += n + (4 if flg & 0x10 else 0)   # and its checksum when the frame has them
-        if stored: out += b
-        elif linked and out: out += lz4.block.decompress(b, uncompressed_size=bmax, dict=bytes(out[-0x10000:]))
-        else: out += lz4.block.decompress(b, uncompressed_size=bmax)
+        # Android ships lz4.block only. At most one extra block is decoded before checking the prefix.
+        if stored: block = b
+        elif linked and out: block = lz4.block.decompress(b, uncompressed_size=bmax, dict=bytes(out[-0x10000:]))
+        else: block = lz4.block.decompress(b, uncompressed_size=bmax)
+        if limit is not None and len(block) > limit - len(out):
+            raise ValueError(f'the size prefix says {limit} bytes, the frame holds more')
+        out += block
 
 def unsized(d, where):
     """A size-prefixed frame (HAL's .cmp containers, Kirby and the Forgotten Land): a 4-byte little-endian uncompressed size, then a zstd frame (with a dictionary as for a zstd file)
@@ -4184,15 +4459,15 @@ def unsized(d, where):
     if frame_size(f) not in (None, n): return d
     did = zs_dict_id(f)
     try:
-        if f[:4] == LZ4_FRAME_MAGIC: dec = lz4_frame(f)
+        if f[:4] == LZ4_FRAME_MAGIC: dec = lz4_frame(f, n)
         elif did and did not in ZDICTS: dec = None
-        else: dec = unzs_dict(f, did, where) if did else zstd_mod().decompress(f)
+        else: dec = unzs_dict(f, did, None, n) if did else zstd_bounded(f, n, None)
     except (MemoryError, ImportError): raise
     except Exception as e: why = str(e) or type(e).__name__
     else:
         if dec is None: why = f'the frame needs zstd dictionary {did}, which Pack/ZsDic.pack.zs does not have'
         elif len(dec) == n: return dec
-        else: why = f'the size prefix says {n} bytes, the frame holds {len(dec)}'
+        else: why = f'the size prefix says {n} bytes, the frame holds {len(dec) if len(dec) < n else "more"}'
     print(f'[RED] {where}: a size-prefixed frame that did not open ({why}): the file is read as it is', flush=True)   # a container that stays closed holds its shaders unread
     return d
 
@@ -4568,6 +4843,7 @@ def scan_blob(d, label, out, depth=0, left=None):
     if depth > NEST: red(f'{label}: archives nested more than {NEST} deep')
     if d[:8] == b'NNDXDHSC': out.append(nndx_shader(d, label)); return   # a Level-5 single-stage object
     if d[:4] == VFS2: out.extend(vfs2_shaders(d, label)); return
+    if d[:4] == CPCK: out.extend(cpck_shaders(d, label)); return
     if d[:4] == b'SHN!': out.extend(shn_shaders(d, label)); return
     if d[:12] == ANVIL_CODE: out.extend(anvil_shaders(d, label)); return   # Anvil's ShaderDataNVN.bin: shader records from its first byte
     if bytes(d[:4]) in NXSH_STAGES: out.append(nxsh_shader(d, 0, label, strict=True)); return
@@ -4631,7 +4907,7 @@ def scan_blob(d, label, out, depth=0, left=None):
     if d[:4] == PGDAT and len(d) >= 0x1c and (mem := pgdat_members(d, label)) is not None:   # PlatinumGames
         for nm, m in mem: scan_blob(m, f'{label}/{nm}', out, depth + 1, left)
         return
-    if d[:4] in PG_STAGES and len(d) >= 0x18 and d[(o := struct.unpack_from('<I', d, 0xc)[0]):o + 4] == CTL_MAGIC: out.extend(pg_shader(d, label)); return
+    if bytes(d[:4]) in PG_STAGES and len(d) >= 0x18 and d[(o := struct.unpack_from('<I', d, 0xc)[0]):o + 4] == CTL_MAGIC: out.extend(pg_shader(d, label)); return
     if shaders := pg_sized_shader(d, label): out.extend(shaders); return
     if (shaders := viper_shader(d, label)) is not None: out.extend(shaders); return   # Star Fox's shader binaries
     if shaders := nvn_loose(d, label): out.extend(shaders); return
@@ -4684,7 +4960,7 @@ def pixel_input_cover(shaders):
         k = min(ins, key=lambda k: (-len(ins[k] & left), k)); cover.append(k); left -= ins[k]
     return cover
 
-SINGLE_STAGE = ('#NVN@', '#NNDXDHSC', '#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#NXSD@', '#SHDR#', '#NXSH@', '#SCIMITAR:', '#CGSB')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = (vc2k.TAG, '#SDC@', '#CPCK', '#NVN@', '#NNDXDHSC', '#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#NXSD@', '#SHDR#', '#NXSH@', '#SCIMITAR:', '#CGSB')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # Unreal Engine 3's shader caches (ue3_shaders, '#UE3@'); MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs; YEBIS's effect file (tfxo_shaders); and Sumo's Ninty_NX descriptors and NVNsh records, one stage
@@ -4919,8 +5195,8 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     (control +0x5f) when it is not 3 (triangles, the translator's default): 1 for points (Zelda: Ocarina of Time's five point meshes, one index byte per primitive;
     lines are not seen and refused). The per-primitive values are the output map of the program's second header, at control +0x64 in the code area (0: none;
     a geometry-type header, which NVK reads as a passthrough geometry stage's for per-primitive attributes; after pahorema/kartnative docs/reference/shaders-sm86.md, MIT).
-    The flat inputs (pixel SPH from byte 0x18, 2 bits per component, 1 = flat) of the pixel shaders its BAHS variation draws it with (var_pairs) that the mesh does not write
-    per vertex must be those values: Mario Kart World 1.8.0's 19 mesh programs agree; a difference is a red line. A task program has [0, 0, task memory bytes].
+    A pixel input at a per-primitive location must be flat. Flat interpolation alone does not identify a primitive output:
+    per-vertex values and default values at unwritten locations can also be flat. A task program has [0, 0, task memory bytes].
     "pair": the mesh's pixel shaders / the task's mesh programs, for the library build"""
     def warn(why):   # one program's layout not understood: a red line, and no layout (the translator then refuses it), not the end of the split
         print(f'[RED] {st} program {key}: {why}', flush=True); return {'local': [max(threads, 1), 1, 1], 'shared': 0, 'pair': pairs}
@@ -4940,20 +5216,24 @@ def mesh_facts(key, st, ctl, code, keys, mesh_pairs):
     planes = [132] * (code[0x35] >> 3 & 1) + [c for c in range(4) if code[0x35] >> (4 + c) & 1] + [4 + i for i in range(128) if code[0x36 + i // 8] >> (i % 8) & 1] + \
         [133 + i for i in range(8) if code[0x48] >> i & 1]
     layout = [maxv, maxp, payload, *planes]
-    flats, reads = set(), set()
-    for ps in pairs:
-        pcode = keys[ps][3] if ps in keys else b''
-        if len(pcode) < 0x38: continue
-        imap = [(pcode[0x18 + i // 4] >> (i % 4 * 2)) & 3 for i in range(128)]
-        flats.add(tuple(4 + i for i in range(128) if imap[i] == 1 and 4 + i not in planes))
-        reads |= {i // 4 for i in range(128) if imap[i]}
-    if len(flats) > 1: print(f'[RED] mesh program {key}: its pixel shaders {pairs} differ in flat inputs, one per-primitive layout cannot serve them', flush=True)
     second = struct.unpack_from('<I', ctl, 0x64)[0]
     if second and len(code) < second + 0x50: return warn(f'control +0x64 {second:#x} is past its code area ({len(code):#x} bytes)')
     h = code[second:second + 0x50] if second else bytes(0x50)
-    if any(h[0x30:0x35]) or h[0x35] & 0xf or any(h[0x46:0x50]): return warn('its per-primitive header has outputs besides position and the generic vectors')
-    prim = tuple(c for c in range(4) if h[0x35] >> (4 + c) & 1) + tuple(4 + i for i in range(128) if h[0x36 + i // 8] >> (i % 8) & 1)
-    if flats and next(iter(flats)) != prim: print(f'[RED] mesh program {key}: per-primitive values {list(prim)} (second header) are not the flat inputs {list(next(iter(flats)))} of its pixel shaders {pairs}', flush=True)
+    if any(h[0x30:0x35]) or h[0x35] & 0xe or any(h[0x46:0x50]): return warn('its per-primitive header has outputs besides primitive ID, position and the generic vectors')
+    # The first bit of byte 0x35 is attribute 0x60 (PrimitiveId). It occupies one word before the generic planes.
+    prim = (-4,) * (h[0x35] & 1) + tuple(c for c in range(4) if h[0x35] >> (4 + c) & 1) + tuple(4 + i for i in range(128) if h[0x36 + i // 8] >> (i % 8) & 1)
+    # PerPrimitiveEXT applies to a whole location. Check only inputs each pixel shader consumes there.
+    primitive_locations = {(c - 4) // 4 for c in prim if c >= 4}
+    reads = set()
+    for ps in pairs:
+        pcode = keys[ps][3] if ps in keys else b''
+        if len(pcode) < 0x38: continue
+        for loc, modes in enumerate(pcode[0x18:0x38]):
+            if not modes: continue
+            reads.add(loc)
+            # Two bits per component: 0 unused, 1 flat, 2 or 3 interpolated.
+            if loc in primitive_locations and modes & 0xaa:
+                print(f'[RED] mesh program {key}: pixel shader {ps} interpolates per-primitive location {loc}', flush=True)
     if prim: layout += [-1, *prim]
     # -2: generic vectors the pixel shaders read that the mesh writes neither per vertex nor per primitive, given as (0, 0, 0, 1) like a vertex shader's padded outputs
     have = {(c - 4) // 4 for c in planes + list(prim) if 4 <= c < 132}
@@ -5048,7 +5328,9 @@ def scan_file(args):
     """→ (relative path, {key: …}, pairs, extra); extra = Unity type trees, a Unity scan to retry with borrowed trees (deferred_unity), or ('unreadable', why).
     A file no reader can read (a format revision the reader does not know: its red line, or the exception it raised) is left out, and the split goes on: one such
     archive used to end the whole split with nothing written (PR #282: one of Mario Strikers: Battle League's 879 Next Level Games archives). main reports them"""
-    try: return scan_file_in(args)
+    try:
+        if _PAKS: retire_archives(args[0] if len(args) > 2 and args[2][0] in (UE_LEGACY, UE_IO) else None)
+        return scan_file_in(args)
     except (Exception, SystemExit) as e:   # red() is a SystemExit
         why = unreadable_why(e, args[1])
         print(f'[RED] {why} (its shaders are left out)', flush=True)
@@ -5144,6 +5426,10 @@ def idcl_shaders(path, rel, found):
 
 def scan_file_in(args):
     path, rel = args[:2]
+    if len(args) > 2 and args[2][0] == 'VC2K':
+        found = []
+        vc2k.members(sys.modules[__name__], path, rel, args[2][1], found)
+        return rel, uniq_keys(found), var_pairs(found), {}
     stem, ext = os.path.splitext(path)
     if ext.lower() == '.zxnb':
         d = zxnb_effect(path, '/' + rel)
@@ -5374,29 +5660,44 @@ def scan_file_in(args):
     finally:
         if large: LARGE_LOCK.release()
 
+def copy_zstd(stream, spool, path, limit):
+    while block := stream.read(1 << 20):
+        if spool.tell() + len(block) > limit:
+            red(f'{path}: zstd stream expands beyond its {limit:#x} byte budget')
+        spool.write(block)
+
+
+def cli_zstd(source, spool, path, limit):
+    # A virtual RomFS member has no independent file descriptor. Stage the compressed input
+    # so the parent can drain and limit stdout without blocking on the decoder's stdin.
+    assert _ZSTD_CMD is not None
+    with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as errors:
+        shutil.copyfileobj(source, src, 1 << 20)
+        src.seek(0)
+        with subprocess.Popen([_ZSTD_CMD, '-d', '-c', '-q'], stdin=src, stdout=subprocess.PIPE, stderr=errors) as decoder:
+            assert decoder.stdout is not None
+            try: copy_zstd(decoder.stdout, spool, path, limit)
+            finally: decoder.stdout.close()
+            if decoder.wait():
+                errors.seek(0)
+                red(f'{path}: {errors.read(4096).decode(errors="replace").strip()}')
+
+
 def stream_zstd(source, spool, head, path):
+    limit = max(GZIP_FLOOR, NEST * os.path.getsize(path))
     did = zs_dict_id(head)
     try:
         zstd = zstd_mod()
     except SystemExit:
         if did or not _ZSTD_CMD: raise
-        # Older desktop environments may have the CLI without the Python module.
-        with subprocess.Popen([_ZSTD_CMD, '-d', '-c', '-q'], stdin=subprocess.PIPE, stdout=spool, stderr=subprocess.PIPE) as decoder:
-            try: shutil.copyfileobj(source, decoder.stdin, 1 << 20)
-            except BrokenPipeError: pass
-            finally:
-                decoder.stdin.close()
-                decoder.stdin = None
-            _, errors = decoder.communicate()
-            if decoder.returncode: red(f'{path}: {errors.decode(errors="replace").strip()}')
-        return
+        return cli_zstd(source, spool, path, limit)
     options = {}
     if did:
         if did not in ZDICTS: red(f'{path}: a frame needs zstd dictionary {did}, which Pack/ZsDic.pack.zs does not have')
         if did not in _ZD: _ZD[did] = zstd.ZstdDict(ZDICTS[did])
         options['zstd_dict'] = _ZD[did]
     with zstd.ZstdFile(source, 'rb', **options) as stream:
-        shutil.copyfileobj(stream, spool, 1 << 20)
+        copy_zstd(stream, spool, path, limit)
 
 
 @contextmanager
@@ -5447,8 +5748,8 @@ def scan_unity(job, rel, found, trees, assets):
 
 
 def scan_whole_data(path, rel, head, found, trees, d, job):
-    if d[:4] == b'SHN!':
-        found += shn_shaders(d, '/' + rel)
+    if d[:4] in (b'SHN!', CPCK):
+        scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[4:5] == b'\x78' and path.endswith('.gz') and (z := gust_gz(d)) is not None: d = z   # Gust's chunked zlib (gust_gz)
     if is_shadercache_nx(d):   # BioShock Remastered / BioShock 2 Remastered RomFS shader cache: zlib blocks joined, then NVN records (shadercache_nx)
@@ -5933,12 +6234,30 @@ def path_list(arg):
 
 def main():
     with archive_reads():
-        split_main()
+        try: split_main()
+        finally: retire_archives()
+
+def no_nvn_split(pkg, mapout, factsout, pairsout, psopairsout):
+    """The split of a game whose profile says it has no NVN shaders and names no shader_groups (NO_NVN): nothing is read; an empty package and tables with their
+    headers only, so a pack of it (scripts/pack_android.py pack_shaders) has no shader library, as it has for such a game anyway"""
+    os.makedirs(pkg, exist_ok=True)
+    head = '(no NVN shaders, no shader_groups: nothing split) (generated by dm/gfx/tools/shader_split.py, do not edit)'
+    geoout = os.path.join(os.path.dirname(os.path.abspath(pairsout)), 'geo_pairs.tsv') if pairsout else None   # as write_outputs
+    for path, text in ((mapout, f'# kind: evidence  {NOTE} {head}\npackage\tindex\tstage\tdm_ctl_sha16\tsource\n'),
+                       (factsout, f'# Answer table for translation queries {head}: key <TAB> fact JSON\n'),
+                       (pairsout, f'# kind: evidence  vertex / pixel shader pairs {head}: vertex key <TAB> pixel key\n'),
+                       (psopairsout, f'# kind: evidence  supplemental vertex / pixel shader pairs {head}: vertex key <TAB> pixel key\n'),
+                       (geoout, f'# kind: evidence  vertex / geometry shader pairs {head}: vertex key <TAB> geometry key\n'),
+                       (os.environ.get('DM_SPLIT_FILES'), f'# kind: evidence  the RomFS files the split found shaders in {head}\n')):
+        if path:
+            with open(path, 'w', encoding='utf-8', newline='\n') as f: f.write(text)
+    print(f'shaders: 0: the profile {GAME.id} says the game has no NVN shaders ({NOTE}) and names no shader_groups: nothing to split, empty tables written', flush=True)
 
 def split_main():
     romfs_l, main_l, pkg, mapout, factsout = sys.argv[1:6]
     pairsout = sys.argv[6] if len(sys.argv) > 6 else None
     psopairsout = sys.argv[7] if len(sys.argv) > 7 else None   # pso_pairs.tsv: supplemental BAHS program variations and legacy Unity pass-input covers
+    if NO_NVN: return no_nvn_split(pkg, mapout, factsout, pairsout, psopairsout)
     dlc_v = path_list(sys.argv[8]) if len(sys.argv) > 8 and sys.argv[8] else []   # extra content has no ExeFS; each root is the extracted DLC index
     # Several versions (base game + update): the RomFS and main arguments are lists (path_list: LIST_SEP, or ',' when the argument names nothing that is there) paired one to one; the output is their union (keys are content hashes, shaders shared by versions appear once).
     # The first version's source column is unchanged; later versions are prefixed with their workspace directory name (e.g. v327680): /v327680/Shader/…, main@v327680. They sort after the first version, so existing rows keep their package indices.
@@ -5963,6 +6282,7 @@ def split_main():
         found += tfxo_streams(img, 'main' + ('@' + tag if tag else ''))   # YEBIS's effect file, a zlib stream in main (Pokémon Sword)
         if b'rgxd' in img: found += rgxd_shaders(img, 'main' + ('@' + tag if tag else ''))
         if CGSB in img: found += cgsb_scan(img, 'main' + ('@' + tag if tag else ''))   # FromSoftware's embedded CGSB shaders (Elden Ring: Tarnished Edition)
+        found += vc2k.scan_main(sys.modules[__name__], img, 'main' + ('@' + tag if tag else ''))
         found += retro_main_forms(img, 'main' + ('@' + tag if tag else ''))   # Retro's startup material archive, LZSS in main (Donkey Kong Country: Tropical Freeze)
         found += raw_shaders(img, 'main' + ('@' + tag if tag else ''), {c[:struct.unpack_from('<I', c, 0x20)[0]] for _, _, c, _ in found})   # compared at their own length, as raw_shaders reads them
         main_shaders = Shaders()
@@ -6011,13 +6331,14 @@ def split_main():
     targeted = os.environ.get('DM_SPLIT_TARGETED') == '1'
     out, target_cache, target_jobs = None, None, ()
     if targeted:
-        want, why = profile_files(files, main_v)
+        version = single_shader_version(main_v)
+        want, why = profile_files(files, main_v, version)
         if rd:   # the targeted and the full scan keep their results apart, so a full scan the targeted one fell back to resumes as the full scan
             os.makedirs(rd, exist_ok=True)
             for f in os.listdir(rd):
                 if f not in ('targeted', 'full', 'targeted.failed'): _remove(os.path.join(rd, f))   # an older split's results, kept in the folder itself
         if want is not None:
-            big, todo = scan_jobs(files, want, main_v, nros)
+            big, todo = scan_jobs(files, want, main_v, nros, version)
             target_jobs = big + todo
             dg = scan_digest(inputs, target_jobs + mains)
             target_cache = ScanCache(os.path.join(rd, 'targeted') if rd else None, dg)
@@ -6029,12 +6350,15 @@ def split_main():
                 try:
                     out = split_tables(list(results), big, todo, dumps, J, common, zdicts, target_cache, targeted=True)
                     stage('comparing the shaders found with the app\'s list')
-                    why = profile_differs(out, pairsout, psopairsout)
+                    why = profile_differs(out, pairsout, psopairsout, version)
                 except Fallback as e: why = str(e)
-                if why:
+                if why and out is not None and matches_full_split(out, main_v):
+                    print('targeted split: all four tables match the recorded full split for this build', flush=True)
+                elif why:
                     out = None; why = 'the targeted scan ' + why
                     if failed:
                         with open(failed, 'w') as f: f.write(dg + '\n')
+                elif version: print(f'targeted split: its tables match the profile for {version}', flush=True)
                 else: print('targeted split: its tables are the profile\'s, byte for byte', flush=True)
         if out is None: print(f'targeted split: not taken, {why}: every file is scanned', flush=True)
     if out is None:
@@ -6074,7 +6398,37 @@ def build_id(path):
 
 NOT_ROMFS = ('/glslc_capture/', '/ue_shaders/', '/nvn_shdump')   # map sources that are no RomFS file (main's have no leading '/'): main() reads them on every run
 
-def profile_files(files, main_v):
+def single_shader_version(mains):
+    versions = GAME.words('shader_versions', '')
+    if len(mains) != 1 or len(versions) < 2: return None
+    build = build_id(mains[0])
+    matches = [v for v, mods in GAME.builds().items() if build and mods.get('main') == build and v in versions]
+    return matches[0] if len(matches) == 1 else None
+
+
+def version_sources(version):
+    """Only explicit optional rows for other builds may excuse a missing source. Shared keys can first occur in any version."""
+    optional = optional_keys(version)
+    sources = {}
+    with open(GAME.table('shader_map.tsv'), encoding='utf-8') as f:
+        for line in f:
+            c = line.rstrip('\n').split('\t')
+            if len(c) > 4 and c[0].endswith('.bin') and c[4].startswith('/') and not c[4].startswith(NOT_ROMFS):
+                name = c[4][1:].removeprefix(version + '/')
+                sources[name] = sources.get(name, False) or c[3] not in optional
+    return sources
+
+
+def version_map_rows(rows):
+    # The union may locate the same record elsewhere. Retain the package, stage, key and any additional fields.
+    result = []
+    for line in rows:
+        c = line.split('\t')
+        result.append('\t'.join(c[:1] + c[2:4] + c[5:]) if len(c) > 4 and c[0].endswith('.bin') else line)
+    return sorted(result)
+
+
+def profile_files(files, main_v, version=None):
     """DM_SPLIT_TARGETED=1 (the phone's split, pack_android.py's): the RomFS files that hold the shaders of the profile's shader_map.tsv, when each main's build is one
     of the profile's build rows. A map row's source names where its key first appears: a RomFS file, or a member inside one ('/Lib/agl/agl_resource.sarc.zs/agl_technique_pfx.sharcb#BAHS@...'
     is in the RomFS file Lib/agl/agl_resource.sarc.zs), with the scan's version tags (v327680/..., aoc/...). Its file is the prefix of the source, ending at a '/', '#' or ':'
@@ -6087,8 +6441,10 @@ def profile_files(files, main_v):
         b = build_id(p)
         if b not in builds: return None, f'main\'s build {b} is not one the profile was made from ({", ".join(sorted(builds)) or "it has no build rows"})'
     rels, want = {r for _, r in files}, set()
-    for s in map_sources():
+    sources = version_sources(version) if version else dict.fromkeys(map_sources(), True)
+    for s, required in sources.items():
         r = source_file(s, rels)
+        if r is None and not required: continue
         if r is None: return None, f'the profile\'s shader_map.tsv names /{s}, and the dump has no such file'
         want.add(r)
     # the files that hold only copies of shaders found earlier name no row's source, but their variations can pair them anew (Donkey Kong Bananza: 42 of its 15,576
@@ -6096,7 +6452,12 @@ def profile_files(files, main_v):
     # the comparison with the profile's tables decides
     fl = GAME.table('shader_files.tsv')
     if os.path.isfile(fl):
-        with open(fl, encoding='utf-8') as f: want |= {r for ln in f if not ln.startswith('#') and (r := ln.rstrip('\n')) in rels}
+        with open(fl, encoding='utf-8') as f:
+            for ln in f:
+                if ln.startswith('#'): continue
+                r = ln.rstrip('\n')
+                if version: r = r.removeprefix(version + '/')
+                if r in rels: want.add(r)
     return want, None
 
 def map_sources():
@@ -6112,45 +6473,94 @@ def source_file(s, rels):
     """The RomFS file of a map source (without its leading '/'): the shortest prefix ending at a '/', '#' or ':' or the end that is a file of the dump (rels), or None.
     ':' ends a Unity bundle's file before its member ('/Data/data.unity3d:Resources/...'): without it Fire Emblem Engage, Castlevania: Belmont's Curse and Pokémon
     Brilliant Diamond found no file for such a source, and the targeted scan was not taken"""
-    return next((s[:i] for i in [i for i, ch in enumerate(s) if ch in '/#:'] + [len(s)] if s[:i] in rels), None)
+    if s in rels: return s
+    return next((s[:m.start()] for m in re.finditer(r'[/#:]|@0x[0-9a-fA-F]+', s) if s[:m.start()] in rels), None)
+
+def _archive_map_entries(files, ext):
+    """Targeted archive entries ({rel: {entry paths}} from map_sources '/<rel>/<entry>#…') for archives with suffix `ext`."""
+    rels = {r for _, r in files if r.lower().endswith(ext)}
+    if not rels: return {}
+    out = {}
+    for s in map_sources():
+        r = source_file(s, rels)
+        if r and len(s) > len(r) + 1 and s[len(r)] == '/': out.setdefault(r, set()).add(s[len(r) + 1:].split('#', 1)[0])
+    return out
 
 def cpk_map_entries(files):
     """The targeted scan's CPK entries (cpk_jobs' names): {rel of a .cpk of files: {entry names}} from the map's sources '/<cpk>/<entry>#…' (cpk_shaders labels each
     shader '/<rel>/<entry name>' and its container), the entry being the source between the CPK's path and its first '#'"""
-    cpks = {r for _, r in files if r.lower().endswith('.cpk')}
-    if not cpks: return {}
-    out = {}
-    for s in map_sources():
-        r = source_file(s, cpks)
-        if r and len(s) > len(r) + 1 and s[len(r)] == '/': out.setdefault(r, set()).add(s[len(r) + 1:].split('#', 1)[0])
-    return out
+    return _archive_map_entries(files, '.cpk')
 
-def profile_differs(t, pairsout, psopairsout):
+def zip_map_entries(files):
+    """The targeted scan's zip members (zip_jobs' names): {rel of a .zip of files: {member paths}} from the map's sources '/<zip>/<member>#…'."""
+    return _archive_map_entries(files, '.zip')
+
+def matches_legacy_pairs(expected, current, mesh_pairs):
+    """Older splits listed every mesh-to-pixel pair alongside the vertex pairs. Reconstruct that exact layout from the scan, never from the profile."""
+    extra = [f'{a}\t{b}' for a, b, kind in mesh_pairs if kind == 'mesh']
+    return bool(extra) and expected == sorted(current + extra)
+
+def split_digest(tables):
+    """SHA-256 of four fixed-size SHA-256 digests, in map, facts, pairs, PSO order."""
+    return hashlib.sha256(b''.join(hashlib.sha256(data).digest() for data in tables)).hexdigest()
+
+
+def matches_full_split(t, mains):
+    """A full scan may discover more than a historical profile. Bind its exact output to that profile and one main."""
+    path = GAME.table('shader_full.tsv')
+    if len(mains) != 1 or not os.path.isfile(path) or t['bad']: return False
+    build = build_id(mains[0])
+    with open(path, encoding='utf-8') as f:
+        rows = [line.rstrip().split('\t')[1:] for line in f if line.startswith(build + '\t')]
+    if len(rows) != 1: return False
+    names = ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
+    def profile():
+        for name in names:
+            with open(GAME.table(name), 'rb') as f: yield f.read()
+    if not all(os.path.isfile(GAME.table(name)) for name in names): return False
+    return rows[0] == [split_digest(profile()), split_digest(t[k].encode() for k in ('map', 'facts', 'pairs', 'pso'))]
+
+
+def profile_differs(t, pairsout, psopairsout, version=None):
     """None when each table the targeted scan made is the profile's byte for byte (the profile's tables are a full scan's of the same build), else which is not.
     A file that holds only shaders found earlier is named in no row's source, but its variations can still pair them (var_pairs, mesh_facts): unless the profile's
     shader_files.tsv lists it, the targeted scan leaves it out, and this comparison sends such a dump to the full scan. A table the profile does not have is not compared.
     A registered build may lack keys of the map (shader_optional.tsv: Mario Kart World 1.8.0 as update 917504 lacks one agl compute program). The targeted scan reads the
     file each such key's row names, so a key it did not find is not in the dump: the profile's tables less those keys (absent_tables) are what a full scan of it makes"""
     have = {r[3] for r in t['rows']}
-    absent = optional_keys() & (map_keys(GAME.table('shader_map.tsv')) - have)
+    absent = optional_keys(version) & (map_keys(GAME.table('shader_map.tsv')) - have)
     for name, text in (('shader_map.tsv', t['map']), ('shader_facts.tsv', t['facts']), ('shader_pairs.tsv', t['pairs'] if pairsout else None), ('pso_pairs.tsv', t['pso'] if psopairsout else None)):
         p = GAME.table(name)
         if text is None or not os.path.isfile(p): continue
         with open(p, encoding='utf-8', newline='') as f: want = absent_tables(name, f.read(), absent)
         # the comment lines are left out: they name the game and the split's wording at the time, which a newer split or a renamed profile changes
         # (Orbitals Deluxe Edition: its map's first line named the title ID, the split now writes the game's name, and every file was scanned in full)
-        if tables_data(want) != tables_data(text): return f'made a {name} that differs from the profile\'s'
+        expected, current = tables_data(want), tables_data(text)
+        if expected == current: continue
+        if version and name == 'shader_map.tsv' and version_map_rows(expected) == version_map_rows(current): continue
+        if name == 'shader_pairs.tsv' and matches_legacy_pairs(expected, current, t['mesh_pairs']):
+            print('targeted split: compared the legacy pair table including the scanned mesh-to-pixel pairs', flush=True)
+            continue
+        return f'made a {name} that differs from the profile\'s'
     if absent: print(f'targeted split: compared with the profile\'s tables less the {len(absent)} shader(s) of shader_optional.tsv this dump does not have ({", ".join(sorted(absent)[:3])})', flush=True)
     return None
 
 def tables_data(text):   # a table's lines less its comment lines ('#')
     return [ln for ln in text.splitlines() if not ln.startswith('#')]
 
-def optional_keys():
+def optional_keys(version=None):
     """The keys of the profile's shader_map.tsv that only some of its registered builds have (shader_optional.tsv; scripts/pack_android.py optional_keys)"""
     p = GAME.table('shader_optional.tsv')
     if not os.path.isfile(p): return set()
-    with open(p, encoding='utf-8') as f: return {ln.split('\t')[0] for ln in f.read().splitlines() if ln and not ln.startswith('#')}
+    keys = set()
+    with open(p, encoding='utf-8') as f:
+        for line in f:
+            if not line.strip() or line.startswith('#'): continue
+            key, _, note = line.strip().partition('\t')
+            m = re.search(r'\((v[0-9]+)\) only$', note)
+            if version and (not m or m[1] == version or m[1] not in GAME.words('shader_versions')): continue
+            keys.add(key)
+    return keys
 
 def map_keys(path):
     """The keys of a shader_map.tsv's package rows (column 4)"""
@@ -6171,23 +6581,26 @@ def absent_tables(name, text, absent):
         elif not absent.intersection(c): out.append(ln)
     return ''.join(out)
 
-def scan_jobs(files, want=None, mains=(), nros=()):
+def scan_jobs(files, want=None, mains=(), nros=(), version=None):
     """The scan's jobs: (archive ranges, the other files). Each archive kind's index sees every file (a PAK's newest copy of a path, an index beside its data); with
     want, only the jobs of those files are kept, in the full scan's order. nros: the game's runtime NROs (runtime_nros), where Camelot's archive keeps its file table"""
-    big = [j for p, r in files for j in (linkdata_jobs(p, r) or [])]   # Three Houses' 6.9 GB DATA1.bin: one job per range of entries, not one read of the whole file
+    vc_jobs, claimed = vc2k.jobs(sys.modules[__name__], files)
+    if claimed: files = [(p, r) for p, r in files if p not in claimed]
+    big = vc_jobs + [j for p, r in files for j in (linkdata_jobs(p, r) or [])]   # Three Houses' 6.9 GB DATA1.bin: one job per range of entries, not one read of the whole file
     pak_jobs, paks = kpka_jobs(files)   # Monster Hunter Rise's PAKs: the newest copy of each path, in ranges of entries
-    tr_jobs, trp = trpfs_jobs(files, targeted=want is not None)   # Pokémon Legends: Z-A's Trinity packs (data.trpfs and its index data.trpfd), decoded by the game's own Oodle in the Mac host
+    tr_jobs, trp = trpfs_jobs(files, targeted=want is not None, version=version)
     ue_jobs, uep = ue_legacy_jobs(files, mains=mains)   # Unreal paks with inline shaders: DRAGON QUEST XI S's legacy ones (the game's own LZ5 in the Mac host), OCTOPATH TRAVELER II's (Zlib)
     bd_jobs, bdts = bdt_jobs(files)   # Dark Souls Remastered's dvdbnd archives: the entries of each .bdt by its .bhd5 index, in ranges
     arc_jobs, arcs = smash_arc_jobs(files)   # Super Smash Bros. Ultimate's data.arc: its current files, in ranges
     pz_jobs, pkzs = pkz_jobs(files)   # Bayonetta 3's PKZ archives, Oodle Kraken decoded by the game's own decoder in the Mac host
     ck_jobs, cpks = cpk_jobs(files, names=cpk_map_entries(files) if want is not None else None)   # Bayonetta 2's CRI CPK archives (CRILAYLA entries); targeted, the map's entries only
+    # Limit read-ahead to the signature size in these probes. A default BufferedReader on a virtual RomFS can request 128 KiB for four bytes on every pass.
     # Portal's game.zip (Deflate members), Mario Tennis Fever's CRA archive, and Kirby Air Riders' PDAT archives. Each is found by its first bytes, so this opens each
     # file it is given: only the wanted ones, since none of them needs another file (Mario Kart World's 206,326 RomFS files took 29 s here on a Mac and minutes on a
     # Windows PC before the targeted scan had printed anything)
     by_head = files if want is None else [f for f in files if f[1] in want]
     cr_jobs, cras = cra_jobs(by_head, nros=nros)
-    zp_jobs, zips = zip_jobs(by_head)
+    zp_jobs, zips = zip_jobs(by_head, names=zip_map_entries(by_head) if want is not None else None)
     ah_jobs, arhs = arh_jobs(files)   # Monolith's ARH1/ARD archives and embedded XBC1/HCPS programs
     fb_jobs, fbs = frostbite_jobs(files)   # EA SPORTS FC 27's Frostbite bundles, Oodle Leviathan decoded by the game's own decoder in the Mac host
     fg_jobs, forges = forge_jobs(files)   # Ubisoft Anvil / Scimitar forges (Immortals Fenyx Rising v28, The Ezio Collection v25/v31), Oodle decoded by the game's own decoder in the Mac host
@@ -6264,6 +6677,9 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
             yield 'nvn_shdump', last_entries(missing), var_pairs(missing), {}
 
     keys, pairs, per_src = merge_results(shader_results(), registered_sources())
+    # RTCore modules link together. Keep their original metadata and code out of the independent raster/compute jobs.
+    rt = {k: keys.pop(k) for k in sorted(k for k, v in keys.items() if v[1] == 'rt')}
+    for v in rt.values(): per_src[group(v[0])] -= 1
     geo = {(a, b) for a, b, *t in pairs if t == ['geo']}; pairs -= {(a, b, 'geo') for a, b in geo}
     mesh_pairs = {x for x in pairs if x[2:] in (('mesh',), ('task',))}; pairs -= mesh_pairs
     prog = {(a, b) for a, b, *t in pairs if t} - pairs; pairs = {x for x in pairs if len(x) == 2}
@@ -6315,7 +6731,7 @@ def split_tables(results, big, files, dumps, J, common, zdicts, cache, targeted=
                + f'; compute shader answers {len(facts)} rows')
     tfiles = ('# kind: evidence  the RomFS files the split found shaders in, first appearances or not (generated by dm/gfx/tools/shader_split.py with DM_SPLIT_FILES, do not edit): '
               'the targeted split reads these and the files shader_map.tsv names\n' + ''.join(r + '\n' for r in holding))
-    return {'keys': keys, 'order': order, 'rows': rows, 'map': tmap, 'facts': tfacts, 'pairs': tpairs, 'pso': tpso, 'geo': tgeo, 'files': tfiles, 'npairs': len(pairs), 'bad': bad, 'summary': summary}
+    return {'keys': keys, 'rt': rt, 'order': order, 'rows': rows, 'map': tmap, 'facts': tfacts, 'pairs': tpairs, 'pso': tpso, 'geo': tgeo, 'files': tfiles, 'mesh_pairs': mesh_pairs, 'npairs': len(pairs), 'bad': bad, 'summary': summary}
 
 def write_package_records(pkg, keys, rows, order):
     """Write the sorted records and close all writers before the next source group."""
@@ -6338,12 +6754,53 @@ def write_package_records(pkg, keys, rows, order):
     return kept
 
 
+def write_rt_modules(pkg, modules):
+    """RTCore inputs in key order. The record lengths delimit binary metadata even if it contains a magic word."""
+    path = os.path.join(pkg, 'rt_modules.bin')
+    index = os.path.join(pkg, 'rt_modules.tsv')
+    for name in os.listdir(pkg):
+        if re.fullmatch(r'rt_[0-9a-f]{32}\.(?:code|json|manifest)', name):
+            os.unlink(os.path.join(pkg, name))
+    if not modules:
+        for f in (path, index):
+            if os.path.isfile(f): os.unlink(f)
+        return
+    with open(path, 'wb') as out, open(index, 'w', encoding='utf-8', newline='\n') as table:
+        table.write('package\tindex\tstage\tdm_ctl_sha16\tsource\n')
+        for i, key in enumerate(sorted(modules)):
+            where, _, ctl, code, _ = modules[key]
+            out.write(package_record(ctl, code))
+            table.write(f'rt_modules.bin\t{i}\traytracing\t{key}\t{where}\n')
+    import dmsh_rt_build as rt
+    records = (dict(key=k, control=v[2], code=v[3]) for k, v in modules.items())
+    groups, bad = rt.group_records(records)
+    for k, why in bad:
+        print(f'[RED] RTCore module {k:016x}: {why}', flush=True)
+    linked = 0
+    for fingerprint, group in groups.items():
+        try:
+            plan = rt.make_job(group)
+        except rt.InvalidModule as e:
+            print(f'[RED] RTCore {fingerprint.hex()}: {e}', flush=True)
+            continue
+        # Relative code paths let the same jobs run on the phone from the package directory.
+        key = 'rt_' + fingerprint.hex()
+        job = dict(key=key, stage='cs', arch='sm86', code=key + '.code', local=[8, 4, 1],
+                   tex={}, img={}, attr={}, fout={}, c1='', debug=False, reduced=False, rt=plan.rt)
+        with open(os.path.join(pkg, job['code']), 'wb') as f: f.write(plan.code)
+        with open(os.path.join(pkg, key + '.manifest'), 'w', encoding='utf-8') as f: json.dump(plan.manifest, f, sort_keys=True)
+        with open(os.path.join(pkg, key + '.json'), 'w', encoding='utf-8') as f: json.dump([job], f, sort_keys=True)
+        linked += len(plan.modules)
+    print(f'RTCore: linked {linked}/{len(modules)} modules for translation (Vulkan direct variants: vk_rt_pack.py)', flush=True)
+
+
 def write_outputs(t, pkg, mapout, factsout, pairsout, psopairsout):
     """The package (each record written as it is made: the package is never in memory whole) and the tables of split_tables"""
     bad = t['bad']
     if bad: print(f'[RED] {len(bad)} file(s) could not be read, their shaders are left out (first: {bad[0]})', flush=True)   # build_ipa_from_nsp.py reads this line
     for why in bad: print(f'unreadable: {why}', flush=True)   # each one, also those a resumed split kept: the phone's shaders step says why the map differs (PackService.splitMatchesProfile)
     kept = write_package_records(pkg, t['keys'], t['rows'], t['order'])
+    write_rt_modules(pkg, t.get('rt', {}))
     sel = os.path.join(pkg, 'selected.txt')   # the keys whose code the package holds (DM_SPLIT_SELECTED): the phone's shaders step splits again when its selection needs others
     if KEEP is not None:
         with open(sel, 'w', encoding='utf-8', newline='\n') as f: f.write(''.join(k + '\n' for k in sorted(KEEP)))

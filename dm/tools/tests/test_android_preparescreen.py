@@ -1,5 +1,5 @@
 """The launcher's compiling-shaders screen (android/README.md, In-game notices; PrepareScreen.java with android/app/src/jvmtest's PrepareScreenJvmTest): the host's boot
-hold status "<taken> <total> <seconds left or -1>" (vka_pso.c nxhost_pso_prepare_status), the words shown, and the wiring from the host to the launcher. The JVM part is
+hold status "<finished> <total> <seconds left or -1>" (vka_pso.c nxhost_pso_prepare_status), the words shown, and the wiring from the host to the launcher. The JVM part is
 skipped without a JDK."""
 import shutil
 import subprocess
@@ -25,6 +25,29 @@ class Wiring(unittest.TestCase):
         j = (REPO / 'android/app/src/main/java/dev/nxnative/android/Native.java').read_text(encoding='utf-8')
         self.assertIn('native String prepareStatus', j); self.assertIn('native void prepareSkip', j)
         self.assertIn('prepareStart();', (REPO / 'android/app/src/main/java/dev/nxnative/android/GameActivity.java').read_text(encoding='utf-8'))
+
+    def test_skip_remains_available_over_log_and_during_long_boot(self):
+        activity = SRC.with_name('GameActivity.java').read_text(encoding='utf-8')
+        tick = activity.split('private void prepareTick() {', 1)[1].split('private void prepareStart()', 1)[0]
+        self.assertIn('if (startView != null) startView.shaders(st);', tick)
+        self.assertIn('logSkip = StartScreen.skipButton(', tick)
+        self.assertIn('rootView.addView(logSkip,', tick)
+        self.assertIn('drawing && android.os.SystemClock.elapsedRealtime() - prepareT0', tick)
+        self.assertEqual(activity.count('this::skipPreparation'), 2)
+        dispatch = activity.split('public boolean dispatchKeyEvent(KeyEvent e)', 1)[1]
+        self.assertLess(dispatch.index('skipPreparation();'), dispatch.index('Native.key('))
+        self.assertIn('panelKeys.add(k);\n            skipPreparation();', dispatch)
+        gone = activity.split('private void prepareGone() {', 1)[1].split('\n    }', 1)[0]
+        self.assertLess(gone.index('rootView.removeView(logSkip)'), gone.index('if (startView == null) return;'))
+
+    def test_start_timer_checks_the_renderer_even_without_log_output(self):
+        activity = SRC.with_name('GameActivity.java').read_text(encoding='utf-8')
+        tick = activity.split('private void startTick() {', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('Native.hasPicture(false)', tick)
+        self.assertIn('!held && (drawing ||', tick)
+        bridge = (REPO / 'android/app/src/main/cpp/nxlaunch.c').read_text(encoding='utf-8')
+        self.assertIn('Native_hasPicture', bridge)
+        self.assertIn('nxhost_has_picture() : logHint', bridge)
 
     def test_the_status_format_matches(self):
         # the host writes three numbers; PrepareScreen.parse takes exactly three

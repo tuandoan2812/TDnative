@@ -121,7 +121,8 @@ static void host_preload(int argc, char **argv) {
     if (i < argc && !strcmp(argv[i], "--")) for (i++; i < argc && g_argc < 63; i++) g_argv[g_argc++] = argv[i];
     else if (*DM_GAME_ARGS) {   // no "--" on the command line (the iOS app, the NSP script's Mac runs): the game profile's game_args, split at spaces
         char *s = strdup(DM_GAME_ARGS);
-        for (char *t = strtok(s, " "); t && g_argc < 63; t = strtok(NULL, " ")) g_argv[g_argc++] = t;
+        char *cursor = NULL;
+        for (char *t = strtok_r(s, " ", &cursor); t && g_argc < 63; t = strtok_r(NULL, " ", &cursor)) g_argv[g_argc++] = t;
         LOG("game arguments from the game profile: %s", DM_GAME_ARGS);
     }
     const char *add = getenv("DM_GAME_ARGS_ADD");   // run-time arguments after those (the Android launcher's engine settings, profile key scene_arg; game_args.h)
@@ -143,6 +144,7 @@ static void host_preload(int argc, char **argv) {
         char why[256]; snprintf(why, sizeof why, "%s renders with Vulkan (it imports the Vulkan entry points), which the host on Android does not have yet (guest Vulkan): it cannot run here", DM_GAME_NAME);
         dm_program_refuse(strdup(why));
     }
+    { void dm_mewg_ram_start(void) __attribute__((weak)); if (&dm_mewg_ram_start) dm_mewg_ram_start(); }   // Mewgenics with RAM saver on (android/mewg_ram.c)
 #endif
     dm_cheats_init();   // the Atmosphère cheat files for this build (hle_cheats.c): picked by first 16 hex digits of main's build ID, which the loader knows now
     dm_sdk_major();   // logs the SDK version, which SDK-dependent behaviour follows (loader.c)

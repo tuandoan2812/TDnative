@@ -4,8 +4,7 @@ import android.view.Surface;
 
 /**
  * libnxlaunch.so (src/main/cpp/nxlaunch.c), which forwards to the C interface of libnxhost.so (dm/host/android/input_android.h, dm/gfx/vk_android/vk_android.h).
- * Loaded only in the game and selftest processes, and only one game's pair per process: {@link #load} before any other call (each game has its own host,
- * libnxhost_&lt;title ID&gt;.so, with its profile compiled in, and its own shim libnxlaunch_&lt;title ID&gt;.so; the JNI names are the same in each).
+ * Native.load selects one title and program for the life of this process. A program switch starts a new process.
  * Each call does nothing (false, -1) in a host without that entry point.
  */
 final class Native {
@@ -13,15 +12,17 @@ final class Native {
 
     private Native() {}
 
-    /** Loads the host of a game this APK runs (Profile). Throws IllegalStateException with a sentence for the user when it has none, or another game's is loaded */
-    static synchronized void load(String titleId) {
-        if (titleId.equals(loaded)) return;
+    private static native boolean selectProfile(String titleId, int program);
+    static void load(String titleId) { load(titleId, 0); }
+    static synchronized void load(String titleId, int program) {
+        if (titleId.equals(loaded) && selectProfile(titleId, program)) return;
         if (loaded != null) throw new IllegalStateException("this process runs the host of " + loaded + ", not " + titleId);
         String why = Profile.missing(titleId, null);
         if (why != null) throw new IllegalStateException(why);
         try {
-            System.loadLibrary("nxhost_" + titleId);
-            System.loadLibrary("nxlaunch_" + titleId);
+            System.loadLibrary("nxhost");
+            System.loadLibrary("nxlaunch");
+            if (!selectProfile(titleId, program)) throw new IllegalStateException("Unknown profile " + titleId + " program " + program);
         } catch (UnsatisfiedLinkError e) {
             throw new IllegalStateException("The host of " + titleId + " cannot be loaded: " + e.getMessage());
         }
@@ -79,6 +80,11 @@ final class Native {
 
     static native void touchControlsEnable(boolean on);
 
+    /** The game's Touch input is Mouse (a profile with touch_mouse, TouchControls.touchInput): every touch in the picture drives the host's emulated mouse. At start and on each change */
+    static native void touchMouse(boolean on);
+    /** The game's Mouse settings (TouchControls.mouseKeep / mouseHold / mouseWindow): keep the pointer's position, tap and hold to drag, the drag and drop window in ms. At start and on each change */
+    static native void touchMouseConfig(boolean keep, boolean hold, int windowMs);
+
     /** The on-screen controls' layout, six floats per control: kind (0 button, 1 stick, 2 D-pad), buttons (DM_BTN_* bits), stick (0 left, 1 right), x, y (normalized
      *  to the view), r (in units of the view's height). The number the host kept; -1 when this host has no such entry point (no controls are drawn). */
     static native int touchControlsSet(float[] controls);
@@ -104,6 +110,8 @@ final class Native {
 
     /** Whether the host is paused (4 until 5; nxhost_paused): 1 or 0, -1 when this host has no such entry point. */
     static native int paused();
+    /** Blocking Stop request. Returns 0 unlocked, 1 released, 2 timed out, or -1 without host support. */
+    static native int requestExit(int timeoutMs);
 
     static native void audioInterrupt(boolean on);
 
@@ -115,6 +123,8 @@ final class Native {
     /** App-wide output gain (0.0 muted .. 1.0 full; input_android.h nxhost_audio_volume). */
     static native void audioVolume(float gain);
 
+    /** True after the renderer has presented a game image, even during a later load. Only older hosts use the log hint. */
+    static native boolean hasPicture(boolean logHint);
     /** The overlay's frame rate (nxhost_fps): out[0] game frames a second, out[1] images presented a second, out[2] the game's frame time in ms, out[3] frame generation
      *  (0 off, 1 generating, 2 on and not generating, -1 unavailable), out[4] images per game frame, out[5] GPU ms a game frame (-1: none). False when stale (no present for 2.5 s) or not in this host. */
     static native boolean fps(float[] out);
@@ -199,6 +209,7 @@ final class Native {
     /** Game resolution while the game runs, for a game with graphics_scale rows (Profile.resolutionLive): the graphics scale (0-2, -1 following the operation mode) and the operation mode
      *  (0 handheld, 1 console, -1 the profile's own); the host posts the console's change notifications and the game queries them again (hle_oe.c nxhost_graphics_mode_set). False when this host has no such call */
     static native boolean graphicsModeSet(int scale, int opmode);
+    static native void displayChanged(int width, int height, int mode);
     /** Game resolution while the game runs with a graphics size too (DM_GRAPHICS_SIZE, a game whose size gate draws below its scales; 0x0 the game's own): the scale, mode and size
      *  set together, one round of notifications (hle_oe.c nxhost_graphics_set). False when this host has no such call */
     static native boolean graphicsStateSet(int scale, int opmode, int width, int height);

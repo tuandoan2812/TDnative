@@ -112,7 +112,12 @@ final class Pack {
             String row = e.getValue();
             String path;
             if (row.equals(romfsRel)) path = romfsPath(game);   // a shared RomFS follows the main row if the pack is used with another version or format
-            else if (archive) path = archiveRomfs(game, row);
+            else if (archive) {
+                // A pack made from a folder can be reused with the same build in
+                // an archive. Preserve each sibling's own program and version.
+                String spec = archiveRow(game, e.getKey(), row);
+                path = archiveRomfs(game, spec);
+            }
             else {
                 File d = new File(game, row);
                 path = d.isDirectory() ? d.getPath() : null;
@@ -125,6 +130,22 @@ final class Pack {
             if (path != null && hasCombinedXenobladeRomfs(path, archive)) out.put(0, path);
         }
         return out;
+    }
+
+    boolean matchesEdition(String baseId, String program1) {
+        return program == 1 && application.equals(baseId) && titleId.equals(program1);
+    }
+
+    static String archiveRow(File game, int index, String row) {
+        String suffix = "/program/" + index + "/romfs";
+        if (!row.endsWith(suffix)) return row;
+        String version = row.substring(0, row.length() - suffix.length());
+        String selector;
+        if (version.equals("base")) selector = "base";
+        else if (version.matches("updates/[0-9]+")) selector = "update/" + version.substring(8);
+        else return row;
+        if (index != 0) selector = "program" + index + "/" + selector;
+        return Nup.spec(game, selector, "romfs");
     }
 
     private static boolean hasCombinedXenobladeRomfs(String path, boolean archive) throws IOException {
@@ -184,22 +205,15 @@ final class Pack {
         return ShaderLibs.playable(dir, titleId, BuildConfig.NX_DMSH_VK_CHAIN, BuildConfig.NX_DMSH_VK_ABI, BuildConfig.NX_DMSH_VK_ABI_COMPAT);
     }
 
-    /**
-     * An optional shader update: this APK's shader library is missing, an older one plays (ShaderLibs.playable) and no small delta update starts by itself
-     * ({@link #deltaAutomatic}: no manifest row for it, or one that translates more than a quarter of the set), so the card says an update is available and the game's page
-     * offers it. The game plays as before until the player asks
-     */
+    /** The game page offers a shader update whenever an older version still plays. */
     static boolean shaderUpdateAvailable(File dir, String titleId) {
-        return libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && !deltaAutomatic(dir, titleId);
+        return !ShaderLibs.noShaderStep(titleId) && libraryProblem(dir, titleId) != null && playableLibrary(dir, titleId) != null && !deltaAutomatic(dir, titleId);
     }
 
-    /**
-     * Whether the delta update of this pack starts by itself (ShaderLibs.autoDelta): the profile's manifest knows its older library, and either nothing plays meanwhile or the
-     * update is small. Otherwise the game's page offers it (shaderUpdateAvailable) and nothing starts
-     */
+    /** Only required updates with a known delta can start automatically. */
     static boolean deltaAutomatic(File dir, String titleId) {
         Profile p = Profile.of(titleId);
-        return p != null && ShaderLibs.autoDelta(deltaShaders(dir, titleId), p.shaderTotal, playableLibrary(dir, titleId) != null || legacyLibrary(dir, titleId) != null);
+        return p != null && !p.noShaderStep && ShaderLibs.autoDelta(deltaShaders(dir, titleId), playableLibrary(dir, titleId) != null || legacyLibrary(dir, titleId) != null);
     }
 
     /**
@@ -301,8 +315,8 @@ final class Pack {
         }
         List<String> have = libraryVersions(dir);
         String need = BuildConfig.NX_DMSH_VK_CHAIN;
-        if (have.isEmpty()) return "The pack folder " + dir + " has no shader library: this app needs shaders/v-" + need + "/dmsh_vk.lib in it.";
-        return "The pack folder " + dir + " has the shader library version " + String.join(", ", have) + ", but this app needs version " + need + " (shaders/v-" + need + "/dmsh_vk.lib).";
+        if (have.isEmpty()) return "The game setup in " + dir + " has no shader library: this app needs shaders/v-" + need + "/dmsh_vk.lib in it.";
+        return "The game setup in " + dir + " has the shader library version " + String.join(", ", have) + ", but this app needs version " + need + " (shaders/v-" + need + "/dmsh_vk.lib).";
     }
 
     private static String one(Map<String, List<String>> rows, String key) throws IOException {

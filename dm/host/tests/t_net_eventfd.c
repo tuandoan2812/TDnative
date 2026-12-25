@@ -5,7 +5,16 @@
 void dm_guest_sleep_ns(int64_t ns) { struct timespec t = {ns / 1000000000, ns % 1000000000}; nanosleep(&t, NULL); }
 static int g_errno;
 static int *errno_loc(void) { return &g_errno; }   // the guest's __errno_location
-void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (void *)errno_loc : NULL; }
+static int sdk_close(int fd) { return fd == 4 ? 42 : -1; }
+static long sdk_read(int fd, void *b, unsigned long n) { return fd == 4 && b && n == 9 ? 3 : -1; }
+static long sdk_write(int fd, const void *b, unsigned long n) { return fd == 4 && b && n == 7 ? 2 : -1; }
+static int sdk_fcntl(int fd, int cmd, intptr_t arg) { return fd == 4 && cmd == 5 && arg == 0x123456789L ? 6 : -1; }
+void *guest_sym(const char *name) {
+    if (!strcmp(name, "read")) return (void *)sdk_read;
+    if (!strcmp(name, "write")) return (void *)sdk_write;
+    if (!strcmp(name, "fcntl")) return (void *)sdk_fcntl;
+    if (!strcmp(name, "close")) return (void *)sdk_close;
+    return !strcmp(name, "__errno_location") ? (void *)errno_loc : NULL; }
 static int checks, fails;
 #define CHECK(c, s) do { checks++; int ok_ = !!(c); fails += !ok_; printf("%s %s\n", ok_ ? "✓" : "✗", s); } while (0)
 static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
@@ -74,6 +83,21 @@ int main(void) {
     h_sk_EventFdRead(fd, &v);
     CHECK(h_sk_Close(7) == -1, "close of one: fails");
     h_sk_Close(fd); h_sk_Close(sem); h_sk_Close(b);
+    int host = h_sk_EventFd(0, 0);
+    CHECK(h_libc_Read(4, &v, 9) == 3 && h_libc_Write(4, &v, 7) == 2, "SDK read and write keep their arguments");
+    CHECK(h_libc_Fcntl(4, 5, 0x123456789L) == 6, "SDK fcntl keeps the entire third argument");
+    g_errno = 0;
+    CHECK(!h_sk_GetHostEnt21("offline") && g_errno == 100, "offline resolution also sets guest errno");
+    CHECK(h_libc_Close(4) == 42, "a file close reaches the SDK");
+    CHECK(h_libc_Fcntl(host, SK_F_SETFL, 0x800) == 0 && h_libc_Fcntl(host, SK_F_GETFL, 0) == 0x800, "POSIX fcntl finds the eventfd");
+    CHECK(h_libc_Read(host, &v, 8) == -1 && g_errno == 11, "POSIX read sets EAGAIN");
+    v = 7;
+    CHECK(h_libc_Write(host, &v, 7) == -1 && g_errno == 22, "short POSIX write");
+    CHECK(h_libc_Write(host, &v, 8) == 8, "POSIX write adds the counter");
+    v = 0;
+    CHECK(h_libc_Read(host, &v, 8) == 8 && v == 7, "POSIX read takes the counter");
+    CHECK(h_libc_Close(host) == 0 && !sk_owns_open(host), "POSIX close retires the counter");
+    CHECK(sk_fail() == -1 && g_errno == 100 && t_skerr == 50, "offline socket errors reach libc and BSD");
     printf("eventfd: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

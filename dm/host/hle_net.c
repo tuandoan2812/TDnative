@@ -71,7 +71,8 @@ HLE_FORCE("nnsslFinalize", "pairs with nnsslInitialize (cut)", Result, h_ssl_Fin
 // Not cut: Inet* / nnsocketInet* byte order and address text conversion (pure computation).
 #define SK_ENETDOWN 50                  // Horizon sockets use FreeBSD error codes
 static __thread int t_skerr = SK_ENETDOWN;
-static int sk_fail(void) { t_skerr = SK_ENETDOWN; return -1; }
+static int socket_error(int sk, int libc);
+static int sk_fail(void) { return socket_error(SK_ENETDOWN, 100); }   // BSD ENETDOWN 50, guest libc ENETDOWN 100
 void dm_sk_seterr(int e) { t_skerr = e; }
 int dm_sk_geterr(void) { return t_skerr; }   // hle_coop.c: the co-op module's BSD errno
 #define SKF(m, cname, ...) HLE_FORCE(m, "bsd socket service (cut): returns -1/ENETDOWN", int, cname, __VA_ARGS__)
@@ -96,13 +97,14 @@ static struct { int used, nonblock, sem; uint64_t count; } g_efd[EFD_MAX];
 static pthread_mutex_t g_efd_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_efd_cv = PTHREAD_COND_INITIALIZER;   // broadcast on every change of a counter
 static int efd_slot(int fd) { int i = fd - EFD_BASE; return i >= 0 && i < EFD_MAX && g_efd[i].used ? i : -1; }   // caller holds g_efd_mu
-static int efd_err(int sk, int libc) {   // -1 with the socket error code and the guest's errno
-    static int *(*loc)(void); t_skerr = sk;
+static int socket_error(int sk, int libc) {   // -1 with the socket error code and the guest's errno
+    static _Thread_local int *(*loc)(void);
+    t_skerr = sk;
     if (!loc) loc = guest_sym("__errno_location");
     if (loc) *loc() = libc;
     return -1;
 }
-int dm_sk_err(int sk, int libc) { return efd_err(sk, libc); }   // hle_online.c
+int dm_sk_err(int sk, int libc) { return socket_error(sk, libc); }   // hle_online.c
 static int efd_wait(int64_t ms) {   // waits for a change of any counter, at most ms (< 0: 100 ms, as an endless wait, sk_idle); 0 when the time is up. Caller holds g_efd_mu
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     int64_t ns = ts.tv_nsec + (ms < 0 || ms > 100 ? 100 : ms) * 1000000;
@@ -119,7 +121,7 @@ static int efd_fcntl(int fd, int cmd, long arg, int *out) {   // 1 when fd was a
         if (cmd == SK_F_GETFL) *out = g_efd[i].nonblock ? SK_O_NONBLOCK : 0;
         else if (cmd == SK_F_SETFL) { g_efd[i].nonblock = (arg & SK_O_NONBLOCK) != 0; *out = 0; }
         else if (cmd == SK_F_GETFD || cmd == SK_F_SETFD) *out = 0;   // close-on-exec: no exec here
-        else *out = efd_err(SK_EINVAL, LIBC_EINVAL);
+        else *out = socket_error(SK_EINVAL, LIBC_EINVAL);
     }
     pthread_mutex_unlock(&g_efd_mu); return i >= 0;
 }
@@ -128,7 +130,7 @@ HLE_FORCE("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", "eventfd: a local counte
     while (i < EFD_MAX && g_efd[i].used) i++;
     if (i < EFD_MAX) { g_efd[i].used = 1; g_efd[i].count = v; g_efd[i].nonblock = (f & EFD_NONBLOCK) != 0; g_efd[i].sem = (f & EFD_SEMAPHORE) != 0; }
     pthread_mutex_unlock(&g_efd_mu);
-    if (i == EFD_MAX) { LOG("[RED] eventfd: more than %d open", EFD_MAX); return efd_err(24, 24); }   // EMFILE
+    if (i == EFD_MAX) { LOG("[RED] eventfd: more than %d open", EFD_MAX); return socket_error(24, 24); }   // EMFILE
     { static _Atomic int once; if (!atomic_exchange(&once, 1)) LOG("eventfd: served by the host (first: descriptor %d, flags %#x)", EFD_BASE + i, f); }
     return EFD_BASE + i;
 }
@@ -138,16 +140,16 @@ HLE_FORCE("_ZN2nn6socket11EventFdReadEiPm", "eventfd: takes the counter (or 1 wi
     int r = i < 0 ? -2 : !g_efd[i].count ? -1 : 0;
     if (!r) { uint64_t take = g_efd[i].sem ? 1 : g_efd[i].count; g_efd[i].count -= take; if (v) *v = take; pthread_cond_broadcast(&g_efd_cv); }
     pthread_mutex_unlock(&g_efd_mu);
-    return r == -2 ? efd_err(SK_EBADF, LIBC_EBADF) : r ? efd_err(SK_EAGAIN, LIBC_EAGAIN) : 0;
+    return r == -2 ? socket_error(SK_EBADF, LIBC_EBADF) : r ? socket_error(SK_EAGAIN, LIBC_EAGAIN) : 0;
 }
 HLE_FORCE("_ZN2nn6socket12EventFdWriteEim", "eventfd: adds to the counter", int, h_sk_EventFdWrite, int fd, uint64_t v) {
     pthread_mutex_lock(&g_efd_mu); int i;
-    if (v == UINT64_MAX) { pthread_mutex_unlock(&g_efd_mu); return efd_err(SK_EINVAL, LIBC_EINVAL); }
+    if (v == UINT64_MAX) { pthread_mutex_unlock(&g_efd_mu); return socket_error(SK_EINVAL, LIBC_EINVAL); }
     while ((i = efd_slot(fd)) >= 0 && g_efd[i].count > UINT64_MAX - 1 - v && !g_efd[i].nonblock) efd_wait(-1);
     int r = i < 0 ? -2 : g_efd[i].count > UINT64_MAX - 1 - v ? -1 : 0;
     if (!r) { g_efd[i].count += v; pthread_cond_broadcast(&g_efd_cv); }
     pthread_mutex_unlock(&g_efd_mu);
-    return r == -2 ? efd_err(SK_EBADF, LIBC_EBADF) : r ? efd_err(SK_EAGAIN, LIBC_EAGAIN) : 0;
+    return r == -2 ? socket_error(SK_EBADF, LIBC_EBADF) : r ? socket_error(SK_EAGAIN, LIBC_EAGAIN) : 0;
 }
 
 typedef struct { int32_t fd; int16_t events, revents; } sk_pollfd;
@@ -250,7 +252,7 @@ int dm_sk_select(int nfds, const uint64_t *r, const uint64_t *w, const uint64_t 
     if (got < 0) return got;
     // A virtual socket can close after validation. Select reports EBADF, not
     // Poll's POLLNVAL; leave all caller sets untouched on this error.
-    for (int i = 0; i < np; i++) if (p[i].revents & SK_POLLNVAL) return efd_err(SK_EBADF, LIBC_EBADF);
+    for (int i = 0; i < np; i++) if (p[i].revents & SK_POLLNVAL) return socket_error(SK_EBADF, LIBC_EBADF);
     for (int k = 0; k < 3; k++) if (sets[k]) for (int fd = 0; fd < nfds; fd++) if (want[k][fd >> 6] >> (fd & 63) & 1) sets[k][fd >> 6] &= ~(1ull << (fd & 63));
     for (int i = 0; i < np; i++) if (p[i].revents) { int k = from[i]; sets[k][p[i].fd >> 6] |= 1ull << (p[i].fd & 63); }
     return got;
@@ -271,7 +273,7 @@ SKF("_ZN2nn6socket11GetPeerNameEiP8sockaddrPj", h_sk_GetPeerName21, int s, void 
 SKF("_ZN2nn6socket8ShutdownEiNS0_14ShutdownMethodE", h_sk_Shutdown21, int s, int how) { if (dm_onl_fd(s)) return dm_onl_shutdown(s, how); if (dm_coop_vfd(s)) return 0; return sk_fail(); }
 HLE_FORCE("_ZN2nn6socket4ReadEiPvm", "bsd socket service (cut)", long, h_sk_Read, int s, void *b, unsigned long n) { if (dm_onl_fd(s)) return dm_onl_recv(s, b, n, 0); if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, 0, NULL, NULL)); return sk_fail(); }
 HLE_FORCE("_ZN2nn6socket5WriteEiPKvm", "bsd socket service (cut)", long, h_sk_Write, int s, const void *b, unsigned long n) { if (dm_onl_fd(s)) return dm_onl_send(s, b, n, 0); if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, 0, NULL, 0)); return sk_fail(); }
-HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKc", "name resolution (cut): NULL", void *, h_sk_GetHostEnt21, const char *n) { (void)n; t_skerr = SK_ENETDOWN; return NULL; }
+HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKc", "name resolution (cut): NULL", void *, h_sk_GetHostEnt21, const char *n) { (void)n; sk_fail(); return NULL; }
 HLE_FORCE("_ZN2nn6socket12SetAllocatorEPNS_14MemoryResourceE", "socket library allocator; no session is created, ignored", void, h_sk_SetAlloc, void *r) { (void)r; }
 SKF("_ZN2nn6socket4PollEPNS0_6PollFdEmi", h_sk_Poll, void *f, unsigned long n, int t) { return dm_sk_poll(f, n, t); }
 // The C library's poll (SDK 21's nnmusl, Star Fox): it needs the socket state of the initialization cut above and fails with EFAULT without it, which the game's loop takes as fatal, so it goes
@@ -288,7 +290,61 @@ HLE_FORCE("_ZN2nn6socket11GetAddrInfoEPKcS2_PKNS0_8AddrInfoEPPS3_", "name resolu
     if (res) *res = NULL; return 4;   // EAI_FAIL
 }
 HLE_FORCE("_ZN2nn6socket12FreeAddrInfoEPNS0_8AddrInfoE", "pairs with GetAddrInfo (cut)", void, h_sk_FreeAddrInfo, void *ai) { dm_onl_freeaddrinfo(ai); }
-HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKcPKNS0_14ResolverOptionEm", "name resolution (cut): NULL", void *, h_sk_GetHostEnt, const char *n, const void *o, unsigned long c) { (void)n; (void)o; (void)c; t_skerr = SK_ENETDOWN; return NULL; }
+HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKcPKNS0_14ResolverOptionEm", "name resolution (cut): NULL", void *, h_sk_GetHostEnt, const char *n, const void *o, unsigned long c) { (void)n; (void)o; (void)c; sk_fail(); return NULL; }
+// Host descriptors occupy ranges above nnmusl's table. Unity uses POSIX operations
+// on them, but ordinary files and stdio must still go through the SDK.
+static int sk_owns_open(int fd) {
+    if (fd >= EFD_BASE && fd < EFD_BASE + EFD_MAX) {
+        pthread_mutex_lock(&g_efd_mu);
+        int open = efd_slot(fd) >= 0;
+        pthread_mutex_unlock(&g_efd_mu);
+        return open;
+    }
+    return fd >= 64 && (dm_onl_fd(fd) || dm_coop_vfd(fd));   // 0..63 belong to nnmusl
+}
+HLE_FORCE("close", "close host descriptors or forward to the SDK", int, h_libc_Close, int fd) {
+    if (sk_owns_open(fd)) return h_sk_Close(fd);
+    int (*fn)(int) = guest_sym("close");
+    return fn ? fn(fd) : socket_error(SK_EBADF, LIBC_EBADF);
+}
+HLE_FORCE("fcntl", "control host descriptors or forward to the SDK", int, h_libc_Fcntl, int fd, int cmd, intptr_t arg) {
+    if (sk_owns_open(fd)) {
+        // libc uses Linux flags. The socket service uses BSD flags for eventfd.
+        enum { LIBC_NONBLOCK = 0x800 };
+        if (cmd == SK_F_SETFL && (arg & LIBC_NONBLOCK)) arg = (arg & ~LIBC_NONBLOCK) | SK_O_NONBLOCK;
+        int result = h_sk_Fcntl(fd, cmd, arg);
+        if (cmd == SK_F_GETFL && result >= 0 && (result & SK_O_NONBLOCK))
+            result = (result & ~SK_O_NONBLOCK) | LIBC_NONBLOCK;
+        return result;
+    }
+    int (*fn)(int, int, intptr_t) = guest_sym("fcntl");
+    return fn ? fn(fd, cmd, arg) : socket_error(SK_EBADF, LIBC_EBADF);
+}
+HLE_FORCE("read", "read host descriptors or forward to the SDK", long, h_libc_Read, int fd, void *buf, unsigned long n) {
+    if (!sk_owns_open(fd)) {
+        long (*fn)(int, void *, unsigned long) = guest_sym("read");
+        return fn ? fn(fd, buf, n) : socket_error(SK_EBADF, LIBC_EBADF);
+    }
+    if (fd < EFD_BASE || fd >= EFD_BASE + EFD_MAX) return h_sk_Read(fd, buf, n);
+    uint64_t value;
+    if (n < sizeof value) return socket_error(SK_EINVAL, LIBC_EINVAL);
+    if (!buf) return socket_error(14, 14);   // EFAULT
+    if (h_sk_EventFdRead(fd, &value)) return -1;
+    memcpy(buf, &value, sizeof value);
+    return sizeof value;
+}
+HLE_FORCE("write", "write host descriptors or forward to the SDK", long, h_libc_Write, int fd, const void *buf, unsigned long n) {
+    if (!sk_owns_open(fd)) {
+        long (*fn)(int, const void *, unsigned long) = guest_sym("write");
+        return fn ? fn(fd, buf, n) : socket_error(SK_EBADF, LIBC_EBADF);
+    }
+    if (fd < EFD_BASE || fd >= EFD_BASE + EFD_MAX) return h_sk_Write(fd, buf, n);
+    uint64_t value;
+    if (n < sizeof value) return socket_error(SK_EINVAL, LIBC_EINVAL);
+    if (!buf) return socket_error(14, 14);   // EFAULT
+    memcpy(&value, buf, sizeof value);
+    return h_sk_EventFdWrite(fd, value) ? -1 : 8;
+}
 HLE_FORCE("_ZN2nn6socket12GetLastErrorEv", "socket error code kept by the host", int, h_sk_GetLastError, void) { return t_skerr; }
 // C interface
 SKF("nnsocketSocket", h_nsk_Socket, int a, int b, int c) { return h_sk_Socket(a, b, c); }
@@ -305,7 +361,7 @@ SKF("nnsocketResolverGetOption", h_nsk_ResGet, void *o, int k) { (void)o; (void)
 SKF("nnsocketResolverSetOption", h_nsk_ResSet, const void *o) { (void)o; return sk_fail(); }
 HLE_FORCE("nnsocketRecv", "bsd socket service (cut)", long, h_nsk_Recv, int s, void *b, unsigned long n, int f) { if (dm_onl_fd(s)) return dm_onl_recv(s, b, n, f); if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_recvfrom(dm_coop_node(), s, b, n, f, NULL, NULL)); return sk_fail(); }
 HLE_FORCE("nnsocketSend", "bsd socket service (cut)", long, h_nsk_Send, int s, const void *b, unsigned long n, int f) { if (dm_onl_fd(s)) return dm_onl_send(s, b, n, f); if (dm_coop_vfd(s)) return dm_coop_ret(coop_vnet_sendto(dm_coop_node(), s, b, n, f, NULL, 0)); return sk_fail(); }
-HLE_FORCE("nnsocketGetHostByNameWithOptions", "name resolution (cut): NULL", void *, h_nsk_GetHost, const char *n, const void *o, unsigned long c) { (void)n; (void)o; (void)c; t_skerr = SK_ENETDOWN; return NULL; }
+HLE_FORCE("nnsocketGetHostByNameWithOptions", "name resolution (cut): NULL", void *, h_nsk_GetHost, const char *n, const void *o, unsigned long c) { (void)n; (void)o; (void)c; sk_fail(); return NULL; }
 HLE_FORCE("nnsocketGetLastErrno", "socket error code kept by the host", int, h_nsk_GetErrno, void) { return t_skerr; }
 HLE_FORCE("nnsocketSetLastErrno", "socket error code kept by the host", void, h_nsk_SetErrno, int e) { t_skerr = e; }
 

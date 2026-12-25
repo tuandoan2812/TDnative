@@ -70,6 +70,21 @@ static int convert(const uint32_t *w, size_t nw, int gl, const char *tag, vka_me
 // A batch's entries matched to the draws replayed (vka_memu_order.h): a record met twice in one look-ahead (one command list called for the depth prepass, then for
 // the colour pass, another program bound between) has an entry per meeting, taken in order; the old lookup (the record's first entry) gave the second meeting the first's
 static void t_order(void) {
+    CHECK(vka_memu_bound(10, 4, 12, 6, 3, 0, 0) == 84, "direct vertices, indices and worst alignment");
+    CHECK(vka_memu_bound(10, 4, 12, 12, 3, 1, 0) == 69, "interleaved output uses one stride");
+    CHECK(vka_memu_bound(0, 0, 12, 6, 3, 0, 1) == UINT32_MAX, "GPU count requires the whole budget");
+    CHECK(vka_memu_bound(8, UINT32_MAX, UINT32_MAX, UINT32_MAX, 3, 0, 0) == UINT32_MAX, "saturate without wrap");
+    CHECK(vka_memu_reserve(1, 128u << 18) == (1u << 18), "small direct batch");
+    CHECK(vka_memu_reserve(19u << 18, 128u << 18) == (32u << 18), "grow before use");
+    CHECK(vka_memu_reserve(UINT32_MAX, 100u << 18) == (100u << 18), "non-power-of-two cap");
+    CHECK(vka_memu_words(8, 128u << 20) == (8u << 18), "respect the configured budget");
+    CHECK(vka_memu_words(16384, 128u << 20) == (128u << 18), "bound large budgets before narrowing");
+    CHECK(vka_memu_words(-1, UINT32_MAX) == (256u << 18), "invalid budget uses the default");
+    CHECK(vka_memu_next_limit(128, 0) == 128, "no overflow");
+    CHECK(vka_memu_next_limit(128, ~17u) == 9, "split the actual oversized batch");
+    CHECK(vka_memu_next_limit(9, ~17u) == 9, "an older submission does not shorten batches again");
+    CHECK(vka_memu_next_limit(9, ~2u) == 1, "two draws can run separately");
+    CHECK(vka_memu_next_limit(9, ~1u) == 9, "one oversized draw cannot be split at a draw boundary");
     static const char rec[4] = {0};   // three draw records: a, b, c
     const void *a = &rec[0], *b = &rec[1], *c = &rec[2];
     vka_memu_order o; vka_memu_order_reset(&o);

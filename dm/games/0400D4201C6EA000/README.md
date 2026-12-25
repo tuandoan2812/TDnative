@@ -20,7 +20,7 @@ The NRO and the archive need no key: the NSP script captures one and `shader_spl
 - A dump folder (`base/`, `updates/327680/`): `build_ipa_from_nsp.py <folder> --platform mac` packs it with no keys. The display version `v327680` is a placeholder, as a dump has no control data.
 - `main` has about 600 KB of code. It is a boot stub (`nxboot`): six threads unscramble and unpack the game's code, a 24.7 MB NRO, out of its data segment, and it loads that with `nn::ro` (A game that decodes its code at run time). The NSP script captures it from a boot in about 2 s. Its SHA-256 is the one the RomFS's NRR registers (NRR version 1). The stub obfuscates its strings and streams, but runs as it is: no game code is changed for this.
 - The RomFS is `42` (7.6 GB, magic `CRA.`) and the NRR. `42` holds 8,671 files, listed only in the NRO: 5,474 sound, 164 WebM movies, the rest NARC containers of FRES, FSHA, BNTX, VFXB, SARC (One scrambled archive indexed by the NRO). `dm/gfx/tools/cra.py <42> <NRO> <folder>` writes them out.
-- Movies: VP9 WebM with Vorbis, up to 2560x1440 at 60 fps; the title movie is 368 MB. The game reads them itself from the archive and feeds the SDK's extractor (`AppendMediaSourceData`).
+- Movies: VP9 WebM with Vorbis, up to 2560x1440 at 60 fps; the title movie is 368 MB. The game reads them itself from the archive and feeds the SDK's extractor (`AppendMediaSourceData`). On an AYN Thor the title movie's sound cut in and out: each picture's conversion to RGBA (`md_rgba`, 17 ms) on the game's movie thread let the player read only about 47 pictures a second ([Movie pictures converted to RGBA on one thread](../../../docs/reference/movies.md#movie-pictures-converted-to-rgba-on-one-thread-android)).
 
 ## Shaders
 
@@ -91,6 +91,8 @@ The work folder `0400D4201C6EA000-work` beside the dump has `run/boot.sh <log> <
 
 ## Open
 
+- Android virtual pools (2026-12-21, AYN Thor, handheld). During the opening on Qualcomm and Turnip 27.0 R3 the first 32 partial mapping requests totaled 131,989,504 bytes on each driver. This is cumulative traffic, not resident memory. Qualcomm advertised sparse 2D residency without sparse aliasing. Turnip advertised sparse aliasing without sparse 2D residency. The page table in `vpool_map` is updated before the Android direct alias warning. Both runs passed 1,200 frames around 60 FPS without an observed access fault. Check direct buffer access across noncontiguous pages in match play before attributing a crash to this warning.
+
 - **Tessellated grass is not drawn.** `shader/grass` and `shader/sea_of_clouds` use hull and domain shaders (two each), which the host has no path for: `primitive type 14 not implemented` and `geometry draw cannot capture this pipeline` (tessellation with a geometry shader), and those draws are skipped. The court's own texture and stripes draw, so grass courts look flat; compared with nothing yet.
 - `3032440e5027bbe5` above.
 - Nothing past the first Adventure scenes and one Free Play match has been played: no other court, doubles, the online modes (no network on the host).
@@ -112,8 +114,13 @@ The work folder `0400D4201C6EA000-work` beside the dump has `run/boot.sh <log> <
 - An IPA: the 20 GB alias region is over iOS's limit until this SDK gets a node-area cut ([An SDK 21 Switch 2 game with a 4.5 GB alias region](../../../docs/reference/memory.md#an-sdk-21-switch-2-game-with-a-45-gb-alias-region)).
 - Stack slots reused after `ro::Initialize` are held off by a modelled time, not an order.
 
+## Fast Prepare
+
+The v327680 full scan on the AYN Thor matched the profile and found [one shader source file](shader_files.tsv).
+
 ## Found on this game
 
+- [Workgroup barriers after lane exits](../../../docs/reference/shaders.md#workgroup-barriers-after-lane-exits) (resolved, 2026-12-21). At frame 4 on Adreno 740 (Qualcomm `0x802a4035`), submission 28 stalled at compute shader `805b4332ea11578a`. Five lane exits crossed four barriers. With the dispatch retained, the opening reached about 60 FPS on Qualcomm and Turnip 27.0 R3. This test ends before match play.
 - A game that decodes its code at run time and NRR version 1.
 - One scrambled archive indexed by the NRO.
 - A shared font larger than the game's font engine memory: a null pointer in `nn::font` at boot.

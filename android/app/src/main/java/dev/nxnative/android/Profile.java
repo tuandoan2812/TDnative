@@ -14,9 +14,15 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * A game this APK runs: its profile (dm/games/&lt;title ID&gt;) was compiled into a host of its own, libnxhost_&lt;title ID&gt;.so (build.gradle nxGames,
+ * A game this APK runs: its profile (dm/games/&lt;title ID&gt;) was compiled into the shared libnxhost.so (build.gradle nxGames,
  * src/main/cpp/CMakeLists.txt), and what the launcher needs of it comes from build.gradle as BuildConfig.NX_PROFILES: one line per game, tab-separated: title ID,
- * name, the shader count Prepare translates, the shader inputs digest, the builds (game.tsv build rows, "version module=build ID …", ';' between builds), and, when the APK has them, the readiness rows (the profile's readiness.tsv: "level|fact|min|what", ';' between rows: Readiness.parseReqs), its status row (playable or bring-up; dm/games/README.md "Readiness rows"), the shader delta rows (vk_delta.tsv's "from" rows: "version=count", ',' between them), its "stamp" rows ("version:old SHA-256:new SHA-256", ';' between them), what Game resolution sets (resolutionEnv), the RomFS checks (romfsChecks), the GPU timestamp mode (gpuTs), the default Game resolution (window), whether the game is paced or skips late frames (decoupled, frameSkip: "1" or "skip"), dynamic resolution (drs), the default frame limit (fpsLimit) and whether the game's DLSS runs on the host's stand-in (dlss), and, after the vegetation flag and the option rows, the 3D scene overlays (scenes), the Resolution presets (presets), the Speedhack's layers (skipLayers) and the recommended settings (recommend).
+ * name, the shader count Prepare translates, the shader inputs digest, the builds (game.tsv build rows, "version module=build ID …", ';' between builds), and, when
+ * the APK has them, the readiness rows (the profile's readiness.tsv: "level|fact|min|what", ';' between rows: Readiness.parseReqs), its status row (playable or
+ * bring-up, experimental when absent; dm/games/README.md "Readiness rows"), the shader delta rows (vk_delta.tsv's "from" rows: "version=count", ',' between them),
+ * its "stamp" rows ("version:old SHA-256:new SHA-256", ';' between them), what Game resolution sets (resolutionEnv), the RomFS checks (romfsChecks), the GPU
+ * timestamp mode (gpuTs), the default Game resolution (window), whether the game is paced or skips late frames (decoupled, floatStep, frameSkip: "1", "step" or "skip"), dynamic
+ * resolution (drs), the default frame limit (fpsLimit) and whether the game's DLSS runs on the host's stand-in (dlss), and, after the vegetation flag and the
+ * option rows, the 3D scene overlays (scenes), the Resolution presets (presets), the Speedhack's layers (skipLayers) and the recommended settings (recommend).
  * A game without a profile here cannot run in this APK (its host has no profile for it): the launcher says so instead of starting it.
  * No Android classes: the JVM test (android/app/src/jvmtest) runs it on the Mac.
  */
@@ -44,6 +50,10 @@ final class Profile {
     String presetFrom = "";   // game.tsv res_preset_from rows (build.gradle presetFromOf): "<old id>=<id>", ';' between them; a stored Resolution that the profile no longer has takes the id it maps to (ResPresets.mapStored)
     boolean cheats;   // game.tsv has cheats rows (build.gradle; Prepare puts the files into the pack): Game settings › Cheats and the in-game panel's Cheats section (Cheats.java)
     boolean mods;   // game.tsv mods 1: Game settings › Mods, folders of replacement files laid over the RomFS (Mods, ModsUi)
+    boolean noShaderStep;   // build.gradle noShaderStepOf: the profile has no NVN shaders and nothing for shader_split.py to read, so Prepare has no shaders step (ShaderLibs.noShaderStep)
+    boolean touchMouse;   // game.tsv touch_mouse nmouse: the game reads a mouse (Nmouse); Game settings and the in-game panel offer Touch input: Virtual gamepad / Mouse / Off (TouchControls.touchInput)
+    boolean profileMode;   // An explicit op_mode can be required for touch input.
+    boolean highRate;   // game.tsv guest_vk high_rate (build.gradle highRateOf): a Vulkan game whose frame limit may go above 60; its list adds 120 and 90 (paceCaps)
     boolean timeOfDay;   // game.tsv time_of_day 1: a day/night cycle that follows the user clock; the Game tab gets the Time of day row (TimeOfDay)
     boolean linkPlay;   // game.tsv link_play 1: offer the opt-in phone-to-PC join settings (LinkPlay); absent means no row.
     String cameraAspects = "";   // game.tsv aspect rows (build.gradle aspectsOf): "21:9,4:3", ',' between them; picture shapes the host's own 3D camera patch follows, with no module variant (Game settings › Aspect ratio)
@@ -86,12 +96,18 @@ final class Profile {
         return Double.parseDouble(label.substring(0, c)) / Double.parseDouble(label.substring(c + 1)) > 16.0 / 9.0;
     }
     boolean dlss;   // game.tsv has dlss_standin rows (build.gradle dlssOf): the game's DLSS runs on the host's GSR2 stand-in, with its Upscaler modes and sliders (Prefs.dlssGame)
-    boolean decoupled;   // game.tsv has fps_decouple sead (build.gradle decoupleOf "1"): the game's speed follows its measured frame rate, so it gets a frame limit (Prefs.paced)
+    boolean decoupled;   // measured rate or floating-point step, both use the frame limiter
+    boolean floatStep;   // the host follows the window interval until the step gate measures elapsed time
     boolean frameSkip;   // game.tsv has fps_decouple skip (decoupleOf "skip"): late frames skip their present through the game's own draw flag (Prefs.frameSkip)
     String romfsChecks = "";   // game.tsv romfs_check rows (build.gradle romfsChecksOf): "<path>|<line>|<expected or main>", ';' between them (RomfsCheck)
 
     /** Whether Game resolution does something for this game (its profile has window_fn, res_levels or graphics_scale rows) */
-    boolean hasResolution() { return resolution.equals("window") || resolution.startsWith("window:") || resolution.startsWith("scale:"); }
+    // QueryDisplayBufferMaxResolution has discrete docked tiers. Round global choices
+    // down to a supported tier, with 720p as the minimum. Original keeps the host default.
+    boolean displayTiers() { return resolution.equals("display"); }
+
+    boolean unrealResolution() { return resolution.startsWith("ue:"); }
+    boolean hasResolution() { return unrealResolution() || displayTiers() || resolution.equals("window") || resolution.startsWith("window:") || resolution.startsWith("scale:"); }
 
     /**
      * A window_row game whose 3D scene is a part of its frame (game.tsv window_scene; resolution "window:<n>:<the game's own WxH>:<the largest WxH>", build.gradle
@@ -138,16 +154,70 @@ final class Profile {
      * smallest is 1280x720); Original without a row sets nothing (the game's own). A row whose scale and mode a larger row also has is a size the scales do not give: it adds
      * DM_GRAPHICS_SIZE=&lt;its size&gt;, which the game's size gate draws (Mario Tennis Fever's 960x540, android/mtf_size.c). None for a game with neither.
      */
-    List<String> resolutionEnv(String choice) {
+    // A graphics_scale row pairs a size with its required mode. Render tables and
+    // presets have their own quality, pool and scene constraints.
+    boolean autoPanel(boolean manualResolution) {
+        return !manualResolution && !renderCfg() && presets.isEmpty()
+                && (window.isEmpty() || (displayTiers() && window.equals("original")));
+    }
+
+    boolean followsDisplay(boolean manualResolution, int manualMode) {
+        return autoPanel(manualResolution) && manualMode < 0 && !profileMode && !resolutionLive();
+    }
+
+    static int displayMode(int id, int type, boolean presentation) {
+        // A second built-in panel (for example on a Thor) is still handheld.
+        if (type == 1) return 0;
+        if (type == 2 || type == 3) return 1;   // HDMI or Wi-Fi
+        return id != 0 && presentation ? 1 : 0;
+    }
+
+    // Largest supported 16:9 size that fits the active display, either orientation.
+    // Display-tier games already query the panel directly through VI.
+    String displayWindow(int width, int height, String[] choices, String fallback) {
+        if (width <= 0 || height <= 0 || !hasResolution() || !window.isEmpty()
+                || !presets.isEmpty() || sceneWindows() != null) return fallback;
+        if (displayTiers()) return "original";
+        int rows = Math.min(Math.min(width, height), Math.max(width, height) * 9 / 16);
+        String best = fallback;
+        int lines = 0;
+        for (String choice : windowChoices(choices)) {
+            int[] wh = size(choice);
+            if (wh != null && wh[1] <= rows && wh[0] <= Math.max(width, height) && wh[1] > lines) {
+                best = choice;
+                lines = wh[1];
+            }
+        }
+        return best;
+    }
+
+    // A profile with two native sizes already offers the mode directly, unless
+    // presets hide those sizes. Window tables select their mode via quality.
+    boolean consoleChoice() {
+        return !windowTable() && (modes() == null || !presets.isEmpty());
+    }
+
+    List<String> resolutionEnv(String choice) { return resolutionEnv(choice, -1); }
+
+    List<String> resolutionEnv(String choice, int mode) {
         List<String> env = new ArrayList<>();
-        if (resolution.equals("window")) env.add("DM_WINDOW_SIZE=" + choice);
+        if (unrealResolution()) {
+            String size = windowChoice(choice);
+            if (!"original".equals(size)) env.add("DM_UE_RES_" + size.replace('x', 'X') + "=1");
+        }
+        else if (displayTiers()) {
+            String tier = windowChoice(choice);
+            if (!"original".equals(tier)) env.add("DM_DISPLAY_RES=" + tier.substring(tier.indexOf('x') + 1));
+        }
+        else if (resolution.equals("window")) env.add("DM_WINDOW_SIZE=" + choice);
         else if (resolution.startsWith("window:")) env.add("DM_WINDOW_SIZE=" + sceneChoice(choice));   // a choice its list lacks: the game's own
         else {
             int[] m = scaleRow(choice);
-            if (m != null) { env.add("DM_GRAPHICS_SCALE=" + m[0]); env.add("DM_OPMODE=" + m[1]); }
+            if (m != null) { env.add("DM_GRAPHICS_SCALE=" + m[0]); if (mode < 0) env.add("DM_OPMODE=" + m[1]); }
             int[] g = gateSize(scalePick(choice));
             if (g != null) env.add("DM_GRAPHICS_SIZE=" + g[0] + "x" + g[1]);
         }
+        if (mode >= 0) env.add("DM_OPMODE=" + mode);
         return env;
     }
 
@@ -248,9 +318,21 @@ final class Profile {
         return env;
     }
 
-    /** Environment lines ("<ENV>=1") for options enabled for this profile */
-    List<String> optionsEnv(java.util.function.Predicate<String> isOptionOn) {
-        return buildOptionsEnv(options, isOptionOn);
+    /** A recommendation can apply before the pack has been rebuilt with the required hook. */
+    List<String> optionsEnv(File packDir, java.util.function.Predicate<String> isOptionOn) {
+        List<Option> supported = new ArrayList<>();
+        for (Option opt : options) if (opt.isSupported(packDir)) supported.add(opt);
+        return buildOptionsEnv(supported, isOptionOn);
+    }
+
+    /** hasFixupMarker for a line of the file's header (its first lines, all starting with #): stops at the first other line, so a miss does not read the whole table */
+    static boolean fixupHeader(File packDir, String marker) {
+        File f = packDir == null ? null : new File(packDir, "main.fixups.tsv");
+        if (f == null || !f.isFile()) return false;
+        try (BufferedReader r = Files.newBufferedReader(f.toPath(), StandardCharsets.UTF_8)) {
+            for (String line; (line = r.readLine()) != null && line.startsWith("#"); ) if (line.equals("# " + marker + "\t1")) return true;
+        } catch (IOException e) { /* no answer: not there */ }
+        return false;
     }
 
     /** Whether a pack's main.fixups.tsv has "# <marker> 1" */
@@ -261,10 +343,10 @@ final class Profile {
         String target = "# " + marker.trim();
         try (BufferedReader r = Files.newBufferedReader(f.toPath(), StandardCharsets.UTF_8)) {
             String line;
-            while ((line = r.readLine()) != null) {
+            while ((line = r.readLine()) != null && line.startsWith("#")) {
                 if (line.startsWith(target)) {
                     String[] parts = line.split("\\s+");
-                    if (parts.length >= 3 && "1".equals(parts[2])) return true;
+                    if (parts.length >= 3 && marker.trim().equals(parts[1]) && "1".equals(parts[2])) return true;
                 }
             }
         } catch (IOException e) {
@@ -345,6 +427,8 @@ final class Profile {
      * several sizes give one result), else all of the launcher's (all)
      */
     String[] windowChoices(String[] all) {
+        if (unrealResolution()) return ("original," + resolution.substring(3)).split(",");
+        if (displayTiers()) return new String[]{"original", "2560x1440", "1920x1080", "1280x720"};
         if (windowChoices.isEmpty()) return all;
         List<String> out = new ArrayList<>();
         for (String r : windowChoices.split(",")) { int eq = r.indexOf('='); if (eq > 0) out.add(r.substring(0, eq)); }
@@ -353,6 +437,18 @@ final class Profile {
 
     /** The offered choice a stored Game resolution value gives (a res_choice row that names it as giving the same), else the value itself */
     String windowChoice(String v) {
+        if (unrealResolution()) {
+            // The global 480p preset is 848 pixels wide. Unreal rounds the scene width independently.
+            if (v == null || !v.matches("[0-9]+x[0-9]+")) return "original";
+            String height = v.substring(v.indexOf('x'));
+            for (String size : resolution.substring(3).split(",")) if (size.endsWith(height)) return size;
+            return "original";
+        }
+        if (displayTiers()) {
+            if ("2560x1440".equals(v) || "1920x1080".equals(v)) return v;
+            if ("1280x720".equals(v) || "1600x900".equals(v) || "960x540".equals(v) || "848x480".equals(v)) return "1280x720";
+            return "original";
+        }
         String[] row = windowChoiceRow(v);
         return row == null ? v : row[0];
     }
@@ -926,7 +1022,8 @@ final class Profile {
             p.romfsChecks = c.length > 10 ? c[10] : "";
             if (c.length > 11 && !c[11].isEmpty()) p.gpuTs = c[11];
             p.window = c.length > 12 ? c[12] : "";
-            p.decoupled = c.length > 13 && c[13].equals("1");
+            p.floatStep = c.length > 13 && c[13].equals("step");
+            p.decoupled = p.floatStep || (c.length > 13 && c[13].equals("1"));
             p.frameSkip = c.length > 13 && c[13].equals("skip");
             p.drs = c.length > 14 && c[14].equals("1");
             try { p.fpsLimit = c.length > 15 && !c[15].isEmpty() ? Math.max(0, Integer.parseInt(c[15])) : 0; } catch (NumberFormatException e) { p.fpsLimit = 0; }
@@ -948,10 +1045,32 @@ final class Profile {
             p.mods = c.length > 31 && c[31].equals("1");
             p.variantMods = c.length > 32 ? c[32] : "";
             p.fpsOwn = c.length > 33 && !c[33].isEmpty() ? Integer.parseInt(c[33]) : 0;
+            p.noShaderStep = c.length > 34 && c[34].equals("1");
+            p.touchMouse = c.length > 35 && c[35].equals("1");
+            p.profileMode = c.length > 37 && c[37].equals("1");
+            p.highRate = c.length > 36 && c[36].equals("1");
             out.add(p);
         }
         return Collections.unmodifiableList(out);
     }
+
+    /** The rates above 60 a high_rate game's frame limit list adds (Prefs.paceCaps), fastest first */
+    static final int[] HIGH_CAPS = {120, 90};
+    /** A limited game's frame limit choices: caps (Prefs.PACE_CAPS: 0 = 60, then the lower ones), and for a high_rate game first the HIGH_CAPS that the display's fastest
+     *  mode reaches (maxHz: held to Android's peak refresh setting, Prefs.maxHz; 0 = not known), so a 60 Hz display shows the same list as before and a 120 Hz one 120 and 90 too */
+    static int[] paceCaps(int[] caps, boolean high, float maxHz) {
+        int n = 0; int[] hi = new int[HIGH_CAPS.length];
+        if (high) for (int v : HIGH_CAPS) if (maxHz >= v - 1) hi[n++] = v;
+        int[] out = new int[n + caps.length];
+        System.arraycopy(hi, 0, out, 0, n); System.arraycopy(caps, 0, out, n, caps.length);
+        return out;
+    }
+    /** The frame limit that applies: the saved one (Prefs.paceCap) where the list (paceCaps) offers it, else 0 (60). A saved 120 or 90 on a display with no mode for it
+     *  is 60 at launch, in Game settings and in the in-game panel alike; the saved value stays, so it applies again on a display that has the mode */
+    static int effectiveCap(int saved, int[] offered) { for (int v : offered) if (v == saved) return saved; return 0; }
+    /** A limited game's frame limit as the Recommended settings row shows it (Prefs.recStates; the name Recommend stores, "60" for 0): the limit that applies (effectiveCap),
+     *  as at launch, in Game settings and in the in-game panel, not the saved one */
+    static String paceName(int saved, int[] offered) { int v = effectiveCap(saved, offered); return v <= 0 ? "60" : String.valueOf(v); }
 
     private static List<Profile> all;
 
@@ -979,7 +1098,7 @@ final class Profile {
         if (of(titleId) != null) return null;
         Profile other = otherPrograms(titleId).isEmpty() ? null : otherPrograms(titleId).get(0);
         if (other != null)   // a dump of the game alone, whose other program (a Switch 2 Edition) this APK runs: say what the dump lacks (Pack.playableIdOf)
-            return Words.s("err_dump_has_only_switch_game", "This dump has only the Switch game (%1$s). This app version runs its %2$s (%3$s), program %4$s of the game, which this dump does not hold. Dump the game again with its Nintendo Switch 2 Edition upgrade, so that the dump holds program %4$s too, then add that dump.", titleId, other.name, other.titleId, program(other.titleId));
+            return Words.s("err_dump_has_only_switch_game", "These game files have only the Switch game (%1$s). This app version runs its %2$s (%3$s), program %4$s of the game, which they do not hold. Dump the game again with its Nintendo Switch 2 Edition upgrade, so that program %4$s is there too, then add that.", titleId, other.name, other.titleId, program(other.titleId));
         return notIncluded(titleId, name);
     }
 

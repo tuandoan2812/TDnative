@@ -37,6 +37,9 @@ public final class LayerService extends Service {
     /** A file in the check's work folder that says why the service did not run a check it was asked for: "busy" (a Prepare job or another build holds the packer), "calm" (the battery is low), else "other". The launcher reads it: a refusal is no try ({@link SampleQueue}) */
     static final String REFUSED = "refused.txt";
     static final String EXTRA_MOD_BASE = "mod_base", EXTRA_MOD_OVERLAYS = "mod_overlays", EXTRA_MOD_REPLY = "mod_reply";
+    static final String EXTRA_CODE_MODS = "code_mods", EXTRA_CODE_PACK = "code_pack", EXTRA_CODE_GAME = "code_game";
+    static final String MOD_SHADER_FAILED = "mod_shader_failed";
+    static final String MOD_CODE_DIR = "mod_code_dir";
     static final String MOD_LIBRARY = "mod_library";
 
     static File modCache(Context context, String game) {
@@ -107,7 +110,7 @@ public final class LayerService extends Service {
                 beat.start();
                 if (isMod) {
                     Bundle result = null;
-                    try { result = modShaders(game, intent, procs); }
+                    try { result = prepareMods(game, intent, procs); }
                     finally { replyMod(intent, result); }
                     return;
                 }
@@ -243,6 +246,7 @@ public final class LayerService extends Service {
         int code;
         try {
             code = engine.runWithDecoder(this, game, pack, "dm/gfx/tools/shader_sample.py", new String[] {"--game", game, "--pack", pack.getPath(), "--old", old, "--abi", BuildConfig.NX_DMSH_VK_ABI, "--same-abis", BuildConfig.NX_DMSH_VK_ABI_SAME, "--inputs", prof.shaderInputs,
+                "--scratch", new File(getNoBackupFilesDir(), "shader-sample/" + game).getPath(),
                 "--work", work.getPath(), "--romfs", DumpCheck.versionPath(dump, version, "romfs"), "--main", DumpCheck.versionPath(dump, version, "exefs/main"), "--n", Integer.toString(n), "--first", Integer.toString(first)},
                 new File(work, "sample.log"));
         } finally { sampleEngine = null; }
@@ -261,6 +265,46 @@ public final class LayerService extends Service {
         f.delete();
     }
 
+    private Bundle prepareMods(String game, Intent intent, int procs) throws java.io.IOException {
+        String[] mods = intent.getStringArrayExtra(EXTRA_CODE_MODS);
+        if (mods == null) return modShaders(game, intent, procs);
+        File dump = new File(intent.getStringExtra(EXTRA_CODE_GAME));
+        File pack = new File(intent.getStringExtra(EXTRA_CODE_PACK));
+        File cache = new File(getCacheDir(), "mod-code/" + game);
+        if (!cache.isDirectory() && !cache.mkdirs()) return null;
+        File root = ModsUi.root(this, game).getCanonicalFile();
+        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList(
+                dump.getPath(), pack.getPath(), cache.getPath()));
+        for (String path : mods) {
+            File dir = new File(path).getCanonicalFile();
+            if (!dir.isDirectory() || !dir.getName().equals("code") || !dir.getParentFile().getName().equals(".bn-layers")
+                    || !root.equals(dir.getParentFile().getParentFile().getParentFile())) return null;
+            args.add(dir.getPath());
+        }
+        PackEngine engine = PackEngine.create(this);
+        if (engine.simulated() || mods.length == 0 || PackLock.layerStopAsked()) return null;
+        PackEngine.setenv("DM_GAME", game);
+        PackEngine.setenv("DM_NUP_FD", Nup.picked(dump) ? PickedNup.toolsFd(this, dump, nupFds) : "");
+        PackEngine.setenv("TMPDIR", cache.getPath());
+        int status = engine.runWithDecoder(this, game, pack, "dm/tools/mod_code.py",
+                args.toArray(new String[0]), new File(cache, "build.log"));
+        Log.i(TAG, "mod_code.py: exit " + status);
+        if (status != 0) return null;
+        String[] overlays = intent.getStringArrayExtra(EXTRA_MOD_OVERLAYS);
+        boolean shaders = overlays != null && overlays.length > 0 && intent.getStringExtra(EXTRA_MOD_BASE) != null;
+        Bundle result = null;
+        if (shaders) {
+            try { result = modShaders(game, intent, procs); }
+            catch (java.io.IOException e) { Log.w(TAG, "Mod shader preparation failed", e); }
+        }
+        if (result == null) {
+            result = new Bundle();
+            result.putBoolean(MOD_SHADER_FAILED, shaders);
+        }
+        result.putString(MOD_CODE_DIR, new File(cache, "modules").getPath());
+        return result;
+    }
+
     private Bundle modShaders(String game, Intent intent, int procs) throws java.io.IOException {
         PackEngine engine = PackEngine.create(this);
         String[] overlays = intent.getStringArrayExtra(EXTRA_MOD_OVERLAYS);
@@ -273,7 +317,10 @@ public final class LayerService extends Service {
                 "--game", game, "--base", base, "--out", out.getPath(), "--"));
         for (String path : overlays) {
             File mod = new File(path).getCanonicalFile();
-            if (!root.equals(mod.getParentFile()) || !mod.isDirectory()) return null;
+            if (!mod.isDirectory()) return null;
+            File parent = mod.getParentFile();
+            if (!root.equals(parent) && !(parent.getName().equals(".bn-layers")
+                    && root.equals(parent.getParentFile().getParentFile()))) return null;
             args.add(mod.getPath());
         }
         PackEngine.setenv("DM_GAME", game);

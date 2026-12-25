@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -25,8 +26,9 @@ import java.lang.ref.WeakReference;
  * that screen the same sweep left the game running for the whole cup). A touch on that screen moved the focus there the same way. With this activity both screens'
  * top activities are the game's process, so it stays at adj 0 whichever has the focus, and nothing on the other screen is left to be killed and restarted.
  * It hands the focus back to the game whenever it gets it (its start, a touch), and passes a controller's keys and sticks to the game meanwhile.
- * Opt-in: DM_SECOND_SCREEN=1 (env.txt or the game's lines; Settings > Advanced, Game holds the other screen) opens it, only on a built-in screen next to the game's
+ * Opt-in: DM_SECOND_SCREEN=1 (env.txt or the game's lines; Settings > While playing > Second screen) opens it, only on a built-in screen next to the game's
  * built-in screen (Display.getType() TYPE_INTERNAL for both: the Thor's two panels), never on a monitor on HDMI or USB-C; DM_SECOND_SCREEN=2 takes any other display.
+ * DM_SECOND_SCREEN=3 waits for memory pressure before taking a built-in panel.
  * Unset or 0 leaves the other screen to the system: the handoff between this screen and the other display's home at Home is checked on the AYN Thor only.
  */
 public final class SecondScreenActivity extends Activity {
@@ -37,40 +39,115 @@ public final class SecondScreenActivity extends Activity {
     private static boolean leftNoted;   // the line about a display left to the system: once a run
 
     /** Display.getType() (hidden in Android 13, @UnsupportedAppUsage, read by reflection): Display.TYPE_INTERNAL is 1, a monitor on HDMI or USB-C 2. -1 = not read */
-    private static int type(Display d) {
+    static int type(Display d) {
         try { return (Integer) Display.class.getMethod("getType").invoke(d); } catch (ReflectiveOperationException | RuntimeException e) { return -1; }
     }
 
-    /**
-     * Opens this screen on another display than the game's while the game's screen is started (a game screen created again only takes it over); returns the log
-     * line, or null. mode 1 (DM_SECOND_SCREEN=1): only a built-in display next to the game's built-in one; 2: any other display (DM_SECOND_SCREEN=2)
-     */
-    static String open(GameActivity g, int mode) {
-        game = new WeakReference<>(g); wanted = true;
-        if (shown != null && !shown.isFinishing()) return null;
+    static boolean held() { return wanted; }
+
+    // Only sample while resumed on a two-panel device. Recheck the target at launch in case displays changed.
+    static Watch watch(GameActivity g, Handler ui) {
+        Display panel = target(g, SecondScreenPolicy.AUTO);
+        if (panel == null) {
+            Native.note("second screen: auto, no eligible second built-in display");
+            return null;
+        }
+        Native.note("second screen: auto, watching memory pressure for display " + panel.getDisplayId());
+        Watch watch = new Watch(g, ui);
+        watch.run();
+        return watch;
+    }
+
+    static final class Watch implements Runnable {
+        private final GameActivity owner;
+        private final Handler ui;
+        private final ActivityManager am;
+        private final ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        private final SecondScreenPolicy.Stalls stalls = new SecondScreenPolicy.Stalls();
+        private boolean readPressure = true;   // worker only
+        private boolean stopped;
+
+        Watch(GameActivity owner, Handler ui) {
+            this.owner = owner;
+            this.ui = ui;
+            am = owner.getSystemService(ActivityManager.class);
+        }
+
+        void stop() { stopped = true; ui.removeCallbacks(this); }
+
+        @Override public void run() {
+            Overlay.onMemoryThread(() -> {
+                am.getMemoryInfo(info);
+                long stalled = -1;
+                if (readPressure) {
+                    try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader("/proc/pressure/memory"))) {
+                        stalled = SecondScreenPolicy.stalledMicros(in.readLine());
+                    } catch (java.io.IOException | SecurityException ignored) {
+                        // Some devices deny the pressure file. Android memory warnings and the threshold still work.
+                    }
+                    if (stalled < 0) {
+                        readPressure = false;
+                        Native.note("second screen: memory stall counters unavailable, using Android memory signals");
+                    }
+                }
+                boolean pressure = stalls.update(android.os.SystemClock.elapsedRealtime(), stalled);
+                ui.post(() -> sampled(pressure));
+            });
+        }
+
+        private void sampled(boolean pressure) {
+            if (stopped) return;
+            if (pressure || SecondScreenPolicy.pressure(info.lowMemory, info.availMem, info.threshold))
+                cover((pressure ? "memory stalls" : "low memory") + ", available " + info.availMem + " bytes, threshold " + info.threshold);
+            if (!stopped) ui.postDelayed(this, 200);
+        }
+
+        void cover(String reason) {
+            if (stopped || wanted || owner.isFinishing() || owner.isDestroyed() || !owner.onScreen()) return;
+            Native.note("second screen: auto, " + reason);
+            open(owner, SecondScreenPolicy.AUTO);
+            if (wanted) stop();
+        }
+    }
+
+    private static Intent intent(GameActivity g) {
+        return new Intent(g, SecondScreenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+    }
+
+    private static Display target(GameActivity g, int mode) {
         Display mine = g.getDisplay();
         if (mine == null) return null;
-        Intent i = new Intent(g, SecondScreenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        Intent i = intent(g);
         ActivityManager am = g.getSystemService(ActivityManager.class);
         boolean mineIn = type(mine) == 1; String left = null;
         for (Display d : g.getSystemService(DisplayManager.class).getDisplays()) {
             if (d.getDisplayId() == mine.getDisplayId() || (d.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
-            if (mode < 2 && !(mineIn && type(d) == 1)) {   // a monitor, or the phone's own screen while the game is on a monitor: the user's to choose
+            if (!SecondScreenPolicy.eligible(mode, mineIn, type(d) == 1)) {   // a monitor, or the phone's own screen while the game is on a monitor: the user's to choose
                 if (left == null) left = "second screen: display " + d.getDisplayId() + " (" + d.getName() + ", type " + type(d) + ") next to the game's display " + mine.getDisplayId()
                         + " (type " + type(mine) + ") is not a two-screen phone's own panel: left to the system (DM_SECOND_SCREEN=2 takes it too)";
                 continue;
             }
             if (!am.isActivityStartAllowedOnDisplay(g, d.getDisplayId(), i)) continue;   // casting and screen-recording displays: not trusted, refused here
-            try {
-                g.startActivity(i, ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId()).toBundle());
-            } catch (RuntimeException e) {
-                return "[RED] second screen: display " + d.getDisplayId() + " (" + d.getName() + ") refused the game's screen: " + e;
-            }
-            return "second screen: display " + d.getDisplayId() + " (" + d.getName() + ") shows the game's own black screen, so its launcher home cannot be killed, "
-                    + "restarted and take the focus from the game (DM_SECOND_SCREEN=" + mode + "; unset or 0 leaves it to the system)";
+            return d;
         }
-        if (left == null || leftNoted) return null;
-        leftNoted = true; return left;
+        if (left != null && !leftNoted) { leftNoted = true; Native.note(left); }
+        return null;
+    }
+
+    static void open(GameActivity g, int mode) {
+        game = new WeakReference<>(g);
+        if (wanted) return;   // includes the interval before onCreate
+        Display d = target(g, mode);
+        if (d == null) return;
+        wanted = true;
+        try {
+            g.startActivity(intent(g), ActivityOptions.makeBasic().setLaunchDisplayId(d.getDisplayId()).toBundle());
+        } catch (RuntimeException e) {
+            wanted = false;
+            Native.note("[RED] second screen: display " + d.getDisplayId() + " (" + d.getName() + ") refused the game's screen: " + e);
+            return;
+        }
+        Native.note("second screen: display " + d.getDisplayId() + " (" + d.getName() + ") shows the game's own black screen (DM_SECOND_SCREEN=" + mode + ")");
     }
 
     /** The game ends (Stop) or goes to the background: this screen goes, and the other display's home comes back. A launch not yet created is dropped too (wanted) */
@@ -135,7 +212,10 @@ public final class SecondScreenActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        if (shown == this) shown = null;
+        if (shown == this) {
+            shown = null;
+            if (!isChangingConfigurations()) wanted = false;
+        }
         super.onDestroy();
     }
 }

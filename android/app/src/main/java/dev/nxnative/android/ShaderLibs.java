@@ -1,5 +1,6 @@
 package dev.nxnative.android;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -111,16 +112,9 @@ final class ShaderLibs {
         return best != null ? best : bestOlder;
     }
 
-    /**
-     * Whether a delta update (the profile's manifest knows the pack's older library: delta shaders to translate, -1 when it does not) starts by itself in the background.
-     * When nothing plays meanwhile (playsMeanwhile false) the shaders are required and a known delta starts as before. When the game plays meanwhile only a small one
-     * starts by itself (at most a quarter of the set: it never blocks Play and the player can pause it); a larger one is an offer on the game's page, as the update with
-     * no manifest is
-     */
-    static boolean autoDelta(int delta, int total, boolean playsMeanwhile) {
-        if (delta < 0) return false;
-        if (!playsMeanwhile) return true;
-        return (long) delta * 4 <= Math.max(0, total);
+    /** A playable library leaves the update decision to the player, even for a small delta. */
+    static boolean autoDelta(int delta, boolean playsMeanwhile) {
+        return delta >= 0 && !playsMeanwhile;
     }
 
     /**
@@ -135,6 +129,16 @@ final class ShaderLibs {
             if (p == null || p.shaderTotal != 0) return false;
         }
         return gameEnv == null || !java.util.regex.Pattern.compile("(^|[\\s;,])DM_VK_LAYER\\s*=\\s*0\\s*($|[\\s;,])").matcher(gameEnv).find();
+    }
+
+    /**
+     * Whether Prepare has no shaders step for the game (Profile.noShaderStep, build.gradle noShaderStepOf): its profile says it has no NVN shaders, its shader map has no
+     * rows and it names no shader_groups, so there is nothing to split or translate and the pack has no shader library (pack_android.py packs such a game without one).
+     * The launcher then offers no shader build (Prepare's "Also build all shaders now", Build all, Prepare shaders, the update card) and every job of it is code only (Job)
+     */
+    static boolean noShaderStep(String titleId) {
+        Profile p = titleId == null ? null : Profile.of(titleId);
+        return p != null && p.noShaderStep;
     }
 
     /**
@@ -264,7 +268,7 @@ final class ShaderLibs {
 
     /** The warning for a game played on such a library */
     static final String LEGACY_WARNING = "This game's shaders were made before versioned shader updates, so this app version cannot update them in part. "
-            + "You can keep playing on them, but updating the shaders once more is suggested (the game page \u203a Storage \u203a Prepare again): after that, shader fixes arrive as small incremental updates.";
+            + "You can keep playing on them, but updating the shaders once more is suggested (Files and setup \u203a Update): after that, shader fixes arrive as small incremental updates.";
 
     /** {@link #LEGACY_WARNING} for a game the phone can prepare (dump), else the way a game file the phone cannot prepare gets new ones: a library built on a computer */
     static String legacyWarning(boolean dump) {
@@ -635,7 +639,7 @@ final class ShaderLibs {
      */
     static String updatingText(Locale l, long done, long total, String eta, boolean paused) {
         String count = total > 0 ? String.format(l, " %,d / %,d", Math.min(done, total), total) : "";
-        return (paused ? Words.s("home_ready_shader_update_paused", "Ready · shader update paused") : Words.s("home_ready_updating_shaders", "Ready · updating shaders")) + count + (!paused && eta != null && !eta.isEmpty() ? " · " + eta : "");
+        return (paused ? Words.s("home_ready_shader_update_paused", "Update paused") : Words.s("home_ready_updating_shaders", "Updating shaders")) + count + (!paused && eta != null && !eta.isEmpty() ? " · " + eta : "");
     }
 
     static String minutesText(int n) {
@@ -648,8 +652,14 @@ final class ShaderLibs {
      * (Donkey Kong Bananza 74 s, ONDEVICE.md "Phone test status") and the shaders step as {@link #minutes}. DKB (22,852 shaders) 24-45, Mario Kart World (11,604) 16-30
      */
     static String jobMinutesText(int n) {
+        int[] m = jobMinutes(n);
+        return String.format(Locale.ROOT, "about %d-%d minutes", m[0], m[1]);
+    }
+
+    /** The same as two numbers (the update and setup dialogs) */
+    static int[] jobMinutes(int n) {
         int[] m = minutes(n);
-        return String.format(Locale.ROOT, "about %d-%d minutes", m[0] + 2, m[1] + 5);
+        return new int[] {m[0] + 2, m[1] + 5};
     }
 
     /** The profile's selected shader set: its file in dm/games/&lt;title ID&gt;/ (rows "key&lt;TAB&gt;stage"; android/SHADERS.md "Selected shaders") */
@@ -682,6 +692,27 @@ final class ShaderLibs {
     /** The profile's keys that a dump of one of its registered builds may lack: column 1 of dm/games/&lt;title ID&gt;/shader_optional.tsv (scripts/pack_android.py optional_keys) */
     static final String OPTIONAL = "shader_optional.tsv";
 
+    /** Compare the ordered rows as shader_split.py tables_data does. Older profiles use different comment text.
+     * Keep just the current rows in memory: two 100 MiB maps as lists of strings exhausted the packer's 512 MiB heap. */
+    static boolean sameMap(File want, File have) throws IOException {
+        try (BufferedReader a = Files.newBufferedReader(want.toPath(), StandardCharsets.UTF_8);
+             BufferedReader b = Files.newBufferedReader(have.toPath(), StandardCharsets.UTF_8)) {
+            while (true) {
+                String left = nextMapRow(a), right = nextMapRow(b);
+                if (left == null) return right == null;
+                if (!left.equals(right)) return false;
+            }
+        }
+    }
+
+    private static String nextMapRow(BufferedReader reader) throws IOException {
+        String line;
+        do {
+            line = reader.readLine();
+        } while (line != null && line.startsWith("#"));
+        return line;
+    }
+
     /** The keys of a shader_map.tsv (column 4 of its package rows, as pack_android.py map_keys reads them) */
     static Set<String> mapKeys(File map) throws IOException {
         Set<String> keys = new HashSet<>();
@@ -692,16 +723,18 @@ final class ShaderLibs {
         return keys;
     }
 
-    /** A table's rows without its comment lines ("#"): the header prose is the tool's wording at the time, not the dump's (shader_split.py's changed to "no PC shader
-     *  pairing supplied", and the profiles split before still carry the older line), so two maps of the same shaders differ only there */
-    static List<String> tableRows(File f) throws IOException {
-        List<String> out = new ArrayList<>();
-        for (String l : Files.readAllLines(f.toPath(), StandardCharsets.UTF_8)) if (!l.startsWith("#")) out.add(l);
-        return out;
+    /** A split with no profile map to compare against still needs a package record and a shader key. Stop at the first one. */
+    static boolean hasShaderEntry(File map) throws IOException {
+        if (!map.isFile()) return false;
+        try (java.io.BufferedReader in = Files.newBufferedReader(map.toPath(), StandardCharsets.UTF_8)) {
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.startsWith("#")) continue;
+                String[] c = line.split("\t", 6);
+                if (c.length > 4 && c[0].endsWith(".bin") && c[1].matches("[0-9]+") && c[3].matches("[0-9a-f]{16}")) return true;
+            }
+        }
+        return false;
     }
-
-    /** Whether a split's shader_map.tsv lists the shaders of the profile's: the same rows in the same order, comment lines left out ({@link #tableRows}) */
-    static boolean sameMap(File profileMap, File splitMap) throws IOException { return tableRows(profileMap).equals(tableRows(splitMap)); }
 
     /**
      * The keys of the profile's shader_map.tsv that a split's map (splitMap) lacks, sorted, when the split is the profile's but for keys its {@link #OPTIONAL} names

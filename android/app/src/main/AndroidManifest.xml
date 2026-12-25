@@ -23,7 +23,6 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@android:style/Theme.DeviceDefault"
-        android:extractNativeLibs="false"
         android:allowNativeHeapPointerTagging="false"
         android:largeHeap="true"
         android:appCategory="game"
@@ -41,7 +40,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.bananative.android/.Launch); draws nothing of its own -->
+        <!-- Emulator frontends (FRONTENDS.md): reached only by the exported alias <application ID>.Launch (dev.bananative.app/.Launch); draws nothing of its own -->
         <activity
             android:name=".FrontendLaunch"
             android:exported="false"

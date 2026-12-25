@@ -294,6 +294,13 @@ The yield back-off (`DM_YIELD_BACKOFF`) and the rewriter's spin waits (`patch_ns
 - **Found on:** [Hades](../../dm/games/0100535012974000/README.md), with [Network requests stay on hold before they settle](services.md#network-requests-stay-on-hold-before-they-settle). Neither change alone was enough: in 60 s of its smoke route the process used 117 s of CPU on `main`, 119 s with only the nifm change (627 million submits, a pass now ended at the second query) and 122 s with only this one (1.38 billion queries, the 50 ms hold still timed out). With both it used 62 s, as with the poll thread's yields turned into sleeps: 216,000 yields, most of them back-off sleeps.
 - **Check:** a temporary per-thread count of the yields only this rule keeps in a run, and of the back-off sleeps those runs then took, on boots and play of other games: Tears of the Kingdom's main thread and ModuleSystem workers about 0.1% of their yields (761 of 926,116 on the main thread in 120 s) and no back-off sleep; Breath of the Wild outdoors at most 7 per thread in 150 s, no back-off sleep; Three Houses up to 95 per thread, Donkey Kong Country: Tropical Freeze about 1,000 on the main thread, neither with a back-off sleep from them; Kirby at most 1; Celeste, BALL x PIT, Bayonetta and Ghost Trick none. Their frame rates matched `main` in runs that kept the window's focus (a run whose window loses focus to another app drops to about 30 fps, on `main` as well).
 
+### Exact 20 µs barrier sleeps and multi-site yield rings
+
+- **Symptom:** Workers keep yielding at a barrier without parking or backing off.
+- **Cause:** The precise sleep loop returns within 20 µs of the deadline, so an exact 20 µs request returned immediately. Repeated sites could evict other signatures from the two-entry yield history.
+- **Fix:** Park directly for short sleeps. Keep four distinct recent yield signatures and include short barrier sleeps in the run. Zero-timeout waits still use only two signatures so a changing wait target counts as progress.
+- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) and [Ocarina of Time](../../dm/games/0400486024DEC000/README.md) in [nxnative #4351](https://github.com/seedds/nxnative/pull/4351).
+
 ## Events and notifications
 
 ### Service-event producers follow the binding lifetime

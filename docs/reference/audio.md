@@ -4,6 +4,13 @@ The audio renderer (`dm/host/hle_audren.c`), AudioOut, audio devices and codecs.
 
 ## Audio renderer
 
+### A short guest AudioOut tail delays the next refill
+
+- **Symptom:** Two 320-frame buffers starve a 240-frame device callback when the producer needs one callback to refill a descriptor.
+- **Cause:** Waiting until the second callback to release the first descriptor leaves only 160 frames before the next request.
+- **Fix:** At the end of a direct device callback, copy up to 10 ms of the remaining guest PCM before returning its descriptor. Drain that copy first and advance the playback count only after its last sample. Flush discards any remaining copy. OutputStream, AudioRenderer, the feeder ring and the silent sink keep their release timing.
+- **Found on:** [Taiko no Tatsujin: Rhythm Festival](https://github.com/seedds/nxnative/commit/8db1a3f01).
+
 ### Running the SDK's own renderer on the CPU
 
 Check whether the SDK carries the renderer: list the `sdk` module's exports for `nn::audio::server::` and `nn::audio::dsp::CommandListProcessor`. If they are there ([Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md), SDK 16), do not write a mixer:
@@ -382,6 +389,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 ## Timing and catch-up
 
+### Audio consumption during graphics preparation on Android
+
+- **Symptom:** AAudio reports almost a full preparation window of underruns at startup. Queued audio plays before the guest resumes.
+- **Cause:** Graphics preparation blocks guest clock reads. The producer stops advancing while the device and feeder continue to drain the queue on wall time.
+- **Fix:** Publish the active clock wait reasons atomically. During graphics holds (3 and 4), keep the device heartbeat running and return silence without advancing the queue, ring or resampler. Pause the feeder and silent sink too. The watchdog reports held callbacks separately from active playback underruns. With `DM_AUDIO_CONTINUITY=1`, the device callback also checks resampled PCM before muting. It compares steps within each channel at callback boundaries and inside each buffer. Holds and underruns break the comparison. The callback keeps at most 4,096 samples for exact repeat detection and publishes aggregate counts through the existing watchdog snapshot. Lifecycle pauses retain their own handling.
+- **Check:** `t_audio_feed.c` checks the queue across a hold and release. `test_cnt_fast.py` covers overlapping clock holds.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game).
+
 ### At least one rendered frame between two updates
 
 - **Symptom:** the light limiter crashed on a null state pointer (`ApplyLightLimiterEffect`, `sdk+0x228494` / `sdk+0x228614`).
@@ -440,3 +455,17 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Cause:** Admission counted only pending buffers, and polling outputs started a release worker without an event.
 - **Fix:** Count accepted buffers until reclaim and start a worker only when a guest provides an event.
 - **Found on:** Upstream nxnative. [`cb08cd2dd`](https://github.com/seedds/nxnative/commit/cb08cd2dd) [`cf43fe450`](https://github.com/seedds/nxnative/commit/cf43fe450)
+
+### OutputStream startup event
+
+- **Symptom:** An empty stream waits indefinitely for permission to write its first block.
+- **Cause:** Only completion of a queued block signaled the event.
+- **Fix:** On transition to started, reclaim released blocks and signal the bound event outside the lock if the queue has room.
+- **Found on:** [Upstream regression](https://github.com/seedds/nxnative/commit/551a60fd7).
+
+### Short AAudio callbacks drain a normal mixer period
+
+- **Symptom:** Audio repeatedly falls silent even with a small reported burst.
+- **Cause:** A normal latency mixer can request several bursts back to back before the producer runs.
+- **Fix:** Buffer one mixer period plus the usual margin for short bursts on normal latency streams. Keep renderer output direct by default.
+- **Found on:** Dragon Ball Sparking! ZERO upstream. Reproduced with 384-frame callbacks in `t_audio_feed`.

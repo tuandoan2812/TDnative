@@ -1,5 +1,5 @@
 // The launcher's input, motion, rumble and lifecycle calls (input_android.h) into the host: gamepads → dm_pad_set_player, the on-screen controls and phone shakes → dm_input_set
-// (the touch gamepad's path, as on iOS), touchscreen fingers → dm_touch_set, the phone's sensors → dm_motion_set_switch, game vibration → the launcher's rumble callback
+// (the touch gamepad's path, as on iOS), touchscreen fingers → dm_touch_set (or dm_mouse_set with DM_TOUCH_MOUSE=1 or the launcher's Touch input Mouse, nxhost_touch_mouse), the phone's sensors → dm_motion_set_switch, game vibration → the launcher's rumble callback
 #include "../hle.h"
 #include "../front.h"
 #include "../hle_haptics.h"
@@ -71,7 +71,7 @@ static void publish_touch_pad(void) {   // under g_mu
 static void publish_fingers(void) {   // under g_mu
     _Static_assert(sizeof(nxin_finger) == sizeof(dm_touch), "finger layout");
     dm_touch t[16]; int n = nxin_touch_fingers(&g_touch, (nxin_finger *)t, 16);
-    dm_touch_set(t, n);
+    if (g_touch.mouse) dm_mouse_set(t, n); else dm_touch_set(t, n);   // the touch screen as a mouse (DM_TOUCH_MOUSE=1): the emulated mouse's fingers
 }
 static nxin_map g_map; static int g_map_on = -1;   // DM_PAD_MAP (the launcher's Button mapping), read once
 static const nxin_map *pad_map(void) {   // under g_mu
@@ -249,9 +249,14 @@ bool nxhost_input_axes(int device, const int *axes, const float *values, int n) 
 bool nxhost_input_axis(int device, int axis, float value) { return nxhost_input_axes(device, &axis, &value, 1); }
 void nxhost_input_deadzone(float dz) { pthread_mutex_lock(&g_mu); g_dz = dz < 0 ? 0 : dz > 0.9f ? 0.9f : dz; pthread_mutex_unlock(&g_mu); }
 
+static void touch_release_all(void);
 void nxhost_input_touch(int action, int id, float x, float y) {
     pthread_mutex_lock(&g_mu); touch_once();
     if (g_held) { pthread_mutex_unlock(&g_mu); return; }
+    // DM_TOUCH_MOUSE=1, once the game has set up its pointer (dm_mouse_active, hle_hid.c): the fingers held so far are let go where they went, then every touch drives the mouse
+    int mouse = dm_mouse_active();
+    if (mouse != g_touch.mouse) { touch_release_all(); g_touch.mouse = mouse; LOG("input: the touch screen %s", mouse ? "drives the emulated mouse (the on-screen controls are not hit)" : "is the touch screen again"); }
+    if (action == AM_CANCEL && g_touch.mouse) dm_mouse_cancel();   // a cancelled touch is not a lift: the mouse ends it with no click, so the empty finger set below clicks nothing
     int r = nxin_touch_event(&g_touch, action, id, x, y);
     if (r & 1) publish_touch_pad();
     if (r & 2) publish_fingers();
@@ -272,6 +277,15 @@ void nxhost_touch_controls_enable(bool on) {
     if (g_touch.enabled != on) { touch_release_all(); g_touch.enabled = on; }
     pthread_mutex_unlock(&g_mu);
 }
+// The launcher's Touch input (Mouse or not): fingers held on the mouse are let go to it first, while it still answers; the next touch then goes where dm_mouse_active says
+void nxhost_touch_mouse(bool on) {
+    pthread_mutex_lock(&g_mu); touch_once();
+    if (g_touch.mouse && !on) touch_release_all();
+    pthread_mutex_unlock(&g_mu);
+    dm_mouse_mode(on);
+}
+// The launcher's Mouse settings (Mouse position, Drag and drop action, Drag and drop window): straight to the emulated mouse
+void nxhost_touch_mouse_config(int keep, int hold, int window_ms) { dm_mouse_config(keep, hold, window_ms); }
 int nxhost_touch_controls_set(const nxhost_touch_control *c, int n) {
     pthread_mutex_lock(&g_mu); touch_once();
     int kept = 0, r = nxin_touch_set_layout(&g_touch, c, n, &kept);
@@ -574,8 +588,8 @@ static pthread_mutex_t g_lc_mu = PTHREAD_MUTEX_INITIALIZER;
 // The app is suspended while it is in the background (onStop) or paused (the user's Pause, or the screen coming back with pause-on-return on: events 4 / 5): the guest clock
 // frozen, the graphics drained and gated, the guest threads stopped (dm_guest_suspend), audio suspended, and the game told Background (focus 3, after OutOfFocus 2 as the
 // system does). Coming out of it (neither left) the game is OutOfFocus (2), and InFocus (1) only once the activity is resumed as well
-static int g_bg, g_intr, g_pause, g_susp, g_resumed;
-static void audio_apply(void) { dm_audio_suspend(g_susp || g_intr); }
+static int g_bg, g_intr, g_pause, g_susp, g_resumed, g_exiting;
+static void audio_apply(void) { dm_audio_suspend(g_susp || g_intr || g_exiting); }
 // CPU time of every thread of the process since the last call, from /proc/self/task/<tid>/stat (utime + stime): the busiest named, for the pause / resume lines
 #define CPU_TIDS 512
 static struct { int tid; uint64_t ticks; } g_cpu[CPU_TIDS]; static int g_ncpu; static uint64_t g_cpu_at;
@@ -608,7 +622,7 @@ static void cpu_line(const char *what) {
     memcpy(g_cpu, cur, (size_t)n * sizeof cur[0]); g_ncpu = n; g_cpu_at = now;
 }
 static void suspend_apply(const char *why) {
-    int want = g_bg || g_pause;
+    int want = (g_bg || g_pause) && !g_exiting;
     if (want == g_susp) return;
     g_susp = want;
     if (want) {
@@ -649,6 +663,20 @@ void nxhost_lifecycle(int ev) {
     }
     pthread_mutex_unlock(&g_lc_mu);
 }
+// Called off the UI thread. A stopped or paused guest still needs its threads,
+// clock and graphics while it handles Exit. Keep audio silent until process death.
+int nxhost_request_exit(int timeout_ms) {
+    if (!dm_oe_request_exit()) return 0;
+    pthread_mutex_lock(&g_lc_mu);
+    g_exiting = 1;
+    input_release();
+    suspend_apply("exit request");
+    audio_apply();
+    pthread_mutex_unlock(&g_lc_mu);
+    LOG("oe: Stop queued message 4, waiting for the exit handling section");
+    return dm_oe_wait_exit(timeout_ms) ? 1 : 2;
+}
+
 int nxhost_paused(void) {
     pthread_mutex_lock(&g_lc_mu); int p = g_pause; pthread_mutex_unlock(&g_lc_mu);
     return p;
@@ -666,11 +694,11 @@ void nxhost_codecs_log(void) {
 }
 
 // ---- Frame rate cap ----
-void dm_fps_target_set(int t, const char *src); int dm_fps_target(void); int dm_fps_lock_rates(void); int dm_fps_lock_pending(void); int nvn_game_fps(void); int nxhost_fps_limit_get(void);
+void dm_fps_target_set(int t, const char *src); int dm_fps_target(void); int dm_fps_lock_rates(void); int dm_fps_lock_pending(void); int nvn_game_fps(void); int nxhost_fps_limit_get(void); int dm_fps_hold60_ok(void);
 void nxhost_fps_cap_set(int fps) { dm_fps_target_set(fps, "the launcher's in-game panel"); }
 int nxhost_fps_cap_status(char *buf, int n) {
     int loaded = dm_main_build()[0] != 0 && !dm_fps_lock_pending(), cap = dm_fps_target(), rates = loaded ? dm_fps_lock_rates() : 0;   // the limiters are looked for once, so only after main (and any fps_half_draw NRO) is loaded
     // the fourth: the rate the frame limit holds (hle_fpslock.c nxhost_fps_limit_get; a frame-step game holds 60, 30 or 20 only, so 45 and 40 run at 30), 0 = none
-    if (buf && n > 0) snprintf(buf, (size_t)n, "%d %d %d %d", cap, rates, loaded ? nvn_game_fps() : 0, loaded ? nxhost_fps_limit_get() : 0);
+    if (buf && n > 0) snprintf(buf, (size_t)n, "%d %d %d %d %d", cap, rates, loaded ? nvn_game_fps() : 0, loaded ? nxhost_fps_limit_get() : 0, loaded && dm_fps_hold60_ok());   // the fifth: Hold 60 fps works through the game's frame-rate controller
     return cap;
 }

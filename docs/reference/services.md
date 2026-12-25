@@ -187,8 +187,15 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** `game called nn::diag abort: Result 0x7802` (`MountNameAlreadyExists`) when a game mounts a RAM disk under a name it has just unmounted.
 - **Cause:** the host's mount table is permanent and `nn::fs::Unmount` did nothing. `nn::fs::MountRamDisk` has no host version, so it runs in `sdk` and registers in the SDK's own table, and the no-op left that entry there while the game freed the disk's buffer.
 - **Fix:** `h_fs_Unmount` leaves a host mount alone and sends any other name to the SDK: its `IsMounted`, then its `Unmount` if it holds the name (the SDK's `Unmount` aborts on a name it does not hold). `guest_sym` gives the module's own definitions, not the host's take-overs. A name in neither table stays a no-op. `t_fs.c` covers each case.
-- **Note:** this makes such a mount releasable, not usable. The host's file calls and `IsMounted` answer from the host's table only, so a file path on a RAM disk is "path not found". A game that needs the files back would need those calls routed to the SDK as well; none is known.
+- **Note:** the file calls on such a mount now reach the SDK too: [File calls on a mount in the SDK's own table](#file-calls-on-a-mount-in-the-sdks-own-table).
 - **Found on:** [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md) ([GitHub issue #1012](https://github.com/seedds/nxnative/issues/1012)).
+
+### File calls on a mount in the SDK's own table
+
+- **Symptom:** the game reports `game called nn::diag abort: Result 0x202` after `DM_FS=1` logs missing files on a mount absent from the host table.
+- **Cause:** `nn::fs::MountRamDisk` runs in the SDK. It registers the disk in [the SDK's own mount table](#a-mount-in-the-sdks-own-table-stays-until-the-sdk-releases-it). Host file operations consulted only the host table.
+- **Fix:** `sdk_path_call` in `hle_fs.c` checks the host first. When only the SDK owns a mount, the host calls the SDK definition through `guest_sym` after releasing the host lock. It tracks up to 256 SDK file and directory handles and routes operations back to their owner until close. If the table fills, it closes the new handle and fails the open. The existing cross-mount rename check runs before dispatch. The regression tests in `t_fs.c` cover both tables.
+- **Found on:** [Nintendo Switch Sports Resort](../../dm/games/04008E001F098000/README.md#found-on-this-game).
 
 ### File handles with low bits set, and backslash paths
 
@@ -473,6 +480,27 @@ Most service calls can be found before they crash, before the first boot or the 
 
 ## Input
 
+### Player 1 settings wait for device enumeration
+
+- **Symptom:** Opening the picker can stall the launcher and its controller list can disagree with startup order.
+- **Cause:** Settings queried Android devices on the UI thread in device ID order. The game ranks them by capability and preference.
+- **Fix:** Query connected devices on a worker and share the startup comparator. Discard pending picker results on pause and ignore superseded label requests.
+- **Found on:** Android settings review following the [Peanuts controller change](https://github.com/igawa6/peanuts-native/commit/1c2588bd1725233dec21ab756310d24711451d5b).
+
+### A Switch 2 mouse driven by the touch screen (Android)
+
+- **Symptom:** a game that reads the Switch 2 mouse (the Joy-Con 2 mouse, `nn::hid` Nmouse) and draws its own pointer cannot be pointed at or clicked by touch when docked: touches reach a game only in handheld mode, and the Nmouse calls answer that no mouse is connected.
+- **Cause:** the host has no mouse device: the Nmouse calls were stubs that report no handle ([The Joy-Con mouse pointer](#the-joy-con-mouse-pointer)).
+- **Fix:** for a profile with `touch_mouse nmouse`, the Android launcher's Touch input setting (Game settings › Controls and the in-game panel) offers Mouse beside Virtual gamepad and Off; `DM_TOUCH_MOUSE=1` forces it. In Mouse mode every touch in the picture drives one emulated standard mouse (`hle_hid.c`, `hle_nmouse.h`): touch to point (the pointer jumps to the finger, with hover), a quick tap is a left click held for the double-tap window, tap then touch again and hold (or move) drags with the left button, a double tap is two clicks, a two-finger tap is a right click. Three Mouse settings of the game (Game settings and the in-game panel, shown while Touch input is Mouse; live, `nxhost_touch_mouse_config` → `dm_mouse_config`): Mouse position, Snap to touch (default) or Keep last position (the pointer stays at a touch down and moves by the finger's movement past the slop, clamped to the range; clicks go to the pointer); Drag and drop action, Double tap then drag (default) or Tap and hold (a still finger for the window presses the left button until the lift, lifting sooner clicks at once); Drag and drop window, 100 to 500 ms by 50, 150 ms by default (it was a fixed 250 ms before). Leaving Mouse mode releases a held button on the next read before the device goes away. Without the key or the switch the Nmouse answers are unchanged. Unit test: `t_hid`.
+- **Found on:** [Mewgenics](../../dm/games/04009B802881A000/README.md) (`04009B802881A000`) on the AYN Thor: pointing with hover, clicks, carrying a cat into the house, right click on a cat.
+
+### A touch screen of another size than 1280x720
+
+- **Symptom:** in handheld mode a game's touches land short of the finger, towards the top left (Mewgenics: at 2/3 of the finger's position).
+- **Cause:** the host reported touches on Switch 1's 1280x720 panel, and a Switch 2 game's own touch code may divide by its panel's 1920x1080 (Mewgenics' SDL: `main+0xc43f0c` / `+0xc43f10`).
+- **Fix:** a profile names the panel size with `touch_panel <width>x<height>`; game.py emits `DM_GAME_TOUCH_PANEL_W/H` and `hle_touch.c` scales and clamps the touch states and gesture points to it. Without the key every profile keeps 1280x720. The gesture thresholds (slop, swipe speed) stay in 1280x720 pixels. Unit tests: `t_touch`, `t_touch_panel`.
+- **Found on:** [Mewgenics](../../dm/games/04009B802881A000/README.md) (`04009B802881A000`) on the AYN Thor, handheld mode: a tap on a menu item lands under the finger.
+
 ### Controller disconnect between style and player lookup
 
 - **Symptom:** clang reports a negative shift in `fill` or `vib_targets` (`hle_hid.c`).
@@ -635,6 +663,13 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** controllers on players the game does not read (`dm_pad_usable`: their npad is not supported) take the free players it reads in the order they press a button, as a Switch's controller applet hands out the players. `pad_slots.h` keeps each controller's last press (`pad_slot_press`), and `pad_slot_fill` moves one controller to the lowest free player the game reads, with its name: the one given, or the one that pressed last (the lowest slot when none pressed). The Android front end (`input_android.c`) moves a controller on its own press, which then reaches the game on its new player. `hle_hid.c` calls the front end back (`dm_pad_usable_callback`) when the supported npads change, and when the controller applet opens on a front end without a join screen, before the applet counts; then the controllers that pressed last move first. A disconnect moves no one: the freed player stays kept for its controller until another one presses, with one exception: when a device with the same name connected less than 3 s before and sits on a higher player, it is the same controller listed again, and it takes the freed player at once (`pad_slot_back`; Android's descriptor does not tell them apart, since a controller without a unique id gets a new descriptor while the old device is listed). In a one-player game nothing moves (every controller already feeds player 1). The launcher looks at the players once a second (`GameActivity.padPlayers`) and makes the rumble routes again when one moved (`Rumble.reroute`). The Mac and iOS front ends do not register the callback or record presses yet.
 - **Resolved** on Android by [The controller applet as a join screen](#the-controller-applet-as-a-join-screen): there the applet itself assigns the players, as on a console.
 - **Found on:** [Orbitals](../../dm/games/040032B023CA4000/README.md) on an AYN Thor (the built-in Odin Controller and an Xbox Wireless Controller over Bluetooth); the controller listed again also on [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) (device 18 on player 2, device 19 on player 3: Wonder reads players 1 to 4, and asked for three players).
+
+### Confirm and back reversed in the Android side menu
+
+- **Symptom:** A and B work in the game but trade places in the in-game menu.
+- **Cause:** The launcher chose one pair of keys at startup. It missed the controller's label layout and device mapping when resolving the game's A and B.
+- **Fix:** The drawer and its confirmation dialogs use the key event's device. GameActivity resolves the layout with OdinPad and the A/B swap setting, then applies the device map if present or the game's mapping otherwise.
+- **Found on:** [Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md) on an AYN Thor with the built-in controller reporting face buttons by label.
 
 ### A controller a remapper lists again under its own name
 
@@ -1666,6 +1701,13 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** `CreateIndividualDisplays`, `DestroyIndividualDisplays` and `GetNativeWindowHandle` answer that there is no guest (`hle_misc.c`; upstream seedds/nxnative 03d92a9f).
 - **Found on:** [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md).
 
+### TensorRT and GameChat camera queries during startup
+
+- **Symptom:** null reads in `IsTensorRtSupported` at `sdk+0x51692c` and `AttachToLocalCameraImageProcessingModeChangedEvent` at `sdk+0x632a88`.
+- **Cause:** SDK calls dereference proxies that the host's application and offline chat initialization never open.
+- **Fix:** report TensorRT unavailable, bind the camera event and answer the camera and audio queries consistently with offline chat.
+- **Found on:** [Jamboree TV](../../dm/games/0400965017338001/README.md#found-on-this-game).
+
 ### GameChat at boot
 
 - **Symptom:** `[RED] sf: the game connects to service chat:u itself, which the host does not serve`, then `game called nn::diag abort: Result 0xe15` under `nn::chat::Initialize`; with `Initialize` taken over, a null read or an abort in another `nn::chat` call (`sdk+0x6bc148`, `sdk+0x6bf2c8`).
@@ -1759,6 +1801,20 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Fix:** Use the same tier for both Switch 2 queries and allow `DM_DISPLAY_RES` to select the docked limit. A title’s `render_cfg` remains authoritative and Switch 1 enumeration remains 1080p.
 - **Found on:** Android host and tool checks.
 
+### Android display selection
+
+- **Symptom:** A built-in display can show a downscaled docked picture, and moving the game to another display leaves the original screen size in effect.
+- **Cause:** The launcher passed the panel size once. The console mode followed the profile even when the game chose its own image size by operation mode.
+- **Fix:** Auto uses the display hosting the game. The launcher selects Handheld on a built-in panel and Docked on an external screen. It chooses the largest supported standard size that fits the 16:9 area. Explicit resolution settings, mode-specific scale rows, required profile modes and specialized render settings keep precedence. The host updates the VI tier before signalling a mode or resolution change. A window patched at load keeps its size until restart. A game's own dynamic resolution controller still governs its scene.
+- **Found on:** [Super Mario Bros. Wonder – Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md#display-selection).
+
+### The automatic docked tier rendered for a 4K screen on a 1080p phone (Android)
+
+- **Symptom:** A docked Switch 2 game that sizes its render target from the display renders far more pixels than the phone shows and runs GPU-bound: Star Fox's opening at 9–21 FPS on an AYN Thor, 40–105 ms of GPU time a frame, rendering 1536x864 and upscaling to 3072x1728 for a 1080p panel.
+- **Cause:** `DM_DISPLAY_RES=auto` always answered the 2160p tier (`hle_vi.c` `vi_max_tier`), the size of a 4K TV, whatever screen the phone has.
+- **Fix:** `auto` now answers the smallest tier that covers a 16:9 picture on the phone's screen (`vi_panel_tier`), from the display size the launcher passes (`DM_PANEL_SIZE`, `GameActivity.panelSize`); 2160p when no size is given. A chosen tier and a title's `render_cfg` still win. Games that render a fixed size are unchanged.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md) (AYN Thor, 1080p panel): the 1080p tier renders 768x432; the opening ran at 17–28 FPS on the system driver and 18–29 FPS on Turnip 27.0 R3, against 9–21 and 9–26 FPS at 2160p. Shadow maps and dense geometry that do not shrink with the resolution keep it below 30 FPS (open).
+
 ### Paired games cannot discover a shared local-wireless session
 
 - **Symptom:** Cross-version local-wireless scans can miss a partner game.
@@ -1793,3 +1849,52 @@ The same fallback maps the sideways face-button positions into upright Joy-Con p
 - **Cause:** A Switch 2 game can request the NX-format MiiModel archive under a Switch 2 system-data ID.
 - **Fix:** Route that ID to the existing Mii stand-in. The Android host generates the files in its own system-data directory.
 - **Found on:** [Mario Kart 8 Deluxe 4.0.1](../../dm/games/0400152000022000/README.md).
+
+### Global symbol lookup honors forced replacements
+
+- **Symptom:** Downwell crashes when reporting an offline leaderboard error.
+- **Cause:** Global lookup returned the raw SDK function even when relocation used a host replacement.
+- **Fix:** Check for a loaded definition before applying the forced replacement. Keep host lookups direct and optional probes absent.
+- **Found on:** [Upstream regression](https://github.com/seedds/nxnative/commit/e1f2c6e82).
+
+### Host file descriptor zero
+
+- **Symptom:** A file opened with standard input closed looks like a null handle.
+- **Cause:** Shifting descriptor zero left still gives zero.
+- **Fix:** Encode host descriptors plus one and check the range when decoding. Image handles retain their existing encoding.
+- **Found on:** [Upstream regression](https://github.com/seedds/nxnative/commit/4e6ff0d2c).
+
+### Long save commits on Android shared storage
+
+- **Symptom:** A save with hundreds of files stalls gameplay when only a few files change.
+- **Cause:** A full working copy and per-file replacement on FUSE touch every file, including unchanged album pictures.
+- **Fix:** On Android FUSE, compare exact directory entries and file contents, then stage additions and replacements. After syncing the staged tree, publish a stage-two marker. Both recovery paths already roll that marker forward without deleting absent files. A deletion, type change or case-only rename takes the full snapshot path. Both journal readers compare directory listings by exact spelling before moving files. On case-folding storage, a successful lookup of the old name can otherwise leave a renamed directory under its previous spelling. Other filesystems keep the normal exchange. Mount and restore still use complete trees.
+- **Found on:** [Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md#found-on-this-game) in [Peanuts Native](https://github.com/igawa6/peanuts-native/commit/9f7f29cd). The Android FUSE timing on Banana remains open.
+
+### Software keyboard output in a short UTF-16 buffer
+
+- **Symptom:** A one-byte output buffer can crash the host on confirmation. A short buffer can end in half a surrogate pair.
+- **Cause:** Reserving a terminator after converting the text can underflow the unsigned copy length or split a two-unit character.
+- **Fix:** Limit conversion to the whole UTF-16 units that fit, including the terminator. Keep the original byte capacity and leave the UTF-8 path unchanged.
+- **Found on:** [Peanuts Native #3491](https://github.com/igawa6/peanuts-native/commit/6b83e89cf3f111863beb305901a2eff76c42dd85) and the synthetic keyboard fixture in `t_swkbd.c`.
+
+### Invalid mount names reach save handling
+
+- **Symptom:** A missing mount name can crash a mount or commit. An empty name can register an inaccessible mount and a long name can alias a shorter one.
+- **Cause:** The host used a name in a string lookup or copied it into a fixed-size slot before checking that it was present and fit.
+- **Fix:** Validate names before registering a mount, acquiring a save or committing. Refuse an invalid list before publishing any entry.
+- **Found on:** [Peanuts Native #3491](https://github.com/igawa6/peanuts-native/commit/6b83e89cf3f111863beb305901a2eff76c42dd85) and the synthetic save fixture in `t_fs_commit_list.c`.
+
+### The Switch 2 Vulkan surface disagrees with the selected display
+
+- **Symptom:** A handheld game sizes the swapchain for 720p or docked output stays at 1080p.
+- **Cause:** Both guest Vulkan capability queries used fixed Switch 1 dimensions.
+- **Fix:** Share the VI tier for docked Switch 2 Vulkan and OE, expose 1080p handheld Vulkan and keep the maximum at least as large as the current extent.
+- **Found on:** Super Mario Galaxy 2 Switch 2 Edition upstream. Checked with the VI mode matrix.
+
+### POSIX operations on host socket descriptors
+
+- **Symptom:** A game opens a socket through the SDK but libc cannot set its flags or close it. Offline calls leave libc errno unchanged.
+- **Cause:** SDK file operations look up descriptors in a table that has no entries for the host’s virtual sockets and event counters.
+- **Fix:** Route POSIX read, write, close and fcntl on live host descriptors to their owners. Forward ordinary files to the SDK. Translate the nonblocking flag and report offline errors in both numbering systems.
+- **Found on:** Chained Beasts in [nxnative](https://github.com/seedds/nxnative/commit/eda38e79607407ec371f4167045c78c9d7c794c6).

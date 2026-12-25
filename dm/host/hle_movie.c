@@ -9,6 +9,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx/vp8dx.h"
 #include "hle_movie_avc.h"   // H.264 on VideoToolbox
+#include "aac_asc.h"         // AAC packets: 1024 or 2048 samples
 #include "hle_movie_yuv.h"   // md_nv12 / md_rgba, shared with hle_codec_video.c
 #if PLAT_APPLE
 #include <AudioToolbox/AudioToolbox.h>   // AAC
@@ -26,6 +27,11 @@
 #undef L
 #undef C
 #undef R
+
+// Decoder callers can have only 4 KiB of guest stack. Even logging from Start can exhaust it
+// before the worker gets the frame. Use the host stack for every external movie entry.
+#undef HLE_FORCE
+#define HLE_FORCE HLE_FORCE_BIG
 
 #if 0
 HLE_FORCE("_ZN5movie9Extractor13SetDataSourceEPKc", "movie demuxer: the host does not play movies yet, opening fails (0x1000)", int, h_movie_SetSource, void *self, const char *path) {
@@ -327,18 +333,27 @@ __attribute__((weak)) int vka_swap_rb(void);
 #endif
 
 // I420 → RGBA (native texture mode): by the colour space and range the picture declares (VP9 colour config; when undeclared BT.709 from 720 lines up, else BT.601), 16-bit fixed point; a smaller picture is padded with black, a larger one cropped
-static int g_rgba_neon = -1;   // DM_MOVIE_RGBA_NEON=0: the scalar loop only (A/B)
-void md_rgba(const vpx_image_t *im, uint8_t *dst, int w, int h) {
-    if (g_rgba_neon < 0) { const char *e = getenv("DM_MOVIE_RGBA_NEON"); g_rgba_neon = !(e && *e == '0'); }
+// The conversion's settings, read once from the environment on first use (pthread_once: the first calls may come from several threads at once):
+// DM_MOVIE_RGBA_NEON=0 the scalar loop only (A/B); DM_MOVIE_RGBA_THREADS=<1..8> the threads md_rgba converts on (default 4)
+enum { RG_MAXT = 8 };
+static pthread_once_t g_rgba_once = PTHREAD_ONCE_INIT;
+static int g_rgba_neon, g_rgba_threads;
+static void rgba_settings(void) {
+    const char *e = getenv("DM_MOVIE_RGBA_NEON"); g_rgba_neon = !(e && *e == '0');
+    e = getenv("DM_MOVIE_RGBA_THREADS"); g_rgba_threads = e && atoi(e) >= 1 && atoi(e) <= RG_MAXT ? atoi(e) : 4;
+}
+static void md_rgba_band(const vpx_image_t *im, uint8_t *dst, int w, int h, int ya, int yb) {
+    pthread_once(&g_rgba_once, rgba_settings);
     int full = im->range == VPX_CR_FULL_RANGE, b709 = im->cs == VPX_CS_BT_709 || (im->cs == VPX_CS_UNKNOWN && h >= 720);
     double ky = full ? 1.0 : 255.0 / 219.0, kc = full ? 1.0 : 255.0 / 224.0;
     double rv = b709 ? 1.5748 : 1.402, gu = b709 ? 0.1873 : 0.3441, gv = b709 ? 0.4681 : 0.7141, bu = b709 ? 1.8556 : 1.772;
     int Y = (int)(ky * 65536), RV = (int)(rv * kc * 65536), GU = (int)(gu * kc * 65536), GV = (int)(gv * kc * 65536), BU = (int)(bu * kc * 65536), y0 = full ? 0 : 16;
     int cw = (int)im->d_w < w ? (int)im->d_w : w, ch = (int)im->d_h < h ? (int)im->d_h : h;
-    if (cw < w || ch < h) for (size_t i = 0; i < (size_t)w * h; i++) ((uint32_t *)dst)[i] = 0xff000000u;
+    if (ya == 0 && (cw < w || ch < h)) for (size_t i = 0; i < (size_t)w * h; i++) ((uint32_t *)dst)[i] = 0xff000000u;   // (the first band, before any other writes: md_rgba runs it first)
     int swap_rb = MD_SWAP_RB();
     #define CL(v) ((v) < 0 ? 0 : (v) > 255 ? 255 : (v))
-    for (int y = 0; y < ch; y++) {
+    if (yb > ch) yb = ch;
+    for (int y = ya; y < yb; y++) {
         const uint8_t *py = im->planes[0] + (size_t)y * im->stride[0], *pu = im->planes[1] + (size_t)(y >> 1) * im->stride[1], *pv = im->planes[2] + (size_t)(y >> 1) * im->stride[2];
         uint32_t *o32 = (uint32_t *)(dst + (size_t)y * w * 4);
         int x = 0;
@@ -406,6 +421,43 @@ void md_rgba(const vpx_image_t *im, uint8_t *dst, int w, int h) {
         }
     }
     #undef CL
+}
+
+// md_rgba: a picture of 1280x720 or more is converted in bands on three worker threads and the caller's (DM_MOVIE_RGBA_THREADS=<1..8>, default 4; 1 = the caller alone).
+// One thread took about 17 ms for a 2560x1440 picture (11 ms at -O3) on the AYN Thor, on the game's own video thread: Mario Tennis Fever's intro, 60 pictures a
+// second, ran at 78 % (85 %) of its speed and its sound cut in and out. Callers are serialized; a band reads only its own rows of Y and their chroma rows
+enum { RG_BANDS = 16 };
+static struct { pthread_mutex_t call, mu; pthread_cond_t cv, done; const vpx_image_t *im; uint8_t *dst; int w, h, next, total, pending, started; } g_rg = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER};
+static void rg_band(int b) { int rows = (g_rg.h + RG_BANDS - 1) / RG_BANDS; md_rgba_band(g_rg.im, g_rg.dst, g_rg.w, g_rg.h, b * rows, (b + 1) * rows < g_rg.h ? (b + 1) * rows : g_rg.h); }
+static void *rg_worker(void *arg) {
+    (void)arg; plat_thread_set_name("dm movie rgba");
+    pthread_mutex_lock(&g_rg.mu);
+    for (;;) {
+        while (g_rg.next >= g_rg.total) pthread_cond_wait(&g_rg.cv, &g_rg.mu);
+        int b = g_rg.next++; pthread_mutex_unlock(&g_rg.mu);
+        rg_band(b);
+        pthread_mutex_lock(&g_rg.mu); if (--g_rg.pending == 0) pthread_cond_signal(&g_rg.done);
+    }
+    return NULL;
+}
+void md_rgba(const vpx_image_t *im, uint8_t *dst, int w, int h) {
+    pthread_once(&g_rgba_once, rgba_settings);
+    int nt = g_rgba_threads;
+    if (nt <= 1 || (long)w * h < 1280L * 720 || h < RG_BANDS * 2) { md_rgba_band(im, dst, w, h, 0, h); return; }
+    pthread_mutex_lock(&g_rg.call);
+    pthread_mutex_lock(&g_rg.mu);
+    if (!g_rg.started) { g_rg.started = 1; for (int i = 0; i < nt - 1; i++) { pthread_t th; if (!pthread_create(&th, NULL, rg_worker, NULL)) pthread_detach(th); } }
+    g_rg.im = im; g_rg.dst = dst; g_rg.w = w; g_rg.h = h;
+    pthread_mutex_unlock(&g_rg.mu);
+    rg_band(0);   // the first band alone: it also fills the padding of a smaller picture
+    pthread_mutex_lock(&g_rg.mu);
+    g_rg.total = RG_BANDS; g_rg.pending = RG_BANDS - 1; g_rg.next = 1;
+    pthread_cond_broadcast(&g_rg.cv);
+    while (g_rg.next < g_rg.total) { int b = g_rg.next++; pthread_mutex_unlock(&g_rg.mu); rg_band(b); pthread_mutex_lock(&g_rg.mu); g_rg.pending--; }
+    while (g_rg.pending > 0) pthread_cond_wait(&g_rg.done, &g_rg.mu);
+    g_rg.total = g_rg.next = 0;
+    pthread_mutex_unlock(&g_rg.mu);
+    pthread_mutex_unlock(&g_rg.call);
 }
 // decode one packet into output slot slot: 1 = a picture came out, 0 = none (hidden frame or error)
 static int md_vpx(mdec_t *d, const uint8_t *p, int n, int slot) {
@@ -509,6 +561,14 @@ static int md_vorbis(mdec_t *d, const uint8_t *p, int n, int slot) {
 // ---------- AAC ----------
 // The demuxer hands over raw AAC frames (1024 samples each) and the AudioSpecificConfig in csd-0. AudioToolbox takes the configuration as an MPEG-4 ES descriptor (the magic cookie built
 // here as FFmpeg's AudioToolbox decoder builds it); without csd-0 an AAC-LC configuration is made from the sample rate and channel count
+// Samples per channel each AAC output holds: 2048 with SBR (aac_asc.h; on the Mac only when the configuration's object type names it)
+static int md_aac_samples(const mdec_t *d) {
+#if PLAT_APPLE
+    return d->vhdr_n[0] > 0 && ((d->vhdr[0][0] >> 3) == 5 || (d->vhdr[0][0] >> 3) == 29) ? 2048 : 1024;
+#else
+    return aac_packet_samples(d->rate, d->vhdr[0], d->vhdr_n[0]);
+#endif
+}
 #if PLAT_APPLE
 static uint8_t *esds_descr(uint8_t *p, int tag, unsigned n) { *p++ = (uint8_t)tag; for (int i = 3; i > 0; i--) *p++ = (uint8_t)(n >> (7 * i) | 0x80); *p++ = (uint8_t)(n & 0x7f); return p; }
 static OSStatus aac_feed(AudioConverterRef c, UInt32 *np, AudioBufferList *bl, AudioStreamPacketDescription **pd, void *ud) {
@@ -569,8 +629,7 @@ static int md_aac(mdec_t *d, const uint8_t *p, int n, int slot) {
     if (!d->aac) { if (d->red_vb) return 0; if (!(d->aac = maac_new(&d->rate, &d->ch, d->vhdr[0], d->vhdr_n[0]))) { d->red_vb++; return 0; } }
     if (n <= 0) return 0;
     if (d->out[slot].cap < MD_PCM_CAP) { free(d->out[slot].frm); d->out[slot].frm = malloc(MD_PCM_CAP); d->out[slot].cap = MD_PCM_CAP; }
-    int sbr = d->vhdr_n[0] > 0 && ((d->vhdr[0][0] >> 3) == 5 || (d->vhdr[0][0] >> 3) == 29);
-    int max = 1024 * (sbr ? 2 : 1) * d->ch; if (max * 2 > MD_PCM_CAP) max = MD_PCM_CAP / 2;
+    int max = md_aac_samples(d) * d->ch; if (max * 2 > MD_PCM_CAP) max = MD_PCM_CAP / 2;
     int v = maac_decode(d->aac, p, n, d->jpts, (int16_t *)d->out[slot].frm, max);
     d->out[slot].bytes = (size_t)v * 2;
     return v > 0;
@@ -1006,13 +1065,12 @@ HLE_FORCE("_ZN5movie7Decoder21GetOutputBufferFormatEiPNS_9MediaDataE", "movie de
 HLE_FORCE("_ZN5movie7Decoder19GetOutputBufferSizeEPiS1_", "movie decoder: output buffer size (one NV12 frame)", int, h_movie_OutSize, void **self, int *size, int *mode) {
     mdec_t *d = md_of(self); if (!d) return 0x1000;
     if (!size || !mode) return 0x100b;
-    // AAC: one frame, 1024 samples per channel (2048 with SBR, object type 5 or 29 in the AudioSpecificConfig), which is what each output holds. Mario vs. Donkey Kong's player
+    // AAC: one frame, 1024 samples per channel (2048 with SBR: md_aac_samples), which is what each output holds. Mario vs. Donkey Kong's player
     // (1.0.1) makes its AudioOut buffers this size, decodes into them and appends each whole, advancing its audio clock by size / 4 samples (main+0xe92a74): with the 128 KB
     // of a Vorbis bound every 4 KB AAC frame was played as 0.68 s, the clock crawled, the player stopped taking audio and the opening movie froze on its first second.
     // Vorbis packets vary in length (a long block gives far more than a short one), so its outputs stay at the bound
     if (MD_AUDIO(d)) {
-        int sbr = d->vhdr_n[0] > 0 && ((d->vhdr[0][0] >> 3) == 5 || (d->vhdr[0][0] >> 3) == 29);
-        *size = d->type == MD_TYPE_AAC && d->ch > 0 ? 1024 * (sbr ? 2 : 1) * d->ch * 2 : MD_PCM_CAP; *mode = d->out_align ? d->out_align : d->mode;
+        *size = d->type == MD_TYPE_AAC && d->ch > 0 ? md_aac_samples(d) * d->ch * 2 : MD_PCM_CAP; *mode = d->out_align ? d->out_align : d->mode;
         MD_TRACE(d, 11, "GetOutputBufferSize → %d (PCM)", *size); return 0;
     }
     int w, h, stride, slice; md_dims(d, &w, &h, &stride, &slice);
