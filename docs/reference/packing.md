@@ -420,8 +420,83 @@
 
 - **Symptom:** Prepare's "Translating shaders" is far slower than the cores allow: Pokémon Pokopia's step reached about 225 of 8,161 shaders in 10 minutes on the phone. The step's threads (`J`, cores less two) are busy, but the process uses about one core.
 - **Cause:** most of each shader's time in `vk_android_build.py` is Python that holds the GIL (`finish`: `promote_locals`, `int_outputs`, SPIR-V parsing, `strip_unused_caps`; about 70 % of a Pokopia shader's time on the Mac, 110 ms of it, three times a DKB shader's), so the build's threads take turns on one core; only the translator, the validator and zstd run beside it. Processes would give the other cores, but the app may neither fork nor start programs, and Android's CPython has no `multiprocessing` (ONDEVICE.md).
-- **Fix:** worker sub-interpreters of the build's own process (`DMSH_VK_PROCS`, `concurrent.interpreters`, each with its own GIL; [SHADERS.md](../../android/SHADERS.md#build)); `PackService` sets the count to the big and mid cores, at most 4 (`CpuCores.java`). The library is byte-identical for any count and to the tree before the workers (subset builds on the old chain); merged onto the newer chain the tools digest became the library version, without a `vk_android_same.tsv` row (no full build compared there). On the Mac at 4 workers: Pokopia subsets 1.5-3.4x faster (the Mac shared with other jobs and half its cores efficiency cores), a DKB subset 1.8x; 6 workers 2.4x (DKB) and 3.5-3.9x (Pokopia sample) ([measured](../../android/SHADERS.md#worker-interpreters-2026-11-07)). Open: not yet run on the phone; the phone's time a Pokopia shader (about 2.7 s) is far more than the Mac's (0.1 s) times CPython's usual phone factor, which the workers alone do not explain.
+- **Fix:** worker sub-interpreters of the build's own process (`DMSH_VK_PROCS`, `concurrent.interpreters`, each with its own GIL; [SHADERS.md](../../android/SHADERS.md#build)); `PackService` sets the count to the big and mid cores, at most 4 (`CpuCores.java`). The library is byte-identical for any count and to the tree before the workers (subset builds on the old chain); merged onto the newer chain the tools digest became the library version, without a `vk_android_same.tsv` row (no full build compared there). On the Mac at 4 workers: Pokopia subsets 1.5-3.4x faster (the Mac shared with other jobs and half its cores efficiency cores), a DKB subset 1.8x; 6 workers 2.4x (DKB) and 3.5-3.9x (Pokopia sample) ([measured](../../android/SHADERS.md#worker-interpreters-2026-11-07)). On a Snapdragon 8 Gen 2 with 4 workers (2026-12-25) DKB's full library, 22,850 shaders, took 981.7 s, of which much was [zstd built without optimization](#the-phones-python-compresses-inflates-and-hashes-at-a-fraction-of-the-cpus-speed); with that fixed and faster SPIR-V rewrites (`promote_locals`, `strip_unused_caps`, parsing) it takes 396.1 s, the library byte-identical. 5 and 6 workers: 361.9 and 348.6 s, at about 90 MB a worker.
 - **Found on:** [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md#found-on-this-game) and [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#found-on-this-game); applies to every game prepared on the phone.
+
+### The phone's Python compresses, inflates and hashes at a fraction of the CPU's speed
+
+- **Symptom:** in a profile of Prepare on the phone, `compression.zstd`, `lzma` and `hashlib.sha256` take several times what the same data takes a C program on the same phone: zstd level 19 at 0.69 MB/s, zstd decompression at 80 MB/s, SHA-256 at 0.42 GB/s.
+- **Cause:** python.org's Android build of CPython sets `CFLAGS` for its bundled zstd 1.6.0 and xz 5.4.6 (`-D__BIONIC_NO_PAGE_SIZE_MACRO`), which displaces their own `-O3` / `-O2`: both libraries are compiled without optimization. SHA-256 runs `_sha2`'s portable C, because `_hashlib` needs an OpenSSL library that the APK does not ship.
+- **Fix:** `android/ondevice/build.sh` builds `_zstd`, `_lzma` and `_sha2` again from the same pinned sources, optimized, over the ones in the stage. `_sha2` is linked with `android/ondevice/sha256_armv8.c`, the SHA-256 block function with the CPU's instructions, or in plain C on a CPU without them. The script stops when CPython's `Android/android.py` names another zstd or xz version than its own.
+- **Check:** `dm/tools/tests/test_sha256_armv8.py`. On a Snapdragon 8 Gen 2: zstd level 19 5.57 MB/s with the same compressed bytes, decompression 738 MB/s, LZMA 4.2 to 13.8 MB/s, SHA-256 1.67 GB/s. A new CPython version: compare a level 19 digest and time again, and drop a rebuild that python.org's build no longer needs.
+- **Found on:** a full build of [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#found-on-this-game)'s library on the phone; applies to every game prepared there.
+
+### The phone's split scans on one core
+
+- **Symptom:** "Finding the shaders" takes one to four minutes on the phone with one core busy and the others idle.
+- **Cause:** the split ran in the app's process with `J=1`: its workers were processes, and the app may neither fork nor start programs.
+- **Fix:** `shader_split.py` `Interpreters`: on Android `J` above 1 makes that many worker interpreters in the process, each with its own GIL, as the shaders step's ([SHADERS.md](../../android/SHADERS.md#build)). `PackService` passes the same count (the big and mid cores, at most 4, one when the phone is hot), and `split_workers` lowers it when less than 512 MB a worker is available beside 1 GB. A file a worker cannot read, a batch it fails on, and workers that do not start are left to the main interpreter, so the result never depends on them. Results are merged in the order of the files, as before. A `.fdata` or `.rdb.bin` file of Koei Tecmo's engine above 96 MB is cut into ranges of whole entries (`idrk_jobs`), and a slow file no longer holds up the batches behind it while the finished results stay under `HOLD`, 64 MB.
+- **Archive read errors.** An error while planning IDRK ranges used to stop the entire split before `scan_file` could report the unreadable file. `idrk_jobs` discards any partial plan and leaves that file as a single scan job so other files can still contribute shaders.
+- **Memory and cancellation:** A retry in the main interpreter takes the same large-file token as the workers. IDRK inflation batches at most 32 chunks (512 KiB) per write and queues at most two batches per thread. Limiting compressed bytes alone let a 200 KiB test entry expand to a 64 MiB write even with a temporary file. Stopping a scan releases unconsumed result files, including those still being written when the caller stopped.
+- **One decoder for all workers:** the app gives the split one socket to the game's own Oodle or LZ5 decoder. A request and its answer must not mix with another worker's, so the interpreters take turns (`oodle_ask`, a pipe that holds one byte). Without that, a split with several workers lost shaders in every game with such files. The decoder is busy about a fifth of the time with four workers, so one is enough.
+- **Check:** `dm/tools/tests/test_split_workers.py`, `test_split_idrk.py`, `dm/gfx/tests/test_shader_split_progress.py`. The outputs are byte-identical for 1 and 4 workers and to the split before the change, for every game in the [timings](#timings-of-the-split-on-a-phone).
+- **Found on:** every game prepared on the phone; ranges on [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md#found-on-this-game), the decoder on [Pokémon Legends: Arceus](../../dm/games/01001F5010DFA000/README.md#found-on-this-game).
+
+#### Timings of the split on a phone
+
+2026-12-25, Snapdragon 8 Gen 2, 16 GB, each game an `.nx` on an SD card, run by the app's Python outside the app, with the game's own decoder process where one is needed. "Before" is the tree without this and the next two entries and the unoptimized Python modules, `J=1`; "after" has all of them and four workers. Both wrote the same bytes for each game. One run each, except where two are given.
+
+| Game | Before | After |
+|---|---|---|
+| [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) | 873 s | 88 to 97 s |
+| [Pokémon Violet](../../dm/games/01008F6008C5E000/README.md) | 539 s | 66 to 86 s |
+| [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md) | 233 s | 77 s |
+| [Kirby and the Forgotten Land](../../dm/games/01004D300C5AE000/README.md) | 205 s | 61 to 66 s |
+| [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) | 190 s | 78 to 84 s |
+| [Pokémon Pokopia](../../dm/games/0400A3A01EE4C000/README.md) | 109 s | 57 s |
+| [Star Fox](../../dm/games/0400E88025B1A000/README.md) | 75 s | 24 to 26 s |
+| [Pokémon Legends: Arceus](../../dm/games/01001F5010DFA000/README.md) | 54 to 69 s | 21 to 22 s |
+| [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) | 48 s | 17 to 20 s |
+
+What is left is mostly the card: Kirby's run used 1.6 cores on average. The peak memory was 0.8 to 1.7 GB for these games and 3.5 GB for Ocarina of Time, mapped game files included.
+
+#### Timings of a whole Prepare on a phone
+
+2026-12-25, the same phone, in the app itself: the launcher's own job from its start to "done", the game and its pack on the SD card, the phone charging. "Before" is the tree without the changes of 2026-12-25, "after" has all of them; both APKs have the same shader chain, and wrote the same bytes except for the rewriter's logs. One run each.
+
+| Job | Version | Code | Finding shaders | Building shaders | Whole job |
+|---|---|---|---|---|---|
+| First setup of [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md), 29,651 shaders | before | 51 s | 175 s | 660 s | 893 s |
+| | after | 67 s | 86 s | 256 s | 413 s |
+| Full update of [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) after a change of the shader chain, 22,850 shaders | before | 115 s | 45 s | 1,102 s | 1,269 s |
+| | after | 115 s | 32 s | 442 s | 596 s |
+| Full update of [Fast Fusion](../../dm/games/040041E0212AE000/README.md), 2,976 shaders | after | 44 s | 8 s | 35 s | 91 s |
+
+The rewriter is unchanged: 48 s of rewriting in both runs of Mario Kart 8 Deluxe. The game's file was dropped from memory before each run but the first, which is the 16 s. The launcher's estimates (`ShaderLibs.minutes`, `jobMinutes`) follow these times, with room for phones about half as fast.
+
+### Reads of an NX archive's NCA files open the archive each time
+
+- **Symptom:** a scan of an `.nx` game with many small reads spends half its time in `open` and `close`: 74,341 of each in 40 s of [Pokémon Violet](../../dm/games/01008F6008C5E000/README.md#found-on-this-game)'s split, 19 s. Each goes through Android's file service for shared storage. More workers do not help.
+- **Cause:** `nx.py` gave each read of a file inside an NCA snapshot a descriptor of its own, so that nothing holds the archive: Windows cannot delete a file that is open.
+- **Fix:** the streams that are open at a time share one descriptor (`Nx.take_fd`, `give_fd`), from a stream's first read until it is closed; the load of a folder tree holds it for its reads. The last one to let go closes it, so still nothing holds the archive afterwards.
+- **Check:** `dm/tools/tests/test_nx.py` `test_one_descriptor_while_streams_are_open`. On the phone with 4 workers: Violet's split 150 to 66 s, [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md#found-on-this-game)'s 247 to 97 s, the same outputs.
+- **Found on:** Pokémon Violet and Pokémon Legends: Z-A; applies to every tool that reads such an archive, on every system.
+
+### The plan of a Trinity split reads every pack
+
+- **Symptom:** the split of a Trinity game stands at "looking for shaders in the game's program" for most of a minute with little CPU use.
+- **Cause:** `trpfs_jobs` named each pack of `data.trpfs` through its first file's hash, which takes a read or two at each of 23,589 places on the storage. The archive's own table of pack name hashes was not used, as they are no plain FNV-1a of the names.
+- **Fix:** they are FNV-1a 64 with another start value, `0xcbf29ce484222645` (`trinity_hash`), so the table names every pack without a read. A pack whose hash is of no name in the descriptor is still read.
+- **Check:** `dm/tools/tests/test_split_trinity.py`; every one of Violet's 23,589 packs gets the name its first file gives. The plan took 1.7 s on the phone instead of 49 s.
+- **Found on:** [Pokémon Violet](../../dm/games/01008F6008C5E000/README.md#found-on-this-game) and [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md#found-on-this-game).
+
+### Prepare opens every other game of the folder
+
+- **Symptom:** with a folder of `.nx` games, the split and the pack step each start with about ten seconds in which nothing is reported, more with more games.
+- **Cause:** `pack_dump.py` looks for add-ons in archives beside the game, and opened each one whole (its Manifest and block tables) to learn which game it is of.
+- **Fix:** `nx.titles` reads the title IDs from the archive's Catalog alone, and `nup_scan` passes over an archive whose IDs are all of other games. An archive that names none is opened as before.
+- **Check:** `dm/tools/tests/test_nx.py` `test_other_games_beside_are_not_opened`. 36 `.nx` games on a phone: 11.0 s to 0.4 s a scan, and the same versions, add-ons and errors for each of them.
+- **Found on:** a games folder on an SD card; applies to every game in one.
 
 ### The Linux packer's shader build runs on about one core
 
@@ -700,7 +775,7 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 ### The phone's split of Camelot's archive takes about an hour on one core
 
 - **Symptom:** Prepare of [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md#found-on-this-game) stands at "Finding the shaders: reading the 1 files that hold shaders" for about an hour, one of its 56 ranges a minute on an Odin 3, with one core busy and the others idle.
-- **Cause:** the phone's split runs in the app's process, one job after another (`J=1`: the process must not fork), and every file of the archive is unscrambled in 16-byte blocks by a Python loop (`cra.unscramble`): 87 of 120 s in a profile of that split on a Mac, about 22 MB/s on one core.
+- **Cause:** the phone's split runs in the app's process, one job after another (`J=1`: the process must not fork; [worker interpreters](#the-phones-split-scans-on-one-core) since 2026-12-25), and every file of the archive is unscrambled in 16-byte blocks by a Python loop (`cra.unscramble`): 87 of 120 s in a profile of that split on a Mac, about 22 MB/s on one core.
 - **Fix:** the loop is in C, `dm/gfx/tools/cra_unscramble.c`, built by `android/ondevice/build.sh` as `libcra.so`, which the APK carries and requires. `cra.py` loads it through ctypes (`DM_CRA_LIB`, else `libcra.so` on Android), as `nso.py` loads `libzbicdec.so`, and keeps choosing the variant and the CRC table; without the library (a PC or Mac, which split in several processes) the Python loop runs. A `DM_CRA_LIB` that does not load is an error.
 - **Check:** `dm/tools/tests/test_split_cra.py` `Native` (every variant, against the Python loop; a library that does not load). 514 MB/s on one Mac core; the in-process split of 1.1.1 in 40 s on a Mac, every file passing the game's checksums and the tables the profile's; on an Odin 3 the split took 6 min 23 s, against about an hour.
 - **Found on:** [Mario Tennis Fever](../../dm/games/0400D4201C6EA000/README.md#found-on-this-game) 1.1.1, the only game with this archive.

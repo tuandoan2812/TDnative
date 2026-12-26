@@ -534,6 +534,7 @@ DM_SPIN_LIST	developer	Diagnostics			text			both
 DM_SPIN_POLL	developer	Performance			text			both							
 DM_SPLIT_DUMP	developer	Diagnostics			text			both							
 DM_SPLIT_FILES	developer	Diagnostics			text			both							
+DM_SPLIT_INTERP	developer	Packing			text			both							
 DM_SPLIT_LARGE	developer	Diagnostics			text			both							
 DM_SPLIT_RESUME	internal	Diagnostics			text			both						Mac or iOS only	
 DM_SPLIT_REUSE	internal	Diagnostics			text			both						set by the packer	
@@ -851,6 +852,7 @@ DM_VK_POOL_FB_EARLY	developer	Diagnostics			text			both
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both							
 DM_VK_PREFAULT	developer	Diagnostics			text			both							
 DM_VK_PREPARE	developer	Graphics			text		1: the game waits at its start until the pipelines of earlier runs are made	both							
+DM_VK_PREPARE_AHEAD	developer	Graphics			text		1: the pipelines are made from the game's first memory pool on	both							
 DM_VK_PREPARE_CLOCK	developer	Packing			text			both							
 DM_VK_PREPARE_MAX_S	developer	Graphics			text		0 (wait for completion or Skip)	both							
 DM_VK_PREPARE_SHOW_MS	developer	Graphics			text		1000 ms	both							

@@ -152,6 +152,7 @@ Current (2026-11-13, branch `dkb-wide`): the 3D camera and the 2D layer follow t
 
 ## Found on this game
 
+- **Resolved:** [The phone's Python compresses, inflates and hashes at a fraction of the CPU's speed](../../../docs/reference/packing.md#the-phones-python-compresses-inflates-and-hashes-at-a-fraction-of-the-cpus-speed), found on a full library build on the phone.
 - [Short sleeps and multi-site yield rings](../../../docs/reference/threads.md#exact-20-µs-barrier-sleeps-and-multi-site-yield-rings)
 
 - [Masked depth prepasses on older Qualcomm drivers](../../../docs/reference/rendering.md#masked-depth-prepasses-on-older-qualcomm-drivers-android)

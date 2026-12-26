@@ -100,6 +100,10 @@ HOST_BINDING = [
        'blocked': 'future game builds require exact offset and original-word validation'})
       for build, version, checked in (('76a489f3bd3642fa5e18bd83d32c98ba', 'v2.0.1', 'main 76a489f3bd3642fa5e18bd83d32c98ba (Fold 7 observation, 2026-11-11)'),
                                       ('24b7f2793553d9d274609fdd0db4b90f', 'v3.0.0', 'main 24b7f2793553d9d274609fdd0db4b90f (places ported by surrounding code, original words checked, 2026-12-11)'))],
+    ('', '', '8bef68ed1eebc24bf7278040e63b83f6', {'what': 'Xenoblade Chronicles 2 - Nintendo Switch 2 Edition camera and 2D layout viewport callback in main v1114112', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': 'Monolith engine ml::ScnRenderCam (+0x600 aspect, +0x604 fovy_rad) and ml::LayoutRenderer SetViewport sites are fixed offsets of this build',
+     'blocked': 'one build on hand (v1114112); the camera update and LayoutRenderer SetViewport sites are plain code a function fingerprint could find',
+     'checked': 'v1114112 main 8bef68ed1eebc24bf7278040e63b83f6 (disassembly and Razr Ultra 2025 22:9/16:9 verification, 2026-12-24)'}),
     ('k_locks', 'Unity', '', {'what': "Unity's Application.targetFrameRate at a fixed address", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
      'why': 'an IL2CPP player registers the setter by its icall name, so the field can be found in any Unity game; whether to raise it stays the profile\'s'}),
     ('k_locks', 'RE Engine', '', {'what': "RE Engine's frame limit at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',

@@ -7,7 +7,9 @@
 // stage, or of an indirect draw, it is not (logged once)
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_quad_strip.h"
 #include "vka_tess.h"
+#include "vka_psosync.h"
 #include "vka_prim_restart.h"
 #include "vka_skipwarn.h"
 #include "vka_gmem.h"
@@ -1195,7 +1197,7 @@ static blend_st adv_blend(blend_st b) {
     b.eq_rgb = b.eq_a = NVN_BLEND_EQUATION_ADD;
     return b;
 }
-// NVN primitive → Vulkan topology; *expand: 1 quads, 2 line loop (indices made on the CPU), 0 none; -1 = not drawable
+// NVN primitive → Vulkan topology; *expand: 1 quads, 2 line loop, 3 quad strip (indices made on the CPU), 0 none; -1 = not drawable
 static VkPrimitiveTopology topology(int prim, int *expand) {
     *expand = 0;
     switch (prim) {
@@ -1204,7 +1206,8 @@ static VkPrimitiveTopology topology(int prim, int *expand) {
     case NVN_DRAW_PRIMITIVE_LINE_LOOP: *expand = 2; return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
     case NVN_DRAW_PRIMITIVE_LINE_STRIP: return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
     case NVN_DRAW_PRIMITIVE_TRIANGLES: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    case NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP: case NVN_DRAW_PRIMITIVE_QUAD_STRIP: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;   // a quad strip rasterizes as the triangle strip of its vertices
+    case NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+    case NVN_DRAW_PRIMITIVE_QUAD_STRIP: *expand = 3; return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     case NVN_DRAW_PRIMITIVE_TRIANGLE_FAN: case NVN_DRAW_PRIMITIVE_POLYGON: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
     case NVN_DRAW_PRIMITIVE_QUADS: *expand = 1; return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     case NVN_DRAW_PRIMITIVE_LINES_ADJACENCY: return VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY;
@@ -1817,7 +1820,8 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             case VKA_R_SUPPORT:
                 if (depth_copy) {
                     VkViewport vp = draw_viewport(d);
-                    float rect[4] = {vp.x, vp.y + vp.height, vp.width, -vp.height};
+                    // the rectangle, then the downsampling vertex shader's own offset in source texels (depth_copy.frag; vk_depth_copy's `down`)
+                    float nudge = DM_GAME_DEPTH_COPY_DOWN ? -0.01f : 0.0f, rect[8] = {vp.x, vp.y + vp.height, vp.width, -vp.height, nudge, nudge, 0, 0};
                     vka_span s;
                     if (!vka_scratch(VKA_SUPPORT_SIZE, V.ub_align, &s)) return 0;
                     memcpy(s.ptr, g_support.ptr, VKA_SUPPORT_SIZE);
@@ -3169,6 +3173,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     }
     uint64_t ind = memu_e ? 0 : dw ? dw->ind : di->ind;
+    // Indirect counts can be written on the GPU in this submission. Keep the
+    // existing strip approximation until the GPU converter handles pairs.
+    if (expand == 3 && ind) { expand = 0; topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; }
     // A geometry shader that writes memory makes those writes in the run that claims its primitive (vka_spv_gs_claim): a zeroed word per primitive at VKA_GS_CLAIM_BINDING.
     // Primitive IDs restart with each instance and an indirect draw's count is the GPU's, so those draws take the shader as it is (each run writing)
     g_claim_words = 0;
@@ -3340,7 +3347,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     uint32_t nc_w = 0; int opq_w = 0;
     for (uint32_t i = 0; i < R.ncolor; i++) if (k.cfmt[i] && k.att[i].mask) { nc_w++; if (!k.att[i].en) opq_w = 1; }
     int ds_w = !d->rast_discard && (((R.df != VK_FORMAT_UNDEFINED) && d->ds.dt && d->ds.dw) || ((R.sf != VK_FORMAT_UNDEFINED) && d->ds.st && (d->st_wmask[0] || d->st_wmask[1])));
-    int wait_why = vkpg_draw_waits(draw_writes(sh, d), d->rast_discard != 0 || d->tf_on != 0, ds_w, opq_w, nc_w, R.full_w, R.full_h);
+    int ztest = R.df != VK_FORMAT_UNDEFINED && d->ds.dt && d->ds.df >= NVN_DEPTH_FUNC_NEVER && d->ds.df < NVN_DEPTH_FUNC_ALWAYS;   // (a test that always passes limits nothing)
+    int wait_why = vkpg_draw_waits(draw_writes(sh, d), d->rast_discard != 0 || d->tf_on != 0, ds_w, opq_w, ztest, nc_w, R.full_w, R.full_h);
     // Older Qualcomm drivers intermittently lose alpha-tested coverage when all
     // colour writes are masked in a depth prepass. Select the absent alpha
     // channel on RGB11F so the pipeline keeps the fragment path without writing RGB.
@@ -3581,13 +3589,19 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             ib_bind(qib, 0, VK_INDEX_TYPE_UINT32);
             vk.vkCmdDrawIndexedIndirect(g_cb, qb, qo, 1, 20);
         } else {
-            uint32_t count = (uint32_t)(dw ? dw->count : di->count), *src = NULL;
+            int32_t n = dw ? dw->count : di->count;
+            if (n <= 0) return;
+            uint32_t count = (uint32_t)n, *src = NULL;
+            uint32_t nout = expand == 1 ? count / 4 * 6 : expand == 3 ? vka_quad_strip_capacity(count) : count + 1;
+            // Reject incomplete or unrepresentable strips before copying the index buffer.
+            if (!nout) return;
             if (di && !(src = read_indices(di->ibuf, di->itype, count))) SKIP("indices at %#llx are not readable: the draw is skipped", (unsigned long long)di->ibuf);
-            uint32_t nout = expand == 1 ? count / 4 * 6 : count + 1; vka_span s;
-            if (!nout || !vka_scratch(4 * (VkDeviceSize)nout, 4, &s)) { free(src); return; }
+            vka_span s;
+            if (!vka_scratch(4 * (VkDeviceSize)nout, 4, &s)) { free(src); return; }
             uint32_t *o = (uint32_t *)s.ptr, base = dw ? (uint32_t)dw->first : 0;
             #define IX(i) (src ? src[i] : base + (i))
             if (expand == 1) for (uint32_t q = 0; q < count / 4; q++) { static const uint8_t t[6] = {0, 1, 2, 0, 2, 3}; for (int j = 0; j < 6; j++) o[6 * q + j] = IX(4 * q + t[j]); }
+            else if (expand == 3) nout = vka_quad_strip(o, src, base, count, d->restart.on, d->restart.index);
             else { for (uint32_t i = 0; i < count; i++) o[i] = IX(i); o[count] = IX(0); }
             #undef IX
             free(src);
@@ -3714,7 +3728,7 @@ int vka_is_ndve_key(uint64_t k) {
 // Buffer textures bound as texel buffers (vka_tbuf.c) too: their views are of the texture's own format, so a float image over an R32_UINT one read the counts it holds converted
 // (Orbitals: Unreal's Niagara draw-argument compute 742f0130cd7af9e4 read a particle count of 75 from its RWBuffer<uint> as 0x37160000, 75 x 2^-23, and wrote that as the
 // instance count of an indexed indirect draw: 924 million quads, a GPU timeout seconds into the first area)
-static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay) {
+static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay, int may_skip) {
     uint64_t um = 0, sm = 0, fm = 0; vka_res *r = g_wk.r[5];
     if (VKA_ENV("DM_VK_IMG_RETYPE", 1)) {
         for (int i = 0; i < g_wk.n[5]; i++) {
@@ -3729,14 +3743,14 @@ static VkPipeline cs_pipe(vka_shader *cs, const vka_layout *lay) {
         uint64_t mixed = (um & sm) | ((um | sm) & fm); um &= ~mixed; sm &= ~mixed;   // (an array binding with elements of more than one class keeps its float type)
     }
     if (um | sm) {
-        VkPipeline q = vka_cs_pipeline_img(cs, lay, um, sm);
+        VkPipeline q = vka_cs_pipeline_img(cs, lay, um, sm, may_skip);
         if (q) {
             for (int i = 0; i < g_wk.n[5]; i++) if ((r[i].what == VKA_R_IMG || r[i].what == VKA_R_TEX) && r[i].binding < 64 && ((um | sm) >> r[i].binding & 1)) r[i].dim |= um >> r[i].binding & 1 ? DMSH_VK_DIM_UINT : DMSH_VK_DIM_SINT;
             return q;
         }
         if (vka_pso_wait) return VK_NULL_HANDLE;   // being made in the background: the dispatch skipped, not run with the base pipeline
     }
-    return vka_cs_pipeline_frame(cs, lay);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
+    return may_skip ? vka_cs_pipeline_frame(cs, lay) : vka_cs_pipeline(cs, lay);   // (VK_NULL_HANDLE while being made in the background, DM_VK_CS_ASYNC: the dispatch skipped)
 }
 // ---------- FSR 1 in place of a game's neural upscaler (DM_VK_NDSR) ----------
 // AMD's EASU (and RCAS, DM_VK_NDSR_SHARP) as compute passes from the upscaler's input texture to its output image (vka_ndsr_fsr.h, dm/gfx/vk_android/fsr/): edge-adaptive
@@ -4381,7 +4395,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         }
       } }
   ndsr_net:
-    p = cs_pipe(sh[5], &lay);   // (from the walk: the retyped pipeline or the base one, only the one dispatched)
+    p = cs_pipe(sh[5], &lay, !vkps_single_buffer_writer(sh[5]->e, sh[5]->b, dp->x, dp->y, dp->z, dp->ind));   // (from the walk: the retyped pipeline or the base one, only the one dispatched)
     if (!p) { g_skipped++; if (vks_pipeline_counts(vka_pso_wait)) g_skip_dev[VKS_PIPELINE]++; return; }
     { int rc = vka_tbuf_recopy();   // DM_VK_TBUF_RECOPY (vka_tbuf.c)
       for (int i = 0; i < g_wk.n[5]; i++) if (g_wk.r[5][i].what == VKA_R_TEX && g_wk.r[5][i].tid && (rc ? vka_tex_id_is_buffer(g_wk.r[5][i].tid) : vka_tbuf_pending(g_wk.r[5][i].tid, g_wk.r[5][i].dim))) {

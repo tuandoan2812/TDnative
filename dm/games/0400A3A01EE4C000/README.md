@@ -145,6 +145,7 @@ The v720896 full scan found 131,505 shader keys. All [13 absent keys](shader_opt
 
 ## Found on this game
 
+- **Resolved:** [The phone's split scans on one core](../../../docs/reference/packing.md#the-phones-split-scans-on-one-core): its `.fdata` file of 2.4 GB is scanned in ranges.
 - [A small block-linear target's storage is not in placed memory](../../../docs/reference/rendering.md#a-small-block-linear-targets-storage-is-not-in-placed-memory-android) (3.0.0, resolved 2026-12-25).
 
 - [Buffer textures between two aligned offsets](../../../docs/reference/rendering.md#buffer-textures-between-two-aligned-offsets-qualcomms-driver) (3.0.0, resolved 2026-12-25).

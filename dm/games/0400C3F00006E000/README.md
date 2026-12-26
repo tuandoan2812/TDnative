@@ -107,7 +107,7 @@ With those switches and the measured recipes on the Adreno 740, the pipeline rep
 
 **Sunlight in the race (1.9.0, open, 2026-12-23).** Two Turnip R4 screen recordings include the sunlit bank of Mario Bros. Circuit. Across 893 frames with 2× LSFG and 489 in-game frames without it, no isolated one-frame brightness reversal reached 10 levels out of 255 in the mean of the whole frame, upper band or lower band. The LSFG-off sample ends before leaving the game. The kart was nearly stationary in that sample and moving in the other. These averages can miss local flicker and do not test the 1.8.0 driver combination below.
 
-**Sky and distant terrain flicker (1.8.0, open, 2026-12-23).** [Issue #1164](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1164) uses preview `15966b9` on an Odin 2 Max, Balemuni Apex v2, Adreno 740, handheld 720p and 2× frame generation. In the [race video](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1164#issuecomment-52440) around 30.6 s, the haze over the cliffs disappears for a frame. Mean 8-bit gray in the cliff region (x 810–999, y 120–164) across frames 918–923 goes 144, 67, 144, 144, 69, 144. The lower-left HUD region stays between 136 and 141. Downsampling the video to 320×180 and measuring columns 203–249 and rows 30–40 gives 20 frames where the region is more than 40 levels darker than both neighbors and their means differ by less than 12. The reversals occur in two stretches, frames 886–927 and 1,165–1,265. This differs from the whole-screen flashes below.
+**Sky and distant terrain flicker (1.8.0, open, 2026-12-23; probably [Haze flicker](#haze-flicker-android)).** [Issue #1164](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1164) uses preview `15966b9` on an Odin 2 Max, Balemuni Apex v2, Adreno 740, handheld 720p and 2× frame generation. In the [race video](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1164#issuecomment-52440) around 30.6 s, the haze over the cliffs disappears for a frame. Mean 8-bit gray in the cliff region (x 810–999, y 120–164) across frames 918–923 goes 144, 67, 144, 144, 69, 144. The lower-left HUD region stays between 136 and 141. Downsampling the video to 320×180 and measuring columns 203–249 and rows 30–40 gives 20 frames where the region is more than 40 levels darker than both neighbors and their means differ by less than 12. The reversals occur in two stretches, frames 886–927 and 1,165–1,265. This differs from the whole-screen flashes below.
 
 For a local comparison, split the upper half of the 320×180 grayscale image into 20×10 pixel tiles. Count tiles more than 45 levels darker than both neighboring samples when the neighbors differ by less than 12. Frames 919 and 922 of the report each had 35 such tiles. In two 24-second Golden Rally desert clips on Turnip R4 and 1.9.0, the maximum was three with 2× LSFG (877 samples) and zero with LSFG off (1,444 samples). The clips used different prewarm tables and camera paths. Repeated display frames can hide a one-frame event. This check leaves the reported game and driver combination open.
 
@@ -354,6 +354,34 @@ The user report of 2026-11-10 ("controller lags sometimes and delays inputs rare
 - **Frame 2743 (106 ms): the game's memory paged in.** 1,695 major page faults on the main thread (guest waits 104 ms, replay recording 23 ms): the system had moved the game's memory to swap ([Memory](#memory-android)). Not a pipeline or texture stall.
 - **Heat.** CPU caps 2,227 / 1,862 MHz (of 3,628 / 4,608) through the races (`throttle red`, thermal status 1): the replay's 20 ms of recording a frame would be about half at full clocks.
 
+## Haze flicker (Android)
+
+Resolved (2026-12-26, 1.9.0 on Adreno 740; the same cut for 1.8.0 checked by disassembly only). The haze over distant scenery was thick for one picture in four to eight. At the start line of Mario Bros. Circuit with the kart still, the fog density in the constants changed between 0.00769 and 0.00969. The general description is in [Two first tasks of a parallel draw job lose their order](../../../docs/reference/threads.md#two-first-tasks-of-a-parallel-draw-job-lose-their-order).
+
+| Step (1.9.0) | Where |
+|---|---|
+| Fog drawn with the wrong constants | compute `884e450372cf9ea3`, c3[2].w (density) and c3[3].xyz |
+| Constants from a parameter blender, fed by finished map queries | `main+0x4c1618`, `main+0x24ec20`, `main+0x15404c`; readback at `main+0x266bc4` |
+| Query | compute `bfd4a0130fa7163d` samples the 512x512 RGBA8 weather map |
+| Map | base draw `b41907c45e4e7c1d`, then the moving pattern `b5281515cf9c1b75` / `ac12d47be94fc40b` with c8, c9, c10 and c15 |
+| c15 bound as 0x2960 zero bytes | `main+0x16f2e0` tests the view's bit at manager (`[[main+0x3702040]]`) +0x4ac; zeros at `main+0x171634` |
+| Bit cleared, last frame's mask kept at +0x4a8 | `main+0xb4ea4`, a ModuleSystem worker |
+| Bit set, address stored later | `main+0x33b5b8`, `main+0x33c2e0`, BaseProcMgr worker 0 |
+| Zeros read | BaseProcMgr worker 1, both from the job at `main+0x1b8a70` |
+
+- The read came 0.4 to 10.8 ms after the set in good frames. All 40 bad frames of one log bound the zero block and none of the 200 good ones did.
+- With the cut (`patches.py` `CUTS`; 1.8.0 at `main+0x13a480`) the density had one value in 4,800 samples on Turnip R4, against 16 to 18 % wrong before, and 0 of 240 recorded pictures had the haze. In 22 s of driving it changed smoothly. On the phone's system driver: none wrong in 4,800 samples, 20 to 22 % once the original words were written back into the running game.
+- The cut is part of the rewritten module: a pack made before it keeps the flicker until the game is prepared again.
+- [Issue #1164](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1164) (1.8.0, haze over cliffs changing for one frame) fits this cause; not confirmed on that device.
+
+## Fog rectangles on the system driver (Android)
+
+Resolved (2026-12-26, 1.9.0 on Adreno 740, Qualcomm V@0676). Rectangles in the colour of the fog covered the scene on a grid of tiles, from a few blocks at the start line of Mario Bros. Circuit to most of the road elsewhere. The pattern changed from frame to frame. The HUD was clean, and Turnip does not show it. The cause is the driver's [depth copy interpolation](../../../docs/reference/rendering.md#depth-copy-interpolation-on-older-qualcomm-drivers-android).
+
+- The pass: agl's half resolution depth, a depth-only screen triangle into 640x360 from the 1280x720 depth, vertex `97c9b39cd1b2ef6b`, pixel `27e0acde07ad5dd7` (the pixel shader of Donkey Kong Bananza's copy). With its draws skipped (`DM_VK_SKIP_FS`) the pattern froze: no pixel of the sampled region changed by more than 20 levels between shots, against 8 to 12 % before. Clear, barrier, render area and LRZ switches changed the pattern and never removed it.
+- The vertex shader is not Bananza's. It compares the sizes of two textures and, when the target is smaller, moves the coordinate by -0.01 source texels. At half size each pixel centre falls on the corner of four texels, so the offset decides which one nearest sampling reads. The profile's `vk_depth_copy` row has `down` for it.
+- With the row: no rectangles in the introduction, the countdown, at the start line and in 21 s of driving.
+
 ## Aspect ratio (Android; 1.8.0)
 
 Current (2026-11-13, branch `mkw-wide`). Game settings > Aspect ratio lists 21:9, 4:3, 10:9 and 1:1 (`aspect` rows of `game.tsv`; Screen shape appears with them) and sets `DM_VK_PICTURE_ASPECT`: the present fits the game's 16:9 frame into that shape. Five observation gates on main `d00e4f399e411d0613aa8d26b1c02fef` (`patches.py` `OBS`, host `dm/host/android/mkw_wide.c`, shared parts in `wide_shape.h`) make the 3D cameras and the 2D layer follow it; 16:9 and any other main build run no callback.
@@ -427,6 +455,10 @@ Current test on the AYN Thor. The two imports produced seven and 47 files respec
 - [Learning which graphics pipelines a scene needs](../../../docs/reference/rendering.md#learning-which-graphics-pipelines-a-scene-needs).
 
 - [The frame step follows a movie's picture rate](../../../docs/reference/frame-rate.md#the-frame-step-follows-a-movies-picture-rate) during the course introduction.
+- [Depth copy interpolation on older Qualcomm drivers](../../../docs/reference/rendering.md#depth-copy-interpolation-on-older-qualcomm-drivers-android): fog coloured rectangles over the scene ([Fog rectangles on the system driver](#fog-rectangles-on-the-system-driver-android); resolved by `vk_depth_copy`, 2026-12-26).
+- [A 2D layer skipped for a background pipeline is missing from a copied picture](../../../docs/reference/rendering.md#a-2d-layer-skipped-for-a-background-pipeline-is-missing-from-a-copied-picture-android): the route map before a Grand Prix had the "Start Grand Prix?" menu where the sea belongs, on a start without the picture's pipelines (resolved).
+- [Two first tasks of a parallel draw job lose their order](../../../docs/reference/threads.md#two-first-tasks-of-a-parallel-draw-job-lose-their-order): the distant haze flickered ([Haze flicker](#haze-flicker-android); resolved by a cut, 2026-12-26).
+- [Slow motion while a 60 Hz clip plays beside the scene](../../../docs/reference/frame-rate.md#slow-motion-while-a-60-hz-clip-plays-beside-the-scene) in the first scenes after boot at a 30 fps cap (1.9.0, 2026-12-25; checked on the phone in Crown City, whose clip loops for the whole race: 600 updates in 467 to 512 frames over 10 s, fewer only in the two windows with pipeline stalls).
 
 - [Mesh output runs out of storage within a submission](../../../docs/reference/rendering.md#mesh-output-runs-out-of-storage-within-a-submission). Issue #1164 logged 128.1–128.7 MiB requests against a 128 MiB limit, including after the batch limit fell to 16 draws. The connection to the flicker remains open.
 

@@ -83,6 +83,7 @@ The launcher follow-up used PCHTXT to exchange the same course names and reorder
 
 ## Found on this game
 
+- [The pipeline preparation waited for the game's first pipeline](../../../docs/reference/rendering.md#the-pipeline-preparation-waited-for-the-games-first-pipeline-android). Resolved.
 - [Executable mods start with an empty shader library](../../../docs/reference/packing.md#executable-mods-start-with-an-empty-shader-library).
 - [A mod targets another game build](../../../docs/reference/packing.md#a-mod-targets-another-game-build).
 - [Imported mod files sit above the RomFS root](../../../docs/reference/packing.md#imported-mod-files-sit-above-the-romfs-root).

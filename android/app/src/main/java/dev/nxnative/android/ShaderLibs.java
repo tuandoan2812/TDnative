@@ -358,11 +358,12 @@ final class ShaderLibs {
     }
 
     /**
-     * The phone's time for a shaders step that translates n shaders, as "a-b" minutes: the split of the dump (4-8 min, android/ONDEVICE.md "Time and power"), each shader
-     * translated (45-80 ms: the step's 20-35 min for DKB's 22,852 less the split), and the library written and checked (about 1 min)
+     * The phone's time for a shaders step that translates n shaders, as "a-b" minutes: the split of the dump, the library written and checked (together 1-3 min), and each
+     * shader translated (10-30 ms with the four workers). Measured on an AYN Thor (docs/reference/packing.md, "Timings of a whole Prepare on a phone"): 8 ms a shader in
+     * Mario Kart 8 Deluxe, 17 in Donkey Kong Bananza, the split 7 to 88 s; the upper end is for phones about half as fast
      */
     static int[] minutes(int n) {
-        int lo = 4 + 1 + (int) Math.round(n * 0.045 / 60), hi = 8 + 1 + (int) Math.ceil(n * 0.080 / 60);
+        int lo = 1 + (int) Math.round(n * 0.010 / 60), hi = 3 + (int) Math.ceil(n * 0.030 / 60);
         return new int[] {lo, Math.max(hi, lo + 1)};
     }
 
@@ -648,8 +649,8 @@ final class ShaderLibs {
     }
 
     /**
-     * A whole Prepare (the code rewritten, then every shader of the game's map, n: Profile.shaderTotal) as "a-b" minutes: the rewrite's 2-5 minutes on the phone
-     * (Donkey Kong Bananza 74 s, ONDEVICE.md "Phone test status") and the shaders step as {@link #minutes}. DKB (22,852 shaders) 24-45, Mario Kart World (11,604) 16-30
+     * A whole Prepare (the code rewritten, then every shader of the game's map, n: Profile.shaderTotal) as "a-b" minutes: the rewrite's 1-4 minutes on the phone
+     * (Mario Kart 8 Deluxe 1, Donkey Kong Bananza 2) and the shaders step as {@link #minutes}. DKB (22,852 shaders) 6-19, Mario Kart World (11,604) 4-13
      */
     static String jobMinutesText(int n) {
         int[] m = jobMinutes(n);
@@ -659,7 +660,7 @@ final class ShaderLibs {
     /** The same as two numbers (the update and setup dialogs) */
     static int[] jobMinutes(int n) {
         int[] m = minutes(n);
-        return new int[] {m[0] + 2, m[1] + 5};
+        return new int[] {m[0] + 1, m[1] + 4};
     }
 
     /** The profile's selected shader set: its file in dm/games/&lt;title ID&gt;/ (rows "key&lt;TAB&gt;stage"; android/SHADERS.md "Selected shaders") */

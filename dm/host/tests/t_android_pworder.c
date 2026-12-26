@@ -317,9 +317,15 @@ static void test_learn(void) {
     rec.key[0] = 100;
     CHECK(!strcmp(vkpr_reason(buf, list_size, &rec, body), "unseen shaders"), "missing shader");
     q.limit = 3;
-    CHECK(vkpr_fits(0, 3000, 0) && vkpr_fits(2400, 3000, 4), "sample jobs and admit exact fit");
-    CHECK(!vkpr_fits(2500, 3000, 4) && vkpr_fits(2500, 3000, 6), "adjust to measured throughput");
-    CHECK(!vkpr_fits(3001, 3000, 0), "no budget underflow");
+    CHECK(vkpr_fits(0, 3000, 0, 1) && vkpr_fits(2400, 3000, 4, 1), "sample jobs and admit exact fit");
+    CHECK(!vkpr_fits(2500, 3000, 4, 1) && vkpr_fits(2500, 3000, 6, 1), "adjust to measured throughput");
+    CHECK(!vkpr_fits(3001, 3000, 0, 1), "no budget underflow");
+    CHECK(vkpr_fits(2900, 3000, 3, 4) && vkpr_fits(2400, 3000, 4, 0), "the first jobs are samples; no worker counts as one");
+    CHECK(vkpr_fits(2400, 3000, 16, 4) && !vkpr_fits(2500, 3000, 16, 4), "a job of four workers takes four times the wall time per job");
+    CHECK(vkpr_parts_next(1, 0, 9000, 1000, 1000, 40, 4), "ahead of the game's first pipeline the pairs have all the time");
+    CHECK(!vkpr_parts_next(1, 1, 9000, 1000, 1000, 40, 4) && !vkpr_parts_time(1, 1, 9000, 1000), "a frame that waits past the budget is not kept waiting");
+    CHECK(vkpr_parts_next(1, 1, 1500, 1000, 4000, 4, 4) && !vkpr_parts_next(1, 1, 3500, 1000, 4000, 4, 4), "a frame that waits: the budget and the estimate hold");
+    CHECK(!vkpr_parts_next(0, 0, 4000, 1000, 4000, 4, 4) && vkpr_parts_next(0, 0, 3999, 1000, 4000, 1, 4), "a budget the user gave is kept in either case");
     vkpr_row expensive = {.first = 301, .frames = 1, .build_us = 100000};
     vkpr_row cheap = {.first = 298, .frames = 1};
     CHECK(vkpr_start(&expensive) == 295 && vkpr_priority(&expensive) < vkpr_priority(&cheap),

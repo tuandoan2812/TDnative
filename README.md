@@ -44,6 +44,7 @@ A version starting with `v` is a package revision. The app checks your dump agai
 | [The Legend of Zelda: Ocarina of Time](dm/games/0400486024DEC000/README.md) | 1.1.1 | Experimental | First launches can take several minutes while the pipeline cache fills. |
 | [The Legend of Zelda: Tears of the Kingdom - Nintendo Switch 2 Edition](dm/games/0400F2C0115B6001/README.md) | 1.4.3 | Experimental |  |
 | [Xenoblade Chronicles 3 - Nintendo Switch 2 Edition](dm/games/040074F013262001/README.md) | 3.0.0 | Experimental | Turnip recommended. |
+| [Xenoblade Chronicles 2 - Nintendo Switch 2 Edition](dm/games/0400E95004038001/README.md) | v1114112 | Bring-up | Turnip recommended. |
 | [Yoshi and the Mysterious Book](dm/games/0400245021D2C000/README.md) | 1.0.2 | Experimental |  |
 
 <details>

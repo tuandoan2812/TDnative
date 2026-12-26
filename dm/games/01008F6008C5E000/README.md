@@ -106,6 +106,7 @@ The v786432 full scan found 35,937 shaders. The 3,279 absent keys exactly match 
 
 ## Found on this game
 
+- **Resolved:** [The plan of a Trinity split reads every pack](../../../docs/reference/packing.md#the-plan-of-a-trinity-split-reads-every-pack), and [Reads of an NX archive's NCA files open the archive each time](../../../docs/reference/packing.md#reads-of-an-nx-archives-nca-files-open-the-archive-each-time).
 - [A targeted Trinity split still reads every pack](../../../docs/reference/packing.md#a-targeted-trinity-split-still-reads-every-pack) (resolved).
 
 The other findings are Scarlet's ([Found on this game](../0100A3D008C5C000/README.md#found-on-this-game)).

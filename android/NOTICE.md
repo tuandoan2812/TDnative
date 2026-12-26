@@ -65,7 +65,9 @@ anew for this host, which rewrites the modules at pipeline time instead of in th
 
 The on-device packer's Python home (`assets/pack/python.zip`) carries, besides the [CPython](https://www.python.org/) Android build (PSF License),
 [Capstone](https://www.capstone-engine.org/) 5.0.9 (BSD-3-Clause) and [python-lz4](https://github.com/python-lz4/python-lz4) 4.4.5 (BSD-3-Clause, with LZ4's BSD-2-Clause
-sources). Since 0.2.2 the APK also carries `lib/arm64-v8a/libzbicdec.so`, which decodes the ZBIC segments of system 22.0.0+ modules for the packer's
+sources). Three of CPython's own modules are built again from their sources, optimized (`android/ondevice/build.sh`): `_zstd` with
+[Zstandard](https://github.com/facebook/zstd) 1.6.0 (BSD), `_lzma` with [XZ Utils](https://tukaani.org/xz/)' liblzma 5.4.6 (public domain) and `_sha2` with
+[HACL*](https://github.com/hacl-star/hacl-star)'s SHA-2 (MIT), as python.org's build has them. Since 0.2.2 the APK also carries `lib/arm64-v8a/libzbicdec.so`, which decodes the ZBIC segments of system 22.0.0+ modules for the packer's
 `dm/tools/nso.py`: [Zstandard](https://github.com/facebook/zstd) 1.6.0's decoder by Meta (BSD; zstd is BSD or GPL-2.0, the BSD terms are taken), unmodified, with
 an independent reader of ZBIC's entropy tables and the ZBIC frame magic (MIT, Banana Native), written from a description of the format with no code from any other
 ZBIC implementation ([dm/third_party/zstd-zbic](../dm/third_party/zstd-zbic/README.md), zstd's licence in its `LICENSE`). Thanks to

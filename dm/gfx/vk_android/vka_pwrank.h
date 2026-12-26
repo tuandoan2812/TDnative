@@ -219,9 +219,20 @@ static inline uint32_t vkpr_scene(uint64_t anchor, uint32_t frame) {
     return hint > UINT32_MAX - step ? 0 : hint + step;
 }
 // Estimate one more speculative job from observed wall time. Always
-// sample the first jobs and never subtract past the deadline.
-static inline int vkpr_fits(uint64_t elapsed, uint64_t budget, uint32_t done) {
-    return elapsed < budget && (done < 4 || elapsed / done <= budget - elapsed);
+// sample the first jobs and never subtract past the deadline. With several
+// workers a job takes one of them that many times the wall time per job.
+static inline int vkpr_fits(uint64_t elapsed, uint64_t budget, uint32_t done, uint32_t workers) {
+    if (workers < 1) workers = 1;
+    return elapsed < budget && (done < 4 || elapsed * workers / done <= budget - elapsed);
+}
+// Whether the pass over the profile's pairs may go on. The preparation starts while the game boots, and until a frame waits for it (held) its time costs nobody
+// anything: the budget and the estimate count from there on only. A budget the user gave (not automatic) is always kept.
+static inline int vkpr_parts_time(int automatic, int held, uint64_t now, uint64_t end) {
+    return (automatic && !held) || now < end;
+}
+static inline int vkpr_parts_next(int automatic, int held, uint64_t now, uint64_t start, uint64_t end, uint32_t done, uint32_t workers) {
+    if (!vkpr_parts_time(automatic, held, now, end)) return 0;
+    return !automatic || !held || vkpr_fits(now - start, end - start, done, workers);
 }
 // Exact records get first use of the default startup budget. A shorter
 // history-based allowance also caps the time spent after exact work.

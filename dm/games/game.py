@@ -749,10 +749,11 @@ def header_one(g):
                 else:
                     sys.exit(f'{g.id}: option unknown attribute (expected restart|live|settings, implies=<ENV>, needs=<marker>): {tok}')
     depth_copy = g.values('vk_depth_copy')
-    if depth_copy and (len(depth_copy) != 1 or len(depth_copy[0]) != 2 or
-                       not all(re.fullmatch(r'[0-9a-f]{16}', key) for key in depth_copy[0])):
-        sys.exit(f'{g.id}: vk_depth_copy takes one vertex and one fragment shader key')
-    depth_vs, depth_fs = depth_copy[0] if depth_copy else ('0', '0')
+    if depth_copy and (len(depth_copy) != 1 or len(depth_copy[0]) not in (2, 3) or depth_copy[0][2:] not in ([], ['down']) or
+                       not all(re.fullmatch(r'[0-9a-f]{16}', key) for key in depth_copy[0][:2])):
+        sys.exit(f'{g.id}: vk_depth_copy takes one vertex and one fragment shader key, and optionally down')
+    depth_vs, depth_fs = depth_copy[0][:2] if depth_copy else ('0', '0')
+    depth_down = int(bool(depth_copy) and len(depth_copy[0]) == 3)
     # Shaders whose subgroup operations run as subgroups of one invocation on Qualcomm's own driver even where the device has them (vka_shader.c single_lane, one_lane_forced;
     # a workaround, Android): one key per row
     sol = []
@@ -861,6 +862,7 @@ def header_one(g):
          '#define DM_GAME_WINDOW_FN {' + (', '.join(wfn) or '{"", 0, 0, 0, 0}') + '}', f'#define DM_GAME_NWINDOW_FN {len(wfn)}',
          '#define DM_GAME_SHAPE_TABLE {' + (', '.join(shp) or '{"", "", {0}}') + '}', f'#define DM_GAME_NSHAPE_TABLE {len(shp)}',
          f'#define DM_GAME_DEPTH_COPY_VS 0x{depth_vs}ull', f'#define DM_GAME_DEPTH_COPY_FS 0x{depth_fs}ull',
+         f'#define DM_GAME_DEPTH_COPY_DOWN {depth_down}',
          '#define DM_GAME_SUBGROUP_ONE_LANE {' + (', '.join(sol) or '0') + '}', f'#define DM_GAME_NSUBGROUP_ONE_LANE {len(sol)}',
          '#define DM_GAME_MESH_VEGETATION_CUT {' + (', '.join(f'0x{k}ull' for k in vegetation) or '0') + '}',
          f'#define DM_GAME_NMESH_VEGETATION_CUT {len(vegetation)}',
@@ -1002,7 +1004,13 @@ def write_if_changed(out, text):   # written only when it changes: make runs thi
     out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
     data = text.encode('utf-8')
     if not (out.exists() and out.read_bytes() == data):
-        tmp = out.with_name(out.name + '.tmp'); tmp.write_bytes(data); tmp.replace(out)
+        # Host and graphics tests can generate the same header concurrently.
+        # Each writer owns its staging file until the atomic rename.
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=out.parent) as stage:
+            tmp = Path(stage) / out.name
+            tmp.write_bytes(data)
+            tmp.replace(out)
 
 
 if __name__ == '__main__':

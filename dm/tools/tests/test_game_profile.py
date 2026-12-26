@@ -32,11 +32,36 @@ class DepthCopy(unittest.TestCase):
     def test_shader_pair(self):
         pair = 'vk_depth_copy\t0123456789abcdef\tfedcba9876543210\n'
         self.assertEqual(header(pair), (0, ''))
-        for rows in (pair + pair, pair.replace('0123456789abcdef', '123'),
+        self.assertEqual(header(pair.replace('\n', '\tdown\n')), (0, ''))
+        for rows in (pair + pair, pair.replace('\n', '\tup\n'), pair.replace('\n', '\tdown\tdown\n'), pair.replace('0123456789abcdef', '123'),
                      pair.replace('fedcba9876543210', 'invalid'), 'vk_depth_copy\t0123456789abcdef\n'):
             rc, out = header(rows)
             self.assertNotEqual(rc, 0)
             self.assertIn('vk_depth_copy', out)
+
+
+class ConcurrentHeaders(unittest.TestCase):
+    def test_host_and_graphics_publish_the_same_header(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from unittest.mock import patch
+        from dm.games.game import write_if_changed
+
+        ready = Barrier(2)
+        replace = Path.replace
+        def publish(path, target):
+            ready.wait(timeout=10)   # both writers have finished their temporary file
+            return replace(path, target)
+
+        with tempfile.TemporaryDirectory() as d:
+            header = Path(d, 'game_profile.h')
+            with patch.object(Path, 'replace', publish), ThreadPoolExecutor(2) as pool:
+                list(pool.map(lambda _: write_if_changed(header, 'profile'), range(2)))
+            self.assertEqual(list(Path(d).iterdir()), [header])
+            self.assertEqual(header.read_bytes(), b'profile')
+            before = header.stat().st_mtime_ns
+            write_if_changed(header, 'profile')
+            self.assertEqual(header.stat().st_mtime_ns, before)
 
 
 class HeaderEncoding(unittest.TestCase):

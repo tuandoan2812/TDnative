@@ -825,14 +825,14 @@ class Launcher(unittest.TestCase):
         self.assertEqual(self.java('translate', '', '66d1dd2cd5ff'), '-1')
         self.assertEqual(self.java('translate', '66d1dd2cd5ff=0', '66d1dd2cd5ff'), '0')
         lo, hi, text = self.java('minutes', 22852).split(' ', 2)
-        self.assertTrue(18 <= int(lo) <= 25 and 32 <= int(hi) <= 42, (lo, hi))   # the full step's 20-35 minutes (android/ONDEVICE.md)
+        self.assertTrue(4 <= int(lo) <= 7 and 12 <= int(hi) <= 20, (lo, hi))   # the full step's 7 minutes on an AYN Thor (docs/reference/packing.md), and phones half as fast
         lo2, hi2, _ = self.java('minutes', 2322).split(' ', 2)
-        self.assertTrue(int(lo2) < int(lo) and int(hi2) < int(hi) and int(lo2) >= 5)
+        self.assertTrue(int(lo2) < int(lo) and int(hi2) < int(hi) and int(lo2) >= 1)
         self.assertRegex(text, r'^about \d+-\d+ minutes$')
-        # A whole Prepare: the rewrite and the shaders step, by the game's shader count (DKB 22,852 within the 30-45 minutes measured and estimated, MKW 11,604 less)
+        # A whole Prepare: the rewrite and the shaders step, by the game's shader count (DKB 22,852 around the 9 minutes measured, MKW 11,604 less)
         dkb = [int(x) for x in re.fullmatch(r'about (\d+)-(\d+) minutes', self.java('job', 22852)).groups()]
         mkw = [int(x) for x in re.fullmatch(r'about (\d+)-(\d+) minutes', self.java('job', 11604)).groups()]
-        self.assertTrue(dkb[0] >= int(lo) and 40 <= dkb[1] <= 50 and mkw[0] < dkb[0] and mkw[1] < dkb[1], (dkb, mkw))
+        self.assertTrue(dkb[0] >= int(lo) and 15 <= dkb[1] <= 25 and mkw[0] < dkb[0] and mkw[1] < dkb[1], (dkb, mkw))
 
 
 class RequireAll(unittest.TestCase):

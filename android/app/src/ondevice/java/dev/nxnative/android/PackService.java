@@ -763,7 +763,7 @@ public final class PackService extends Service {
         String keysFrom = ShaderLibs.SELECTED;   // where the shaders step's key list comes from, for its log line
         String absentFile = "";   // the shaders this dump lacks (absent-shaders.tsv), for vk_android_build.py's pair expansion (DMSH_VK_ABSENT_FILE)
         String otherVersionsNote = null;   // the line for a dump that lacks only other listed versions' shaders (ShaderLibs.otherVersionsLine), for the step's log
-        // The tools' arguments: the in-process forms (pack_android.py --in-process: the rewriter in the same Python; shader_split.py with J=1 below: no process pool;
+        // The tools' arguments: the in-process forms (pack_android.py --in-process: the rewriter in the same Python; shader_split.py: worker interpreters, no processes;
         // vk_android_build.py with the translator and the validator as libraries, XLATE / SPIRV_VAL below; the app's process must not fork, ONDEVICE.md "No subprocesses").
         // The split is resumable by RomFS file: its scan results are kept in the app's own storage (Job.splitScan, DM_SPLIT_RESUME, shader_split.py ScanCache) and a rerun scans only the files
         // that have none; it writes its outputs into split/ at its end, which counts as complete only once its marker is written after them (Outputs: no folder is
@@ -879,7 +879,8 @@ public final class PackService extends Service {
         PackEngine.setenv("DM_GAME", j.titleId());
         PackEngine.setenv("DM_REWRITE_J", "1");
         PackEngine.setenv("NX_PACK_JOBS", String.valueOf(workers));
-        PackEngine.setenv("J", s.equals("split") ? "1" : String.valueOf(workers));   // the split's J is its process pool: 1 = in this process
+        // the split's J: the worker interpreters that scan the game's files (shader_split.py Interpreters, fewer when memory is short), as many as the shaders step's
+        PackEngine.setenv("J", String.valueOf(s.equals("split") ? PackPolicy.workers(CpuCores.shaderWorkers(), thermal) : workers));
         PackEngine.setenv("DM_SPLIT_RESUME", splitScan.getPath());   // the split's kept scan results (only shader_split.py reads it)
         PackEngine.setenv("DM_SPLIT_REUSE", s.equals("split") ? new File(getCacheDir(), "split-reuse/" + j.titleId()).getPath() : "");
         // the dump the split's RomFS is of: a program n > 0 (a Switch 2 Edition's program 1) keeps its shaders in its application's add-ons, which the split then

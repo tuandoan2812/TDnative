@@ -96,6 +96,7 @@ The v131072 full scan on the AYN Thor matched the profile and found [one shader 
 - [GameShare HID feature query opens the service](../../../docs/reference/services.md#gameshare-hid-feature-query-opens-the-service): base v0 aborted at startup on the Mac (upstream nxnative); the host now answers `GetSupportedHidFeatureSet`.
 - [Shared fonts depend on the phone's fonts (one Roboto for six types)](../../../docs/reference/services.md#shared-fonts-depend-on-the-phones-fonts-one-roboto-for-six-types): issue #223; the APK's Noto Sans is now `standard.ttf`, per-type order in the host. Phone check open.
 - SDK 21 socket initialization and overloads, and socket poll with nothing to wait on.
+- [Loopback sockets served offline](../../../docs/reference/services.md#loopback-sockets-served-offline) (update v131072, 2026-12-24): a null read at start (`main+0xbe2ce6c`) once offline socket errors reached libc errno. Its libuv loops wake through a TCP pair on 127.0.0.1, which the host now serves.
 - SDK 21's `OutputStream` on a virtual output device, and SDK 21's hardware Opus decoder manager (`InitializeHardwareOpusDecoderManager`, etc. in `hle_codec.c`).
 - `nn::chat`: `GetChattingUid`, VirtualCamera family, `GetRealtimeAudioLevels`, `ShowLocalCameraConfiguration`, `GetCameraImageProcessingModeForVirtualCamera`.
 - `nn::oe`: `BeginPresentPhotographedContents`, `EndPresentPhotographedContents`, `ExitApplicationAndGoBackToInStoreDemoMenu`.

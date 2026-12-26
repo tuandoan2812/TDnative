@@ -479,6 +479,7 @@ static void *motion_thread(void *arg) {
     }
     nxin_shake sh = {0}; const char *e = getenv("DM_SHAKE_G"); sh.thr = e && atof(e) > 0 ? (float)atof(e) : 1.5f;
     float a[3] = {0, 0, 9.80665f}; int have_a = 0;
+    nxin_sensor_skew skew = {0}; int64_t skew_add = 0; int skew_logs = 0;   // the gyroscope's clock behind the host's (nxin_sensor_skew_feed)
     // The gyroscope's delivery, logged 10 s after the start and then every minute: how many samples, their spacing by the sensor's clock, and how long after its measurement a sample got here
     struct { uint64_t t0, last, n, late_max, gap_max, late_sum, every; } ms = {.every = 10000000000ull};
     while (atomic_load(&g_mo_run)) {
@@ -488,7 +489,22 @@ static void *motion_thread(void *arg) {
           // A sensor event carries the time it was measured (CLOCK_BOOTTIME); off moves it onto the host clock, so events that waited for this thread keep their real
           // spacing: stamped on arrival, events read together were turning counted as none
           struct timespec bt; clock_gettime(CLOCK_BOOTTIME, &bt);
-          uint64_t now = now_ns(); int64_t off = (int64_t)now - ((int64_t)bt.tv_sec * 1000000000ll + bt.tv_nsec);
+          // BOOTTIME includes suspend. The host's MONOTONIC clock stops while asleep,
+          // so it cannot tell the lag estimator when to discard pre-sleep samples.
+          uint64_t now = now_ns(), boot = (uint64_t)bt.tv_sec * 1000000000ull + bt.tv_nsec;
+          int64_t off = (int64_t)now - (int64_t)boot;
+          // The sensor's clock behind CLOCK_BOOTTIME (after deep sleep, GitHub issue #3256): the read's gyroscope samples move later by what their clock lags beyond delivery
+          int64_t newest = INT64_MIN;
+          for (ssize_t i = 0; i < n; i++) if (ev[i].type == ASENSOR_TYPE_GYROSCOPE && ev[i].timestamp > newest) newest = ev[i].timestamp;
+          if (newest != INT64_MIN) {
+              int64_t was = skew_add; skew_add = nxin_sensor_skew_feed(&skew, boot, (int64_t)boot - newest);
+              if ((skew_add > 0) != (was > 0) && skew_logs < 20) {
+                  skew_logs++;
+                  if (skew_add > 0) LOG("input: phone gyroscope: its samples are stamped %.0f ms behind the host clock (the sensor's clock fell behind, as across a deep sleep): their times move %.0f ms later, their spacing kept",
+                                        (double)((int64_t)boot - newest) / 1e6, (double)skew_add / 1e6);
+                  else LOG("input: phone gyroscope: its sensor's clock has caught up with the host clock: the samples' own times again");
+              }
+          }
           for (ssize_t i = 0; i < n; i++) {
             if (ev[i].type == ASENSOR_TYPE_ACCELEROMETER) {
                 memcpy(a, ev[i].acceleration.v, sizeof a); have_a = 1;
@@ -500,7 +516,7 @@ static void *motion_thread(void *arg) {
             } else if (ev[i].type == ASENSOR_TYPE_GYROSCOPE && have_a) {
                 float acc_s[3], rot_s[3];
                 nxin_motion_to_switch(atomic_load(&g_rotation), a, ev[i].vector.v, acc_s, rot_s);
-                int64_t ts = ev[i].timestamp + off; uint64_t t = ts > 0 && (uint64_t)ts < now ? (uint64_t)ts : now;   // the sample's own time, never in the future
+                int64_t ts = ev[i].timestamp + off + skew_add; uint64_t t = ts > 0 && (uint64_t)ts < now ? (uint64_t)ts : now;   // the sample's own time, never in the future
                 dm_motion_set_switch_at(0, acc_s, rot_s, t);
                 if (!ms.t0) ms.t0 = now;
                 if (ms.last && t > ms.last && t - ms.last > ms.gap_max) ms.gap_max = t - ms.last;

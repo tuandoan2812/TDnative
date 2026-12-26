@@ -115,18 +115,21 @@ static inline int vkpg_may_enter(const vkpg_state *s, int slots, int frame, int 
     return s->busy < slots;
 }
 
-// Which graphics draws wait (bounded, DM_VK_PSO_WAIT_MS) for an unbuilt pipeline under DM_VK_PSO_ASYNC instead of being skipped: any draw whose outputs later passes
-// or later frames read, or that paints the opaque scene surface over the cleared/sky background. Only a blended single-target draw on a full-size target with no memory,
-// depth/stencil or discard side effects (a translucent particle, decal or overlay whose absence costs one frame of that object alone) is skipped while compiling
+// Which graphics draws wait for an unbuilt pipeline under DM_VK_PSO_ASYNC instead of being skipped (bounded by DM_VK_PSO_WAIT_MS only with DM_VK_PSO_DROP=1): any draw whose
+// outputs later passes or later frames read, or that paints the opaque scene surface over the cleared/sky background. A colour draw that no depth test limits waits too: it is
+// a layer of a 2D picture (menus, HUD, a full-screen effect), and a game may compose such a picture once and copy it. The copy then lacks the layer for good, though the target
+// itself is drawn every frame: Mario Kart World's route map kept the menu before it as its background. Only a blended, depth-tested single-target draw on a full-size target
+// with no memory, depth/stencil or discard side effects (a particle or decal of a 3D scene, whose absence costs one frame of that object alone) is skipped while compiling
 enum { VKPG_SMALL_TARGET_PX = 960 * 540 };
-enum { VKPG_WAIT_NONE = 0, VKPG_WAIT_MEM, VKPG_WAIT_DISCARD, VKPG_WAIT_DS, VKPG_WAIT_MRT, VKPG_WAIT_OFFSCREEN, VKPG_WAIT_OPAQUE };
-static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_ds, int writes_opaque, uint32_t ncolor_written, uint32_t target_w, uint32_t target_h) {
+enum { VKPG_WAIT_NONE = 0, VKPG_WAIT_MEM, VKPG_WAIT_DISCARD, VKPG_WAIT_DS, VKPG_WAIT_MRT, VKPG_WAIT_OFFSCREEN, VKPG_WAIT_OPAQUE, VKPG_WAIT_LAYER };
+static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_ds, int writes_opaque, int depth_tested, uint32_t ncolor_written, uint32_t target_w, uint32_t target_h) {
     if (writes_mem) return VKPG_WAIT_MEM;
     if (rast_discard) return VKPG_WAIT_DISCARD;
     if (writes_ds) return VKPG_WAIT_DS;
     if (ncolor_written > 1) return VKPG_WAIT_MRT;
     if (target_w && target_h && (uint64_t)target_w * target_h <= VKPG_SMALL_TARGET_PX) return VKPG_WAIT_OFFSCREEN;
     if (writes_opaque) return VKPG_WAIT_OPAQUE;
+    if (ncolor_written && !depth_tested) return VKPG_WAIT_LAYER;
     return VKPG_WAIT_NONE;
 }
 static inline const char *vkpg_wait_why(int w) {
@@ -137,6 +140,7 @@ static inline const char *vkpg_wait_why(int w) {
     case VKPG_WAIT_MRT: return "multiple colour targets";
     case VKPG_WAIT_OFFSCREEN: return "small offscreen target";
     case VKPG_WAIT_OPAQUE: return "opaque colour";
+    case VKPG_WAIT_LAYER: return "2D layer, no depth test";
     default: return "none";
     }
 }

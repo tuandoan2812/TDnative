@@ -63,6 +63,8 @@ Update 1.4.1 (v393216) over the base game, SDK 7.3.2. Nintendo EPD's sead / agl 
 
 ## Found on this game
 
+- **Current.** The opening patch checks that the completion flag belongs to the initialization object and rejects a cleared flag or scene pointer. Synthetic locator tests cover both prologue forms.
+
 - [MediaTek touch crashes from truncated Android thread names](../../../docs/reference/threads.md#a-touch-aborts-the-game-on-some-mediatek-devices).
 
 - [Main's copies of a shader taken last, unchecked](../../../docs/reference/packing.md#mains-copies-of-a-shader-taken-last-unchecked): the registered executable's duplicates, resolved under [Files and shaders](#files-and-shaders).

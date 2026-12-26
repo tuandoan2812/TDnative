@@ -478,25 +478,34 @@ static void steps_check(int which) {
         assert(*mode == STEPS_HOLD && dm_fps_steps_fast() && nxhost_fps_limit_get() == limits[i]);
     }
     assert(dm_fps_limit_step() == 0);
-    movie_hz = 60; dm_fps_lock_tick(); assert(dm_fps_limit_step() == 60 && !dm_fps_steps_fast() && *mode == 1);
+    movie_hz = 60; dm_fps_lock_tick(); assert(dm_fps_limit_step() == 60 && dm_fps_steps_fast() && *mode == STEPS_HOLD);
     movie_hz = 0; dm_fps_lock_tick(); assert(dm_fps_limit_step() == 0 && dm_fps_steps_fast());
     nxhost_fps_limit_set(0);
     dm_fps_target_set(30, "test"); dm_fps_lock_tick(); assert(*mode == 2 && !dm_fps_steps_fast());
     dm_fps_target_set(60, "test"); dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
     *mode = 2; dm_fps_lock_tick(); assert(*mode == 2 && !dm_fps_steps_fast());
     *mode = 0; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
-    movie_hz = 60; dm_fps_lock_tick(); assert(*mode == 1 && !dm_fps_steps_fast());
+    movie_hz = 60; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
     movie_hz = 0; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
     nxhost_fps_hold60_set(0); dm_fps_lock_tick(); assert(*mode == 0 && !dm_fps_steps_fast());
     // A movie consumes a picture per present. The cap comes back immediately
     // after stop, including a change made during playback.
     dm_fps_target_set(30, "test"); dm_fps_lock_tick(); assert(*mode == 2);
-    movie_hz = 60; dm_fps_lock_tick(); assert(*mode == 1);
-    dm_fps_target_set(20, "test"); dm_fps_lock_tick(); assert(*mode == 1);
-    movie_hz = 30; dm_fps_lock_tick(); assert(*mode == 2);
+    movie_hz = 60; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && *count == 1 && dm_fps_steps_fast());
+    // Below 60 fps the updates keep up with time: two presents 1/30 s apart owe two each.
+    for (int i = 0, total = 0; i < 30; i++) {
+        g_st[0].last_ns -= 33333333;
+        dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && (*count == 1 || *count == 2) && dm_fps_steps_fast());
+        total += *count;
+        if (i == 29) assert(total >= 59);
+    }
+    *mode = 1; dm_fps_lock_tick(); assert(*mode == 1 && !dm_fps_steps_fast());   // a scene that asks for one update a frame gets that
+    *mode = 0; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
+    dm_fps_target_set(20, "test"); dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && *count <= 2 && dm_fps_steps_fast());
+    movie_hz = 30; dm_fps_lock_tick(); assert(*mode == 2 && !dm_fps_steps_fast());
     movie_hz = 0; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && *count == 3);
     dm_fps_target_set(0, "test"); dm_fps_lock_tick(); assert(*mode == 0);
-    nxhost_fps_limit_set(30); movie_hz = 59; dm_fps_lock_tick(); assert(*mode == 1);
+    nxhost_fps_limit_set(30); movie_hz = 59; dm_fps_lock_tick(); assert(*mode == STEPS_HOLD && dm_fps_steps_fast());
     movie_hz = 0; dm_fps_lock_tick(); assert(*mode == 2);
     nxhost_fps_limit_set(0); dm_fps_lock_tick(); assert(*mode == 0);
     *mode = 2; movie_hz = 60; dm_fps_target_set(30, "test"); dm_fps_lock_tick(); assert(*mode == 2);

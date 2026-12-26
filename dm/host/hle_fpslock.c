@@ -1095,9 +1095,12 @@ static void steps_tick(const lock_t *L, int r, int target, const char *src) {
     // This framework consumes one movie picture per present even when it takes
     // multiple simulation steps. A host-imposed two-step mode starves the audio
     // stream of a 60 Hz movie. Leave the game's own multiplayer mode alone.
+    // Where the game's own mode is automatic, the updates of a 60 Hz movie's frames follow
+    // elapsed time, as Hold 60's do: one update a present is slow motion below 60 fps
+    // (a clip looping on a screen beside the scene kept Mario Kart World at 36 / 60).
     int hold = n == 1 && g_st[r].game == 0 && hold60_on();
     int movie = (hold || n > 1) && g_st[r].game != 2 ? dm_movie_hz() : 0;
-    int fast = hold && !movie;
+    int fast = movie >= 50 ? g_st[r].game == 0 : hold && !movie;
     if (movie >= 50) { c = 60; n = 1; want = 1; }
     else if (movie >= 25) { c = 30; n = 2; want = 2; }
     else {
