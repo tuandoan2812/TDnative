@@ -301,12 +301,20 @@ if argv == ['--abi']: print(delta.abi_digest()); sys.exit(0)
 
 
 class _Tables:
-    """Use the split's tables beside <split>/pkg only where the profile has none."""
+    """Use generated tables for an explicitly scanned build or where the profile has none."""
     def __init__(self, game, package):
         self.game, self.rows = game, game.rows
         split = Path(package).absolute().parent
-        self.generated = {name: split / name for name in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv')
-                          if not game.table(name).is_file() and (split / name).is_file()}
+        marker = Path(package) / 'scan-version.txt'
+        scan = marker.is_file()
+        if scan and marker.read_text(encoding='ascii').strip() not in game.scan_builds():
+            sys.exit(f'[RED] {game.id}: shader package names an unexpected scan version')
+        self.generated = {}
+        for name in ('shader_map.tsv', 'shader_facts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv'):
+            if scan and not (split / name).is_file():
+                sys.exit(f'[RED] {game.id}: scanned package missing {name}')
+            if scan or not game.table(name).is_file() and (split / name).is_file():
+                self.generated[name] = split / name
 
     def table(self, name):
         return self.generated.get(name, self.game.table(name))

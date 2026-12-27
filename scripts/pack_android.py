@@ -825,6 +825,17 @@ def ue_shaders(py, rd, ed, pkg):
     return None
 
 
+def scan_package(g, pkg, ver):
+    """A full split must match both the profile and the selected version."""
+    marker = pkg / 'scan-version.txt'
+    version = f'v{ver}'
+    scanned = marker.read_text(encoding='ascii').strip() if marker.is_file() else None
+    expected = version if version in g.scan_builds() else None
+    if scanned != expected:
+        raise Error(f'{g.id}: shader package does not match {version}, split this build again')
+    return scanned is not None
+
+
 def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: the version's (romfs, exefs) when they are not vdir's own (pack_dump.version_part); aoc: add-on RomFS roots to split too; nros: collected_nros
     """The Switch shader package from the dump, as the phone's split step makes it (the version's romfs and main, android/app PackService "split"): shader_split.py into
     <pkg> (written beside it, then renamed, so a stopped split leaves no half package). Its tables go beside the package. The library is the profile's (its shader_map.tsv
@@ -859,7 +870,8 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: th
         rc = subprocess.run([py, str(SPLIT), *args], env=env).returncode
     if rc: raise Error(f'shader_split.py exit code {rc}')
     if not map_keys(tmp / 'shader_map.tsv') and not no_nvn_shaders(g): raise Error(empty_split(g, rd, tmp, pkg.with_name('split.log') if embedded else None))   # no shader read is a failure, not an empty library
-    if (g.dir / 'shader_map.tsv').is_file():
+    bundled = (g.dir / 'shader_map.tsv').is_file() and not scan_package(g, tmp / 'pkg', getattr(a, 'pack_ver', None))
+    if bundled:
         want, have = map_keys(g.dir / 'shader_map.tsv'), map_keys(tmp / 'shader_map.tsv')
         missing = sorted(want - have)
         ver = getattr(a, 'pack_ver', None)   # the dump's version: the shaders only another listed version has may be lacking (may_lack)
@@ -872,7 +884,7 @@ def split_shaders(a, g, vdir, pkg, parts=None, aoc=(), nros=None):   # parts: th
             if (g.dir / f).is_file() and table_lines(g.dir / f) != table_lines(tmp / f):   # the comment lines name the game and the split's wording at the time
                 print(f'shaders: the dump\'s {f} differs from the profile\'s ({len(have - want)} shaders more); the library is the profile\'s, its shaders found in the package by key')
     shutil.rmtree(pkg, ignore_errors=True); (tmp / 'pkg').rename(pkg)
-    absent = sorted(want - have) if (g.dir / 'shader_map.tsv').is_file() else []   # the keys only another registered build has (shader_optional.tsv): listed for a library build to leave out
+    absent = sorted(want - have) if bundled else []   # the keys only another registered build has (shader_optional.tsv): listed for a library build to leave out
     if absent:
         (pkg / '_absent.tsv').write_text(''.join(k + '\n' for k in absent))
         print(f'shaders: {len(absent)} of the profile\'s {len(want)} shaders are not in this dump (they belong to another registered build or listed version of the game, '
@@ -912,6 +924,8 @@ def pack_shaders(a, g, work, out, vdir, parts=None, aoc=()):
     stamp = lib.with_name(lib.name + '.package')
     stage('checking the shader library')
     current = library_current(lib, g)
+    if pkg.is_dir() and (g.dir / 'game.tsv').is_file():
+        scan_package(g, pkg, getattr(a, 'pack_ver', None))
     digest = shader_package_digest(pkg) if pkg.is_dir() else None
     if current and digest is not None:
         current = stamp.is_file() and stamp.read_text(encoding='ascii').strip() == digest

@@ -36,6 +36,23 @@ class Game:
     @property
     def title_id(self): return int(self.get('title_id'), 16)
 
+    def scan_builds(self):
+        """Registered versions whose Android shaders come from a full split of that build."""
+        if not self.values('shader_scan'): return {}
+        builds = self.builds()
+        out = {}
+        for row in self.values('shader_scan'):
+            if (len(row) not in (1, 2) or row[0] not in builds or row[0] in out or
+                    len(row) == 2 and not re.fullmatch('[1-9][0-9]*', row[1])):
+                raise ValueError(f'{self.id}: shader_scan needs a registered version and optional positive key count')
+            v = row[0]
+            if (v in self.words('shader_versions', '') or v in self.words('shader_covers', '') or
+                    self.table('shader_seen.tsv').is_file() or not builds[v].get('main') or
+                    sum(b.get('main') == builds[v]['main'] for b in builds.values()) != 1):
+                raise ValueError(f'{self.id}: shader_scan {v} needs a unique main outside the bundled shader builds and no selection')
+            out[v] = int(row[1]) if len(row) == 2 else None
+        return out
+
     def builds(self):
         """{version: {'display': display version, module name: build ID, ...}}"""
         out = {}
@@ -764,6 +781,7 @@ def header_one(g):
     fgl = fg_rows(g)   # the motion-vector frame generator's rows (vka_fgprof.c), Android
     api = g.get('device_api', '55.15')   # the NVN API major.minor version nvnDeviceGetInteger reports (hle_nvn.c)
     if not re.fullmatch(r'\d+\.\d+', api): sys.exit(f'{g.id}: device_api must be major.minor: {api}')
+    g.scan_builds()  # validate version-specific Android splits before making the catalog
     scov = g.words('shader_covers', '')   # additional registered builds verified to be covered by shader_versions' committed tables (Hades II v655360, FIFA 23 v196608)
     if scov:
         builds, sv = g.builds(), set(g.words('shader_versions', ''))

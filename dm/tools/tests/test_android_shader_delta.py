@@ -731,6 +731,21 @@ class Launcher(unittest.TestCase):
             self.assertEqual(self.java('same', want, have), 'false')
             self.assertEqual(self.java('same', have, want), 'false')
 
+    def test_scan_version(self):
+        profile = self.tmp / 'scan-profile'
+        split = self.tmp / 'scan-split'
+        profile.mkdir()
+        (split / 'pkg').mkdir(parents=True)
+        (profile / 'game.tsv').write_text('shader_scan\tv42\t27\n')
+        marker = split / 'pkg/scan-version.txt'
+        self.assertEqual(self.java('scan', profile, split, 41), 'false')
+        self.assertEqual(self.java('scan', profile, split, 42), 'mismatch')
+        marker.write_text('v42\n')
+        self.assertEqual(self.java('scan', profile, split, 42), 'true')
+        self.assertEqual(self.java('scan', profile, split, 41), 'mismatch')
+        marker.write_text('v41\n')
+        self.assertEqual(self.java('scan', profile, split, 42), 'mismatch')
+
     def test_absent_optional(self):
         """A split that lacks only keys of the profile's shader_optional.tsv is the profile's (PackService splitMatchesProfile), and the shaders step leaves those out;
         a missing key that is not optional, a key the profile lacks, or no shader_optional.tsv is not"""

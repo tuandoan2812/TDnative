@@ -801,7 +801,7 @@ public final class PackService extends Service {
                 // a split without some of the profile's optional shaders (shader_optional.tsv, splitMatchesProfile): the key list is the map's (or the selection's) other
                 // keys, so vk_android_build.py with DMSH_VK_REQUIRE_ALL=1 neither stops on them nor passes a shader that did not build
                 // (or the shaders only another version in the profile's shader_versions has, ShaderLibs.otherVersionKeys: a dump of one of the versions the tables are the union of)
-                List<String> absent = j.tryAnyway() || engine.simulated() ? null
+                List<String> absent = j.tryAnyway() || engine.simulated() || new File(split, "pkg/scan-version.txt").isFile() ? null
                         : ShaderLibs.absentOptional(new File(PackNative.repo(), "dm/games/" + j.titleId()), new File(split, "shader_map.tsv"), j.version());
                 if (absent != null) {
                     if (selected == null) selected = new java.util.ArrayList<>(new java.util.TreeSet<>(ShaderLibs.mapKeys(new File(PackNative.repo(), "dm/games/" + j.titleId() + "/shader_map.tsv"))));
@@ -1008,6 +1008,7 @@ public final class PackService extends Service {
             // Try anyway relaxes the comparison, not the requirement that the split found shaders (pack_android.py empty_split).
             empty = !ShaderLibs.noShaderStep(j.titleId()) && !ShaderLibs.hasShaderEntry(have);
             if (!empty) {
+                if (ShaderLibs.scanPackage(want.getParentFile(), split, j.version())) return null;
                 if (!want.isFile() || j.tryAnyway()) return null;
                 if (ShaderLibs.sameMap(want, have)) return null;   // compare rows, ignoring the split tool's header comments
                 if (ShaderLibs.absentOptional(want.getParentFile(), have, j.version()) != null) return null;

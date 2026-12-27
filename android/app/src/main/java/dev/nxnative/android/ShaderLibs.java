@@ -745,6 +745,21 @@ final class ShaderLibs {
      */
     static List<String> absentOptional(File profile, File splitMap) throws IOException { return absentOptional(profile, splitMap, -1); }
 
+    /** A full scan is selected by the splitter from the main build ID. Check it against the chosen version. */
+    static boolean scanPackage(File profile, File split, long version) throws IOException {
+        String wanted = "v" + version;
+        File marker = new File(split, "pkg/scan-version.txt");
+        boolean scanned = marker.isFile();
+        boolean expected = false;
+        for (String line : Files.readAllLines(new File(profile, "game.tsv").toPath(), StandardCharsets.UTF_8)) {
+            String[] c = line.split("\t", 3);
+            if (c.length >= 2 && c[0].equals("shader_scan") && c[1].equals(wanted)) expected = true;
+        }
+        if (scanned != expected || scanned && !wanted.equals(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.US_ASCII).trim()))
+            throw new IOException("Shader scan does not match " + wanted);
+        return scanned;
+    }
+
     // A profile whose shader tables are the union of several versions of the game (game.tsv shader_versions), prepared from a dump of one of them. shader_split.py
     // prefixes the source of a shader that first appears in a later version with that version (/v1507328/Common/..., main@v1507328; the first version's rows carry
     // none), so a dump of one listed version may lack exactly the rows tagged with the other listed versions: they count as optional (absentOptional below), with no

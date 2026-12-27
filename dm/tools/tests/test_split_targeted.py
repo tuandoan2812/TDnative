@@ -262,6 +262,19 @@ class Targeted(unittest.TestCase):
         self.write('Zdup/cross.bnsh', bnsh(vs(2), ps(1)))
         self.assertIn('not taken', self.split('different', True)[1])
 
+    def test_registered_scan_preserves_bundled_build(self):
+        full, _ = self.split('original', False)
+        self.profile_from(full)
+        with (self.prof / 'game.tsv').open('a') as f:
+            f.write('shader_versions\tv0\nbuild\tv1\t1.0.1\tmain=' + 'ab' * 16 + '\nshader_scan\tv1\t6\n')
+        old, _ = self.split('old', True)
+        self.same(full, old)
+        self.main.write_bytes(b'NSO0' + bytes(60) + bytes.fromhex('ab' * 16) + bytes(176))
+        self.write('Shader/new.bnsh', bnsh(vs(3), ps(3)))
+        new, _ = self.split('new', True)
+        self.assertEqual((new / 'pkg/scan-version.txt').read_text(), 'v1\n')
+        self.assertNotEqual((new / 'shader_map.tsv').read_bytes(), (old / 'shader_map.tsv').read_bytes())
+
     def test_another_build_takes_the_full_scan(self):
         full, _ = self.split('full', False); self.profile_from(full)
         self.game_tsv('00' * 16)

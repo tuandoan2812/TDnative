@@ -6634,7 +6634,10 @@ def split_main():
     inputs = sys.argv[1:3] + sys.argv[8:] + dump_aoc   # the inputs only (RomFS, main and DLC; not the output paths), and main's size and time with the jobs: main gives Unity's common strings to every scan
     inputs += [(did, hashlib.sha256(data).hexdigest()) for did, data in sorted(zdicts.items())]
     mains = [(m, 'main') for m in main_v]
-    targeted = os.environ.get('DM_SPLIT_TARGETED') == '1'
+    scan = scan_build(main_v)
+    marker = os.path.join(pkg, 'scan-version.txt')
+    if os.path.isfile(marker): os.unlink(marker)
+    targeted = not scan and os.environ.get('DM_SPLIT_TARGETED') == "1"
     out, target_cache, target_jobs = None, None, ()
     if targeted:
         version = single_shader_version(main_v)
@@ -6679,8 +6682,28 @@ def split_main():
             print(f'full split: reusing {n:,} file scan(s) from the targeted split', flush=True)
         target_cache = None
         out = split_tables(list(results), big, todo, dumps, J, common, zdicts, cache)
+    if scan:
+        validate_scan(scan, out)
     stage('writing the shaders found')
     write_outputs(out, pkg, mapout, factsout, pairsout, psopairsout)
+    if scan:
+        with open(marker, 'w', encoding='ascii') as f: f.write(scan + '\n')
+
+
+def scan_build(mains):
+    """Select the scan by the actual NSO, including for a standalone split with no version folder."""
+    if len(mains) != 1 or not GAME.values('shader_scan'): return None
+    main = build_id(mains[0])
+    builds = GAME.builds()
+    return next((v for v in GAME.scan_builds() if builds[v]['main'] == main), None)
+
+
+def validate_scan(version, out):
+    expected = GAME.scan_builds()[version]
+    count = len({r[3] for r in out['rows']})
+    if out['bad'] or not count or expected and count != expected:
+        red(f"{GAME.id} {version}: full scan found {count} shader keys, expected {expected or 'a nonempty set'}, "
+            f"{len(out['bad'])} unreadable files")
 
 def dump_addons(dump):
     """DM_SPLIT_DUMP (the phone's split step, PackService): the dump folder or .nup the RomFS argument is of → the add-on RomFS roots its program's split reads,
