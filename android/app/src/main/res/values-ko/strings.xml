@@ -1426,7 +1426,8 @@
     <string name="game_mods_on_of">%2$d개 중 %1$d개 켬</string>
     <string name="game_mods_on">켬</string>
     <string name="game_mod_shaders_preparing">모드 셰이더 빌드 중</string>
-    <string name="game_mod_shaders_preparing_note">게임을 시작하기 전에 활성화된 모드의 셰이더를 빌드합니다.</string>
+    <string name="game_mod_tools_preparing">모드 도구 준비 중</string>
+    <string name="game_mod_checking">활성화된 모드 확인 중</string>
     <string name="game_mod_shaders_play_without">모드 셰이더 없이 플레이</string>
     <string name="game_mod_shaders_unavailable">모드 셰이더를 빌드하지 못했어요. 지금 있는 셰이더로 게임을 시작해요.</string>
     <string name="game_mod_code_title">실행 코드 모드</string>

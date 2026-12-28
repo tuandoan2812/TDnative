@@ -33,6 +33,10 @@ class Mods(unittest.TestCase):
         self.assertIn('ModsUi.documentResult(this, request, data.getData())', (SRC / 'MainActivity.java').read_text(encoding='utf-8'))
         launch = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
         service = (REPO / 'android/app/src/ondevice/java/dev/nxnative/android/LayerService.java').read_text()
+        receiver = launch.split('if (modShadersDialog != dialog', 1)[1].split('modShaderOverlay = overlay', 1)[0]
+        self.assertLess(receiver.index('status == LayerService.MOD_PROGRESS'), receiver.index('if (code)'))
+        self.assertIn('return;', receiver.split('bar.setProgress(percent)', 1)[1].split('if (code)', 1)[0])
+        self.assertIn('reply.send(MOD_PROGRESS, data)', service)
         self.assertIn('result.putBoolean(MOD_SHADER_FAILED, shaders)', service)
         self.assertIn('data.getBoolean(LayerService.MOD_SHADER_FAILED)', launch)
         self.assertIn('Mods.Layers modLayers = ModsUi.layers(this, id, pack.builds);', launch)
@@ -47,7 +51,7 @@ class Mods(unittest.TestCase):
     @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
     def test_jvm(self):
         with tempfile.TemporaryDirectory(prefix='mods_') as tmp:
-            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', tmp, *(str(SRC / (name + '.java')) for name in ('Mods', 'ModPort', 'Sarc', 'Msbt', 'Bntx', 'ModArchive', 'Zstd')), str(TEST)], check=True, capture_output=True, text=True)
+            subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', tmp, *(str(SRC / (name + '.java')) for name in ('Mods', 'ModProgress', 'ModPort', 'Sarc', 'Msbt', 'Bntx', 'ModArchive', 'Zstd')), str(TEST)], check=True, capture_output=True, text=True)
             r = subprocess.run(['java', '-cp', tmp, 'dev.nxnative.android.ModsJvmTest', str(REPO / 'dm/games')], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(r.stdout.strip(), 'ok')

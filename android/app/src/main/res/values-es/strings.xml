@@ -1440,7 +1440,8 @@
     <string name="game_mods_on_of">%1$d de %2$d activados</string>
     <string name="game_mods_on">Activado</string>
     <string name="game_mod_shaders_preparing">Creando shaders de mods</string>
-    <string name="game_mod_shaders_preparing_note">Se crean los sombreadores de los mods activados antes de iniciar el juego.</string>
+    <string name="game_mod_tools_preparing">Preparando herramientas para mods</string>
+    <string name="game_mod_checking">Comprobando los mods activados</string>
     <string name="game_mod_shaders_play_without">Jugar sin sombreadores de mods</string>
     <string name="game_mod_shaders_unavailable">No se pudieron crear los shaders de los mods. El juego se iniciará con los shaders que tiene.</string>
     <string name="game_mod_code_title">Mods ejecutables</string>

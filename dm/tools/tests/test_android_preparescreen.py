@@ -13,6 +13,16 @@ TEST = REPO / 'android/app/src/jvmtest/java/dev/nxnative/android/PrepareScreenJv
 
 
 class Wiring(unittest.TestCase):
+    def test_early_prewarm_has_the_draw_descriptor_layout(self):
+        # The first memory pool can start prewarm before any texture submission.
+        vk = REPO / 'dm/gfx/vk_android'
+        dev = (vk / 'vka_dev.c').read_text(encoding='utf-8')
+        init = dev.split('static int init_once(void) {', 1)[1].split('int vka_init(void)', 1)[0]
+        self.assertLess(init.index('vka_tex_pfb_flags();'), init.index('vka_bindless_init();'))
+        self.assertLess(init.index('vka_bindless_init();'), init.index('vka_present_init();'))
+        tex = (vk / 'vka_tex.c').read_text(encoding='utf-8')
+        self.assertNotIn('bindless_init();', tex.split('void vka_tex_prepare(', 1)[1].split('\n}', 1)[0])
+
     def test_switches_and_status_are_wired(self):
         tsv = (REPO / 'docs/env_switches.tsv').read_text(encoding='utf-8')
         for k in ('DM_VK_PREPARE', 'DM_VK_PREPARE_SLOTS', 'DM_VK_PREPARE_MAX_S', 'DM_VK_PREPARE_SHOW_MS'):

@@ -2242,6 +2242,14 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **How to find one:** `DM_VK_RT_LOG=<w>x<h>` at the moment the picture appears, once with `DM_VK_PSO_ASYNC=0` and once with `2`: the shader pair that only the first run draws, in a single frame, is the lost layer.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) (1.9.0).
 
+### Early prewarm built incomplete pipeline layouts (Android)
+
+- **Symptom:** Warm starts still compiled hundreds of pipelines on Turnip. The shader library stamp matched, and a slow graphics build could even report a pipeline cache hit.
+- **Cause:** `vka_pso_ahead` starts at the first memory pool. Until the first `vka_tex_prepare`, `vka_bindless_layout()` returned null. `layout_slow` then cached only set 0, omitting the texture pool and its feedback bitmap. A later layout could include all three sets. The host reused the first layout for a binding signature, but which layout won depended on thread timing. [Turnip](https://github.com/chaotic-cx/mesa-mirror/blob/da3f9ea9b1/src/freedreno/vulkan/tu_pipeline.cc#L1571-L1595) includes the layout in the shader cache key. Its [lookup loop](https://github.com/chaotic-cx/mesa-mirror/blob/da3f9ea9b1/src/freedreno/vulkan/tu_pipeline.cc#L1981-L2034) can break on the first miss before clearing the application hit flag.
+- **Fix:** Create the bindless tables once in `vka_dev.c` after pool feedback initialization and before publishing the device. Early prewarm and replay now see the same sets. Existing driver caches remain usable. A missing complete variant has to compile once.
+- **Check:** `DM_VK_PREWARM_PROBE=1` on devices with pipeline creation cache control asks for whole pipelines with `FAIL_ON_PIPELINE_COMPILE_REQUIRED` first and uses successful results directly. Compare two launches after the first save with identical keys. Probe times sum across workers. Library parts have a separate timer. The startup hold measures only the time the game waited.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) and [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#found-on-this-game) on the AYN Thor with Turnip R4.
+
 ### Prewarm keys made beside the game reached its first 3D frame unfinished (Android)
 
 - **Symptom:** (Android, Turnip, an empty pipeline cache: the first start after an install, a GPU driver change or a new shader chain) seconds-long freezes at a level's first frame and in its first minutes, though the prewarm list (`vk_pipelines-<driver>.keys`, the profile's seed `dm/games/<id>/vk_prewarm.bin`) holds those pipelines: `prewarm: N pipeline keys … made ahead` at the start, then `[longframe] … new pipelines 85 …` and background pipelines queued in the hundreds (Donkey Kong Bananza from a save in Ingot Isle: 247 queued, frames of 3.3, 2.2, 1.4 and 1.3 s).

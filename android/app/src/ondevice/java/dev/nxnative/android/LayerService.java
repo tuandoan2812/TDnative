@@ -42,6 +42,28 @@ public final class LayerService extends Service {
     static final String MOD_CODE_DIR = "mod_code_dir";
     static final String MOD_LIBRARY = "mod_library";
 
+    static final int MOD_PROGRESS = 2;
+    static final String MOD_STAGE = "mod_stage", MOD_PERCENT = "mod_percent";
+
+    @SuppressWarnings("deprecation")
+    private static void modProgress(Intent intent, int stage, int percent) {
+        ResultReceiver reply = intent.getParcelableExtra(EXTRA_MOD_REPLY);
+        if (reply == null) return;
+        Bundle data = new Bundle();
+        data.putInt(MOD_STAGE, stage);
+        data.putInt(MOD_PERCENT, percent);
+        reply.send(MOD_PROGRESS, data);
+    }
+
+    private void startModTools(Intent intent, int stage) throws java.io.IOException {
+        try {
+            PackNative.start(percent -> modProgress(intent, R.string.game_mod_tools_preparing, percent));
+        } catch (UnsatisfiedLinkError e) {
+            throw new java.io.IOException("Could not start mod tools", e);
+        }
+        modProgress(intent, stage, -1);
+    }
+
     static File modCache(Context context, String game) {
         return new File(context.getCacheDir(), "mod-shaders/" + game);
     }
@@ -286,6 +308,7 @@ public final class LayerService extends Service {
         PackEngine.setenv("DM_GAME", game);
         PackEngine.setenv("DM_NUP_FD", Nup.picked(dump) ? PickedNup.toolsFd(this, dump, nupFds) : "");
         PackEngine.setenv("TMPDIR", cache.getPath());
+        startModTools(intent, R.string.game_mod_code_preparing);
         int status = engine.runWithDecoder(this, game, pack, "dm/tools/mod_code.py",
                 args.toArray(new String[0]), new File(cache, "build.log"));
         Log.i(TAG, "mod_code.py: exit " + status);
@@ -331,8 +354,30 @@ public final class LayerService extends Service {
         PackEngine.setenv("DMSH_VK_PROCS", Integer.toString(procs));
         PackEngine.setenv("TMPDIR", getCacheDir().getPath());
         PackEngine.setenv("DM_PACKER_COMMIT", BuildConfig.NX_COMMIT);
-        if (engine.run("dm/gfx/tools/mod_shaders.py", args.toArray(new String[0]), new File(out, "build.log").getPath()) != 0)
-            return null;
+        startModTools(intent, R.string.game_mod_checking);
+        File log = new File(out, "build.log");
+        ModProgress progress = new ModProgress(log);
+        Thread monitor = new Thread(() -> {
+            int last = -1;
+            try {
+                while (true) {
+                    Thread.sleep(400);
+                    int percent = progress.read();
+                    if (percent != last) {
+                        modProgress(intent, R.string.game_mod_shaders_preparing, percent);
+                        last = percent;
+                    }
+                }
+            } catch (InterruptedException done) { /* build finished */ }
+            catch (java.io.IOException e) { Log.w(TAG, "Cannot read mod shader progress", e); }
+        }, "nxlayer-mod-progress");
+        monitor.start();
+        try {
+            if (engine.run("dm/gfx/tools/mod_shaders.py", args.toArray(new String[0]), log.getPath()) != 0)
+                return null;
+        } finally {
+            monitor.interrupt();
+        }
         Bundle result = new Bundle();
         File lib = new File(out, "dmsh_vk.lib");
         if (lib.isFile()) result.putString(MOD_LIBRARY, lib.getPath());

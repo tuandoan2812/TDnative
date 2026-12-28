@@ -1433,7 +1433,8 @@
     <string name="game_mods_on_of">%1$d / %2$d açık</string>
     <string name="game_mods_on">Açık</string>
     <string name="game_mod_shaders_preparing">Mod gölgelendiricileri oluşturuluyor</string>
-    <string name="game_mod_shaders_preparing_note">Oyun başlamadan önce etkin modların gölgelendiricileri derleniyor.</string>
+    <string name="game_mod_tools_preparing">Mod araçları hazırlanıyor</string>
+    <string name="game_mod_checking">Etkin modlar kontrol ediliyor</string>
     <string name="game_mod_shaders_play_without">Mod gölgelendiricileri olmadan oyna</string>
     <string name="game_mod_shaders_unavailable">Mod gölgelendiricileri oluşturulamadı. Oyun mevcut gölgelendiricilerle başlayacak.</string>
     <string name="game_mod_code_title">Çalıştırılabilir modlar</string>

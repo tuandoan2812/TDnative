@@ -1433,7 +1433,8 @@
     <string name="game_mods_on_of">%1$d von %2$d an</string>
     <string name="game_mods_on">An</string>
     <string name="game_mod_shaders_preparing">Mod-Shader werden gebaut</string>
-    <string name="game_mod_shaders_preparing_note">Die Shader der aktivierten Mods werden vor dem Spielstart erstellt.</string>
+    <string name="game_mod_tools_preparing">Mod-Werkzeuge werden eingerichtet</string>
+    <string name="game_mod_checking">Aktivierte Mods werden geprüft</string>
     <string name="game_mod_shaders_play_without">Ohne Mod-Shader spielen</string>
     <string name="game_mod_shaders_unavailable">Die Mod-Shader konnten nicht gebaut werden. Das Spiel startet mit den vorhandenen Shadern.</string>
     <string name="game_mod_code_title">Ausführbare Mods</string>

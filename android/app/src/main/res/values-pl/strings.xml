@@ -1447,7 +1447,8 @@
     <string name="game_mods_on_of">Włączone: %1$d z %2$d</string>
     <string name="game_mods_on">Włączony</string>
     <string name="game_mod_shaders_preparing">Budowanie shaderów modów</string>
-    <string name="game_mod_shaders_preparing_note">Przed uruchomieniem gry kompilowane są shadery włączonych modów.</string>
+    <string name="game_mod_tools_preparing">Przygotowywanie narzędzi do modów</string>
+    <string name="game_mod_checking">Sprawdzanie włączonych modów</string>
     <string name="game_mod_shaders_play_without">Graj bez shaderów modów</string>
     <string name="game_mod_shaders_unavailable">Nie udało się zbudować shaderów modów. Gra uruchomi się z shaderami, które ma.</string>
     <string name="game_mod_code_title">Mody wykonywalne</string>

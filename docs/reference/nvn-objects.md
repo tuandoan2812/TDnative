@@ -408,6 +408,13 @@ Games read this count as a position in their own command memory and size their h
 - **Fix:** a record (`OP_FENCE_SYNC`) fences the sync at replay with the fence value of the submission segment being encoded, so it signals once everything before it has completed (the replay fences the sync with the submission that reaches it).
 - **Found on:** [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) (19.3.11; one boot); [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (new with Unreal).
 
+### Completed GPU signals can teach a CPU gate
+
+- **Symptom:** A queue waiting on another queue starts gating its own GPU producer after two releases. The scheduler test reproduces this with a wrapping counter.
+- **Cause:** Fence completion made a replayed signal look like a CPU store. Compaction could also discard its record before the consumer polled.
+- **Fix:** Classify the sample that satisfies the wait. A signal replayed while a wait is parked on its word leaves its value with that wait (`qs_event_replayed`), so completion and compaction cannot hide it. Only such a signal counts as the producer: one that completed before the park had already failed the wait, and the same value later is a CPU store. `test_producer_completion` and `test_stale_producer` check both with and without compaction.
+- **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game), reported menu hitch. Device confirmation remains open.
+
 ### GPU event and sync waits order work across queues on the Vulkan replay
 
 - **Symptom:** a pass that reads what another queue's pass writes in the same frame reads last frame's data instead: on Ocarina of Time a pale outline around Link and scene-wide lighting flashes (upstream, on the Mac); on the phone possibly part of its white veil, over-bright picture and white streaks on Link (pending a phone check). No `[RED]` line: the waits were silent no-ops.

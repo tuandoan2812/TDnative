@@ -8,6 +8,7 @@
 #include "input_android.h"
 #include "pad_motion.h"
 #include "../motion_dsu.h"
+#include "../pad_style_rules.h"
 #include <android/looper.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -87,6 +88,33 @@ static const nxin_map *device_map(int device) {   // under g_mu: per-controller 
     int k = known_of(device);
     return k >= 0 && g_known[k].has_map ? &g_known[k].map : pad_map();
 }
+static pad_style_rules g_style_rules; static int g_style_rules_read;   // DM_PAD_STYLE, read once
+static const pad_style_rules *style_rules(void) {   // under g_mu
+    if (!g_style_rules_read) {
+        g_style_rules_read = 1;
+        // The value is never logged: it is free text (AdvancedSettings.logValue leaves it out too)
+        int ok = pad_style_rules_parse(getenv("DM_PAD_STYLE"), DM_PLAYERS, &g_style_rules);
+        char rules[PAD_STYLE_RULES * 32]; pad_style_rules_describe(&g_style_rules, rules, sizeof rules);
+        if (!ok) LOG("[RED] input: DM_PAD_STYLE is not <style> or <player or device>=<style>, ... (docs/env_switches.tsv): left out, 0 rules");
+        else if (g_style_rules.n) LOG("input: DM_PAD_STYLE: %d rule(s): %s", g_style_rules.n, rules);
+    }
+    return &g_style_rules;
+}
+// Each player's controller in the style DM_PAD_STYLE gives it around the connected players: a controller connects in its own style, and a player that went
+// keeps its style until it is gone, so its npad never shows another style in between
+static dm_pad_style_kind g_style_of[DM_PLAYERS];   // what players_changed last gave each player, under g_mu
+static void player_style_apply(int p, dm_pad_style_kind style) {   // under g_mu
+    if (style != g_style_of[p] && style != DM_PAD_STYLE_AUTO)
+        LOG("input: player %d (%s): DM_PAD_STYLE %s, shown while the game supports it", p + 1, g_slots.last[p], pad_style_kind_name(style));
+    g_style_of[p] = style;
+    dm_pad_style(p, style);
+}
+static void players_changed(void) {   // under g_mu
+    const pad_style_rules *rules = style_rules();
+    for (int p = 0; p < DM_PLAYERS; p++) if (g_slots.owner[p]) player_style_apply(p, pad_style_for(rules, p, g_slots.last[p]));
+    dm_pad_players(pad_slot_mask(&g_slots));
+    for (int p = 0; p < DM_PLAYERS; p++) if (!g_slots.owner[p]) player_style_apply(p, DM_PAD_STYLE_AUTO);
+}
 // Controllers on players the game does not read move to free players it reads (pad_slot_fill), with their state, in the order they press a button, as a Switch's controller
 // applet takes them: one moves on its own press (nxhost_input_key), and from hle_hid.c, when the supported npads change or the controller applet opens, the ones that pressed
 // last move first. A disconnect moves no one: the freed player stays kept for its controller until another one presses. The launcher sees the new player through
@@ -95,7 +123,7 @@ static void move_state(int from, int to) {   // under g_mu: a controller's state
     g_pad[to] = g_pad[from]; g_labelled[to] = g_labelled[from]; g_pm_cal[to] = g_pm_cal[from]; g_pm_log[to] = g_pm_log[from]; g_since[to] = g_since[from];
     memset(&g_pad[from], 0, sizeof g_pad[from]); g_labelled[from] = 0; pad_motion_cal_reset(&g_pm_cal[from]); g_pm_log[from] = 0;
     dm_pad_set_player(from, 0, 0, 0, 0, 0); dm_motion_clear(from);
-    dm_pad_players(pad_slot_mask(&g_slots)); publish_pad(to);
+    players_changed(); publish_pad(to);
 }
 static void fill(const void *only) {   // under g_mu
     uint32_t usable = dm_pad_usable(); int from, to;
@@ -118,7 +146,7 @@ static void on_assign(int op, int a, int b) {
         int tg = g_pm_log[a]; g_pm_log[a] = g_pm_log[b]; g_pm_log[b] = tg;
         uint64_t ts = g_since[a]; g_since[a] = g_since[b]; g_since[b] = ts;
         dm_motion_clear(a); dm_motion_clear(b);
-        dm_pad_players(pad_slot_mask(&g_slots));
+        players_changed();
         if (g_slots.owner[a]) publish_pad(a); else dm_pad_set_player(a, 0, 0, 0, 0, 0);
         if (g_slots.owner[b]) publish_pad(b); else dm_pad_set_player(b, 0, 0, 0, 0, 0);
         LOG("input: the game swaps players %d and %d: player %d is device %d (%s), player %d is device %d (%s)", a + 1, b + 1,
@@ -128,7 +156,7 @@ static void on_assign(int op, int a, int b) {
         int device = (int)((intptr_t)g_slots.owner[a] - 0x100000000ll);
         pad_slot_free(&g_slots, g_slots.owner[a]);
         memset(&g_pad[a], 0, sizeof g_pad[a]); dm_pad_set_player(a, 0, 0, 0, 0, 0);
-        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(a); pad_motion_cal_reset(&g_pm_cal[a]); g_pm_log[a] = 0;
+        players_changed(); dm_motion_clear(a); pad_motion_cal_reset(&g_pm_cal[a]); g_pm_log[a] = 0;
         LOG("input: the game disconnects player %d: device %d (%s) has no player until it presses a button", a + 1, device, g_slots.last[a]);
     }
     pthread_mutex_unlock(&g_mu);
@@ -143,7 +171,7 @@ static int take(int device, const char *name, int labelled) {   // under g_mu
         const char *e = getenv("DM_PAD_LABELLED");
         g_labelled[p] = e ? atoi(e) : labelled; memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = device_map(device);   // 1: all four face buttons by label; 2: A and B by label, X and Y by position
         g_since[p] = now_ns();
-        dm_pad_players(pad_slot_mask(&g_slots));
+        players_changed();
         LOG("input: device %d (%s) is player %d%s", device, name && *name ? name : "unnamed", p + 1, g_labelled[p] == 1 ? ", face buttons by label" : g_labelled[p] == 2 ? ", A and B by label, X and Y by position" : "");
         static int registered; if (!registered) { registered = 1; dm_pad_usable_callback(on_usable); dm_pad_assign_callback(on_assign); }
     }
@@ -176,7 +204,7 @@ void nxhost_input_device_removed(int device) {
     int p = pad_slot_free(&g_slots, owner(device));
     if (p >= 0) {
         memset(&g_pad[p], 0, sizeof g_pad[p]); dm_pad_set_player(p, 0, 0, 0, 0, 0);
-        dm_pad_players(pad_slot_mask(&g_slots)); dm_motion_clear(p); pad_motion_cal_reset(&g_pm_cal[p]); g_pm_log[p] = 0;
+        players_changed(); dm_motion_clear(p); pad_motion_cal_reset(&g_pm_cal[p]); g_pm_log[p] = 0;
         LOG("input: device %d (player %d) removed", device, p + 1);
         // The same controller listed again as a new device a moment before this one went (Bluetooth): it takes this player back (pad_slot_back)
         int q = pad_slot_back(&g_slots, p, g_since, now_ns(), 3000000000ull);
@@ -197,7 +225,7 @@ int nxhost_input_device_first(int device, const char *name) {
         int lab = g_labelled[0]; g_labelled[0] = g_labelled[p]; g_labelled[p] = lab;
         p = pad_slot_first(&g_slots, owner(device), name, &moved);
         for (int q = 0; q < DM_PLAYERS; q++) if (q == 0 || q == from) { memset(&g_pad[q], 0, sizeof g_pad[q]); g_pad[q].map = device_map(device_of(g_slots.owner[q])); publish_pad(q); }
-        dm_pad_players(pad_slot_mask(&g_slots));
+        players_changed();
         if (moved > 0) LOG("input: device %d (%s) is player 1; player 1's device moves to player %d", device, name && *name ? name : "unnamed", moved + 1);
         else LOG("input: device %d (%s) is player 1", device, name && *name ? name : "unnamed");
     }
@@ -380,7 +408,7 @@ static void join_apply(void) {   // under g_mu
         memset(&g_pad[p], 0, sizeof g_pad[p]); g_pad[p].map = device_map(device_of(g_slots.owner[p])); publish_pad(p); dm_motion_clear(p);
         if (g_join.player[p]) LOG("controller applet: player %d is device %d (%s)", p + 1, device_of(g_join.player[p]), name_of(g_join.player[p]));
     }
-    dm_pad_players(pad_slot_mask(&g_slots));
+    players_changed();
 }
 int android_controller_support(const void *arg, int *count) {
     nxhost_ctrl_fn fn = atomic_load(&g_ctrl_fn);

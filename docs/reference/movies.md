@@ -438,6 +438,13 @@ CPU video exposes two indices while keeping 16 decoded slots. Other modes expose
 
 ## Movie players
 
+### A game's neural movie upscaler holds the GPU for longer than a movie frame (Android)
+
+- **Symptom:** (Android) prerendered movies play at about 3 pictures a second, and the phone's own screens slow down while they run. The pace lines show the GPU busy for over 300 ms a frame with few draws, while `movie::Decoder` reports a few milliseconds a picture.
+- **Cause:** Switch 2 games can run the decoded picture through neural networks (Rouleau, or NDVE in the SDK's movie library) before drawing it. They are written for the console's tensor instructions, which the translator spells out as ordinary arithmetic, and the GPU they occupy is the one the phone draws its screens with. Read from the code and the frame times; the passes have not been timed one by one.
+- **Fix (a workaround):** a rewriter cut in the game's profile that takes the game's own path without the upscaler. Look for the test before the network's draw, and prefer to stop the upscaler from being made, which also saves its memory. The picture loses the network's clean-up. The networks themselves are still too slow for a phone (open).
+- **Found on:** [Tears of the Kingdom – Nintendo Switch 2 Edition](../../dm/games/0400F2C0115B6001/README.md#prerendered-movies) (323 ms a frame; the movies play normally with the cut); [Ocarina of Time](../../dm/games/0400486024DEC000/README.md) (NDVE, 47.5 ms a frame on an M-series Mac).
+
 ### Unity's video planes and checking the movie path
 
 - Unity's `Hidden/VideoDecode` samples luma as `.w` of an `R8` texture with the swizzle `(0, 0, 0, R)` (Unity's Alpha8) and chroma from an `RG8` texture at half size; both are CPU-written block-linear textures ([nvn-objects.md](nvn-objects.md)).

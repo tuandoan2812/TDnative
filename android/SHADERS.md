@@ -224,7 +224,9 @@ Open: none of this has run on a phone; the decisions and words are tested on the
 
 ### Shaders supplied by RomFS mods
 
-When a game with a prepared Vulkan library starts, the launcher scans its enabled mods' effective files and builds the shader keys the game library lacks. The packer caches the result against the active files, profile and shader tools. The prepared game library stays in place. The player can start with the game's own shaders if preparation takes too long. See [the shader reference](../docs/reference/shaders.md#a-romfs-mod-adds-shaders-absent-from-the-game-library).
+When a game with a prepared Vulkan library starts, the launcher scans its enabled mods' effective files and builds the shader keys the game library lacks. The packer caches the result against the active files, profile and shader tools.
+
+The launcher unpacks the Python runtime and tools once per bundle, shared across games. Both archives contribute to the bundle version, so changing either archive (including a bundled game profile) triggers setup again. The mod dialog shows how much of the two archives has been read. It shows an animated bar while checking enabled mods, then the percentage of shaders translated if a build is needed. The service confirms completion after checking the library. The prepared game library stays in place. The player can start with the game's own shaders if preparation takes too long. See [the shader reference](../docs/reference/shaders.md#a-romfs-mod-adds-shaders-absent-from-the-game-library).
 
 ### Targeted split
 

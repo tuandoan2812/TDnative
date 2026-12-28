@@ -259,6 +259,8 @@ For a run past the opening, copy the committed save folder to the new run's `DM_
 
 ## Found on this game
 
+- [Completed GPU signals can teach a CPU gate](../../../docs/reference/nvn-objects.md#completed-gpu-signals-can-teach-a-cpu-gate). Resolved in the scheduler test. Menu timing on device remains open.
+
 - [Short sleeps and multi-site yield rings](../../../docs/reference/threads.md#exact-20-µs-barrier-sleeps-and-multi-site-yield-rings)
 - [A finished Prepare is paused by the game it starts](../../../docs/reference/packing.md#a-finished-prepare-is-paused-by-the-game-it-starts) (2026-12-25).
 - [Mesh storage on Android](../../../docs/reference/rendering.md#mesh-output-runs-out-of-storage-within-a-submission) (1.1.1, initial overflow resolved on Turnip R4). Two submissions in the Kokiri Forest opening needed 18.7 MiB each at replay frames 1,903 and 1,904. Each exceeded its initial 16 MiB buffer before the host received feedback. With one 128 MiB output buffer on Adreno 740, the opening and the transition out of Link's house ran through frame 2,400 with no overflow. A separate [Post Impa test save](https://gamebanana.com/mods/738822) reached the grass in Hyrule Field without exhausting the original buffers through frame 3,000. The shared buffer also reached the grass without overflow. That scene alone cannot establish a fix for distance rendering. With direct-draw sizing enabled, the Kokiri Forest test save loaded Link’s house and reached a measured peak of 18.65 MiB at replay frame 968. GPU-generated counts still required a 128 MiB reservation. No overflow occurred through frame 2,100.

@@ -1461,7 +1461,8 @@
     <string name="game_mods_on_of">%1$d من %2$d مفعّل</string>
     <string name="game_mods_on">مفعّل</string>
     <string name="game_mod_shaders_preparing">جارٍ بناء مُظلِّلات التعديلات</string>
-    <string name="game_mod_shaders_preparing_note">يجري إنشاء مظللات التعديلات المفعّلة قبل بدء اللعبة.</string>
+    <string name="game_mod_tools_preparing">جارٍ إعداد أدوات التعديلات</string>
+    <string name="game_mod_checking">جارٍ فحص التعديلات المفعّلة</string>
     <string name="game_mod_shaders_play_without">العب من دون مظللات التعديلات</string>
     <string name="game_mod_shaders_unavailable">تعذّر بناء مُظلِّلات التعديلات. ستبدأ اللعبة بالمُظلِّلات التي لديها.</string>
     <string name="game_mod_code_title">تعديلات تنفيذية</string>

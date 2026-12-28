@@ -28,6 +28,26 @@ public final class ModsJvmTest {
         return b.toByteArray();
     }
 
+    private static void progress(File tmp) throws IOException {
+        check(ModProgress.unpackPercent(500, 500) == 0, "starting first archive");
+        check(ModProgress.unpackPercent(500, 300) == 40, "second archive continues first");
+        check(ModProgress.unpackPercent(500, 0) == 99, "read-ahead cannot signal completion");
+        check(ModProgress.unpackPercent(0, 0) == -1, "unknown size");
+        File log = new File(tmp, "build.log");
+        Files.writeString(log.toPath(), "progress 100 100 done\n");
+        ModProgress progress = new ModProgress(log);
+        check(progress.read() == -1, "old build ignored");
+        java.nio.file.StandardOpenOption append = java.nio.file.StandardOpenOption.APPEND;
+        Files.writeString(log.toPath(), "progress: 1/5\nprogress 3 12 trans", append);
+        check(progress.read() == -1, "scanning files and incomplete lines are not shader counts");
+        Files.writeString(log.toPath(), "late\n", append);
+        check(progress.read() == 25, "translation split between polls");
+        Files.writeString(log.toPath(), "progress 10 0 translate\nprogress 8000000000 12 translate\n", append);
+        check(progress.read() == 25, "malformed counts ignored");
+        Files.writeString(log.toPath(), "progress 9 12 translate\nprogress 12 12 library\n", append);
+        check(progress.read() == 99, "completion requires the service reply");
+    }
+
     private static void packages(File tmp) throws IOException {
         for (String id : new String[] {"0100152000022000", "0400C3F00006E000"}) {
             File root = Mods.root(tmp, id);
@@ -228,6 +248,7 @@ public final class ModsJvmTest {
         Mods.remove(root, ".");
         check(!new File(root, "Wrapped").exists() && new File(root, "Flat").isDirectory(), "remove one mod only");
 
+        progress(tmp);
         packages(tmp);
         layersAndPorts(new File(tmp, "ports"), new File(args[0]));
         Mods.deleteTree(tmp);

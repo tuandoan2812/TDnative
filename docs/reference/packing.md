@@ -649,6 +649,13 @@ The rewriter is unchanged: 48 s of rewriting in both runs of Mario Kart 8 Deluxe
 - **Fix:** Recover a RomFS index only if a unique program directory contains the indexed ExeFS. Prepare, launcher and direct mounts use the same rule.
 - **Found on:** [Xenoblade Chronicles 3 Switch 2 Edition](https://github.com/seedds/nxnative/commit/14d55c16a).
 
+### Unreal pak versions 5 through 7 skipped during shader discovery
+
+- **Symptom:** The packer skips an Unreal pak before scanning its cooked packages or shader archives.
+- **Cause:** The footer reader accepted versions 4 and 8 of the per-file index but rejected the intermediate layouts. Version 7 adds a 16-byte GUID before the index flag without moving the magic relative to EOF.
+- **Fix:** For unencrypted versions 5 through 7, check the index against the start of the footer and read compression ranges relative to each entry. Route named shader archives to the archive reader. Apply deletion records from version 6 onwards before scheduling inline shader scans so a patch can remove a base file.
+- **Found on:** Synthetic stored, Gzip and multi-block Zlib paks in `dm/tools/tests/test_uepak_legacy.py`.
+
 ### Repeated decompression during Unreal shader discovery
 
 - **Symptom:** Scanning successive members of a pak in a streamed NUP opens the same zstd frame repeatedly.

@@ -1426,7 +1426,8 @@
     <string name="game_mods_on_of">已開啟 %1$d / %2$d</string>
     <string name="game_mods_on">開</string>
     <string name="game_mod_shaders_preparing">正在生成模組著色器</string>
-    <string name="game_mod_shaders_preparing_note">遊戲啟動前會編譯已啟用模組的著色器。</string>
+    <string name="game_mod_tools_preparing">正在準備模組工具</string>
+    <string name="game_mod_checking">正在檢查已啟用的模組</string>
     <string name="game_mod_shaders_play_without">不使用模組著色器遊玩</string>
     <string name="game_mod_shaders_unavailable">無法生成模組著色器。遊戲將使用現有著色器啟動。</string>
     <string name="game_mod_code_title">可執行模組</string>

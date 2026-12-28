@@ -1447,7 +1447,8 @@
     <string name="game_mods_on_of">Увімкнено %1$d з %2$d</string>
     <string name="game_mods_on">Увімк.</string>
     <string name="game_mod_shaders_preparing">Збірка шейдерів модів</string>
-    <string name="game_mod_shaders_preparing_note">Шейдери ввімкнених модів збираються перед запуском гри.</string>
+    <string name="game_mod_tools_preparing">Підготовка засобів для модів</string>
+    <string name="game_mod_checking">Перевірка ввімкнених модів</string>
     <string name="game_mod_shaders_play_without">Грати без шейдерів модів</string>
     <string name="game_mod_shaders_unavailable">Не вдалося зібрати шейдери модів. Гра запуститься з наявними шейдерами.</string>
     <string name="game_mod_code_title">Виконувані моди</string>
