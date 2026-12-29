@@ -424,7 +424,44 @@ static void test_contributions(void) {
     rmdir(dir);
 }
 
+static void test_large_history(void) {
+    enum { gfx = 4325 + 256, cs = 3691, n = gfx + cs };
+    static uint8_t kinds[n], buf[n * (sizeof(pwrec) + sizeof(vka_gkey) + 8)];
+    static uint64_t keys[n];
+    for (int i = 0; i < n; i++) {
+        kinds[i] = i < gfx ? VKA_PW_GFX : VKA_PW_CS;
+        keys[i] = i + 1;
+    }
+    make_list(buf, kinds, keys, n);
+    vkpo_queue repeat;
+    if (!vkpo_init(&repeat, buf, n, n, 1, 1, 0)) { CHECK(0, "repeat queue allocation"); return; }
+    size_t dispatch = repeat.items[gfx].off;
+    CHECK(vkpo_fit_cache(&repeat, 1536, 384) == n - 1920, "repeat fits cache capacity");
+    CHECK(repeat.n == 1920 && repeat.limit == 1920 && repeat.items[1536].off == dispatch &&
+          repeat.items[1919].cs_key == gfx + 384, "first dispatches survive graphics compaction");
+    CHECK(!vkpo_fit_cache(&repeat, 0, 0), "unbounded cache keeps every claim");
+    vkpo_free(&repeat);
+    CHECK(vkpo_auto_limit(8016) == 8192 && vkpo_auto_limit(20000) == 16384, "automatic bounds");
+    for (int automatic = 0; automatic <= 1; automatic++) {
+        vkpo_queue q;
+        uint32_t max = automatic ? vkpo_auto_limit(n) : 8192;
+        if (!vkpo_init(&q, buf, n, max, 1, 1, 0)) { CHECK(0, "queue allocation"); return; }
+        vkpo_imports(&q, 0);
+        uint32_t i, count = 0, dispatches = 0;
+        int wait;
+        while (vkpo_pick(&q, 0, 0, NULL, NULL, &i, &wait)) {
+            CHECK(i < max, "explicit limit");
+            dispatches += q.items[i].kind == VKA_PW_CS;
+            if (++count == 3268) CHECK(dispatches == 3268 / 9, "dispatches before memory stop");
+            vkpo_done(&q, 0);
+        }
+        CHECK(count == max && dispatches == cs - (automatic ? 0 : 80), "compute tail coverage");
+        vkpo_free(&q);
+    }
+}
+
 int main(void) {
+    test_large_history();
     test_contributions();
     test_imports();
     uint64_t anchor = (uint64_t)500 << 32 | 101;

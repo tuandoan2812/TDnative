@@ -93,7 +93,37 @@ static inline int vkpo_heavy_active(const vkpo_queue *q, uint64_t now_ns) {
     return c;
 }
 
-// Only the appended compute manifest is eligible. Keep the queue sorted
+// Exact history and build recipes can fill the retained list. Speculative
+// imports keep their original budget. Callers still apply explicit limits.
+enum { VKPO_DEFAULT = 8192, VKPO_EXACT = 16384 };
+static inline uint32_t vkpo_auto_limit(uint32_t n) {
+    return n < VKPO_DEFAULT ? VKPO_DEFAULT : n > VKPO_EXACT ? VKPO_EXACT : n;
+}
+
+// A warm driver cache still needs live handles. On repeat, avoid rebuilding
+// more than the trim targets before the first scene can use them. Compact
+// only the scheduled prefix, preserving rank, mesh priority and file offsets.
+static inline uint32_t vkpo_fit_cache(vkpo_queue *q, int graphics, int compute) {
+    uint32_t w = 0, mesh = 0, ng = 0, nc = 0;
+    for (uint32_t i = 0; i < q->limit; i++) {
+        vkpo_item it = q->items[i];
+        if (it.kind == VKA_PW_CS) {
+            if (compute > 0 && nc >= (unsigned)compute) continue;
+            nc++;
+        } else {
+            if (graphics > 0 && ng >= (unsigned)graphics) continue;
+            ng++;
+            mesh += it.kind == VKA_PW_MESH;
+        }
+        q->items[w++] = it;
+    }
+    uint32_t deferred = q->limit - w;
+    q->nm = q->head = mesh;
+    q->limit = q->n = w;
+    return deferred;
+}
+
+// Include recorded dispatches when start is zero. Keep the queue sorted
 // for scene lookups and never move work over the user-selected limit.
 enum { VKPO_IMPORT_INTERVAL = 8 };
 static inline void vkpo_imports(vkpo_queue *q, size_t start) {
@@ -117,7 +147,7 @@ static inline int vkpo_pick(vkpo_queue *q, int tid, uint64_t now_ns, int (*is_he
     if (q->head >= q->limit) return 0;
     int heavy_full = vkpo_heavy_active(q, now_ns) >= q->heavy_lanes;
     // A synchronous dispatch can stall just like a kept graphics draw.
-    // Admit one imported compute job per graphics interval. Known heavy
+    // Admit one eligible compute job per graphics interval. Known heavy
     // jobs stay in the normal queue and retain the existing lane rules.
     if (q->import_after && q->head >= q->import_after && q->head < q->import_next &&
         q->items[q->head].kind == VKA_PW_GFX && !heavy_full) {

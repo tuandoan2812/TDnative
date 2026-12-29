@@ -729,7 +729,7 @@ class Matching(unittest.TestCase):
             def _put(off, words, why, puts=puts): puts.append((off, words))
             def _here(pos=pos): return pos[0]
             ctx = SimpleNamespace(here=_here, emit=_emit, site=_site, put=_put, base=start, others=others, found=found)
-            totk.stub_screen_pick_finalization(ctx)
+            rule['stub'](ctx)
             self.assertEqual(len(puts), 7)
             for w in want_words: self.assertIn(w, emitted)
             self.assertIn((0xa80 + 20, [want_reg_word]), puts)

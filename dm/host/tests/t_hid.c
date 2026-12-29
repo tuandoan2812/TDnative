@@ -286,6 +286,27 @@ static void t_assign(void) {
     CHECK(assign_calls == 3, "handheld: No1 has no player, nothing to swap");
     h_hid_Swap(&(uint32_t){1}, &(uint32_t){1});
     CHECK(assign_calls == 3, "an npad with itself: nothing");
+    static char handheld_event[1];
+    h_hid_BindStyleEv(&(uint32_t){NPAD_HANDHELD}, handheld_event, 0);
+    ids((uint32_t[]){0, NPAD_HANDHELD}, 2);
+    dm_pad_players(5);   // built-in controls and player 3, after player 2 left
+    h_hid_Swap(&(uint32_t){2}, &(uint32_t){0});
+    CHECK(assign_calls == 3, "handheld: no swap for a controller the game does not read");
+    ids((uint32_t[]){0, 1, 2, NPAD_HANDHELD}, 4);
+    h_hid_Swap(&(uint32_t){1}, &(uint32_t){0});
+    CHECK(assign_calls == 3, "handheld: an empty slot cannot replace player 1");
+    g_signalled = NULL;
+    h_hid_Swap(&(uint32_t){2}, &(uint32_t){0});
+    CHECK(assign_calls == 4 && assign_op == DM_PAD_SWAP && assign_a == 2 && assign_b == 0, "handheld: the controller at the title takes player 1");
+    CHECK(g_signalled == handheld_event, "the swap signals Handheld, not the unused No1");
+    int before = assign_calls;
+    h_hid_Swap(&(uint32_t){0}, &(uint32_t){2});
+    CHECK(assign_calls == before + 1 && assign_a == 0 && assign_b == 2, "handheld: the operands can be reversed");
+    before = assign_calls;
+    h_hid_Disconnect(&(uint32_t){0});
+    CHECK(assign_calls == before, "handheld: DisconnectNpad(No1) cannot disconnect Handheld");
+    dm_pad_players(1);
+    ids((uint32_t[]){0, NPAD_HANDHELD}, 2);
     dm_pad_assign_callback(NULL); g_mode = 1;
 }
 static void t_join(void) {

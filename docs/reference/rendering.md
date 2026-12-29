@@ -500,17 +500,27 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 
 ### Masked depth prepasses on older Qualcomm drivers (Android)
 
-- **Symptom:** character fur flickers between smooth and textured patches. Window grilles break into a moving checkerboard during a scene transition.
-- **Cause:** on Qualcomm 512.676, a depth prepass with all colour writes masked intermittently produces wrong coverage on alpha-tested geometry. A later colour pass tests for exact depth equality. Changing only the colour output state reproduced and cleared the fault in the same scene. The internal driver cause remains open.
-- **Fix:** driver workaround in `vka_draw.c`. For depth writes with no colour writes, a float fragment output with alpha at location zero and an R11G11B10 float target there, select just alpha in the pipeline write mask. That format has no alpha storage, so RGB stays untouched. The depth test, shader discards and pipeline wait policy stay unchanged.
-- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#rendering) on Adreno 740.
+- **Symptom:** character fur flickers between smooth and textured patches. Window grilles break into a moving checkerboard during a scene transition. Distant trees flicker. Sunlit patches flash in a shaded room, because the shadow map loses parts of its casters.
+- **Cause:** on Qualcomm 512.676, a depth prepass with all colour writes masked, or a depth pass without colour targets (a shadow map), intermittently produces wrong coverage on alpha-tested geometry. A later colour pass tests for exact depth equality. Changing only the colour output state reproduced and cleared the fault in the same scene. The internal driver cause remains open.
+- **Fix:** driver workaround in `vka_draw.c`. For depth writes with no colour writes, a float fragment output with alpha at location zero and an R11G11B10 float target there, select just alpha in the pipeline write mask. That format has no alpha storage, so RGB stays untouched. For an RGBA8 target and a pixel shader that discards (`vka_spv_discards`), select one component the shader writes and blend it as zero of the output plus the target, which leaves the target as it was. A single-layer, single-sample D16 or D32F pass without colour targets gets the private R8 image of [the next entry](#depth-only-material-masks-read-back-as-zero-on-adreno) from its first draw whose pixel shader discards; only those draws write it, and its contents are thrown away. The depth test, shader discards and pipeline wait policy stay unchanged.
+- **Check:** Tears of the Kingdom, Lookout Landing, the shaded room behind the railing: 13-22 jumps a second without the image in the shadow map, 0 with it, switched live twice each way; about 1% of the frame rate. With Turnip 0.
+- **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#rendering) and [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0400F2C0115B6001/README.md#drivers) on Adreno 740.
 
 ### Depth-only material masks read back as zero on Adreno
 
-- **Symptom:** lights and the HUD remain visible over an almost black scene. A D16 mask is zero and subsequent EQUAL draws fail.
+- **Symptom:** lights and the HUD remain visible over an almost black scene. A D16 mask is zero and subsequent EQUAL draws fail. Or a grid lies over the ground and effects far behind a building shine through it, because a D32F copy at half size holds wrong depths. Or short dashes, about 60 pixels apart, flicker over the whole picture.
 - **Cause:** on Qualcomm 512.676, a fragment shader writing only FragDepth produced incorrect depth values from interpolated inputs. The same calculation worked on Turnip and with a live colour write on Qualcomm. An unused output or an attachment alone did not help. The internal driver cause remains open.
-- **Fix:** on older Qualcomm drivers, mirror direct FragDepth stores to a private R8 image for single-layer, single-sample D16 draws with no other shader output. Finish pending clears and retain the bounds of any guest colour targets. Restore them for subsequent colour draws. Reuse the image by size class and discard its contents. Guest depth calculations and comparisons stay intact.
-- **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md#found-on-this-game) on Adreno 740.
+- **Fix:** on older Qualcomm drivers, mirror direct FragDepth stores to a private R8 image for single-layer, single-sample D16 and D32F draws with no other shader output. Finish pending clears and retain the bounds of any guest colour targets. Restore them for subsequent colour draws. Reuse the image by size class and discard its contents. Guest depth calculations and comparisons stay intact.
+- **Check:** record the screen and look at every frame: the dashes come and go from one frame to the next, so a single screenshot can miss them. Tears of the Kingdom's prologue, the first cave, 512.676: 55-63 % of the frames without the D16 part of the workaround, 0 % with it, the same build switched twice each way (2026-12-28). A later change also keeps them away there (0 of 452 frames without the workaround in the 2026-12-27 state); which one is not known.
+- **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md#found-on-this-game) and [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0400F2C0115B6001/README.md#drivers) (D32F) on Adreno 740.
+
+### An equality test on a depth image a shader wrote hides the next pass (Android)
+
+- **Symptom:** the clouds are missing in most frames and flash up in single ones. Every draw of a pass is rejected by its depth test although the stored depth is right.
+- **Cause:** on Qualcomm 512.676. A pass writes a depth image through FragDepth, a second one tests that image without writing it, and the next pass uses another depth image: its draws are culled as if that image held near values. The stored depth, read back in the same frames, was right, so the driver seems to apply the low-resolution depth of the image before. The fault went away without either of the first two passes, with the test off in the culled pass, and with a new command buffer in front of it. It stayed with a new command buffer in front of the first two passes, a clear, a layout transition or an empty pass over the depth, and with `DM_VK_LRZ_TOUCH=1`.
+- **Fix:** on older Qualcomm drivers a draw with the EQUAL test on such an image (`vka_img.fragdepth`, set by the workaround above) also writes depth (`vka_draw.c` `eq_write`). What passes EQUAL writes the value already there, so the image does not change; nothing is added to the frame. Draws with another test on such an image are left alone: writing would change it.
+- **Check:** read the colour target back after the pass, not only the screen for flicker: a workaround that hid the clouds in every frame also stopped the flicker.
+- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0400F2C0115B6001/README.md#drivers) on Adreno 740: a 1152x648 D16 image of material classes, then the clouds against the half-size D32F depth. The clouds were in 0-11% of the frames, with the fix in 420 of 420.
 
 ### Depth copy interpolation on older Qualcomm drivers (Android)
 
@@ -1195,7 +1205,7 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 
 - **Symptom:** (Android, Adreno) seen in nx2android's Vulkan backend, not yet here: slivers and grass drawn from vertices a rasterizer-discard draw had not written yet, and whole triangles culled by the low-resolution depth (LRZ) of another depth buffer (Xenoblade Chronicles 3's cloud dome, 13 Sentinels' checkerboard of stale bins).
 - **Cause:** NVN's GPU runs a pass's draws in order; Adreno runs the vertex shaders of a pass's draws in its binning pass, so a draw can read memory an earlier rasterizer-discard draw of the same pass has not written. And its driver may apply the LRZ of the depth buffer used before in the binning of later passes on other depth images.
-- **Fix:** experimental, each off by default until a game here is shown to need it (all live): `DM_VK_RD_SPLIT=1` gives runs of rasterizer-discard draws a render pass of their own, `DM_VK_RD_TOUCH=1` adds a 4-byte transfer read of each storage buffer such a run wrote where it ends (`vka_draw.c` rd_run / rd_touch); `DM_VK_LRZ_TOUCH=1` writes one texel of the depth image a pass switches away from back unchanged, and reads one of a depth image the pass loads, before the pass (`vka_tex.c` vka_lrz_touch, called by `rp_begin`), which drops a stale LRZ. After nx2android's Vulkan backend.
+- **Fix:** experimental, each off by default until a game here is shown to need it (all live): `DM_VK_RD_SPLIT=1` gives runs of rasterizer-discard draws a render pass of their own, `DM_VK_RD_TOUCH=1` adds a 4-byte transfer read of each storage buffer such a run wrote where it ends (`vka_draw.c` rd_run / rd_touch); `DM_VK_LRZ_TOUCH=1` writes one texel of the depth image a pass switches away from back unchanged, and reads one of a depth image the pass loads, before the pass (`vka_tex.c` vka_lrz_touch, called by `rp_begin`), which drops a stale LRZ. After nx2android's Vulkan backend. It did not help Tears of the Kingdom's clouds, whose cause and fix are [an equality test on a depth image a shader wrote](#an-equality-test-on-a-depth-image-a-shader-wrote-hides-the-next-pass-android).
 - **Found on:** nx2android's runs of [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md) and [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md); Mario Kart 8 Deluxe has no such draws. Not run here.
 
 ### A depth clear outside a render pass keeps a stale LRZ on Adreno (Android)
@@ -1392,6 +1402,14 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Symptom:** a scaled texture copy skipped with a red line (Metal blits cannot scale); format-changing, depth-stencil and mirrored copies.
 - **Fix:** such copies (a format change, a scaled region or a mirrored one) are drawn (`copy_t2t_draw`), one render pass per layer; a destination made without render-target use is upgraded first ([Render-target use added on demand](#render-target-use-added-on-demand)); depth and stencil are written from a fragment shader, stencil through `[[stencil]]` export from an `X32_Stencil8` view of the source.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md): RG11B10F → RGBA16F every frame, half-size depth-stencil copies, and a scaled `MIRROR_Y` copy of the frame to 1280×720 RGBA8. [Super Mario 3D World + Bowser's Fury](../../dm/games/010028600EBDA000/README.md): one scaled copy when leaving the title (1920×1080 → 1280×720, RGB10A2, flags `ENGINE_2D`; probably the captured frame for the transition): 04 listed it as open (skipped with a red line); `copy_t2t_draw` now draws scaled copies too (its comment in `nvn_mtl.m` names this one), so it is no longer skipped.
+
+### Packed D24S8 texture-to-buffer copies (Android)
+
+- **Symptom:** A packed D24S8 readback leaves the guest buffer unchanged. Upstream observed erratic Scan Visor targeting in Metroid Prime 4.
+- **Cause:** Vulkan transfers depth and stencil as separate aspect planes. NVN expects each 32-bit word to hold UNORM24 depth in the high bits and S8 in the low bits.
+- **Fix:** The replay copies both aspects into submission scratch, packs them on the GPU, then copies the active bytes into each guest row. Native D24 depth keeps its copied integer bits. A D32F substitute converts depth to UNORM24 with round-to-nearest, ties-to-even. Each copy uses its own descriptor set from the submission pool.
+- **Check:** The Vulkan self-test clears three depth and stencil values including a fractional depth and checks a subrectangle readback with padded rows.
+- **Found on:** [Metroid Prime 4 upstream](https://github.com/seedds/nxnative/commit/42fe51ed3).
 
 ### A scaled depth copy into a format with no BLIT_DST (Android)
 
@@ -2228,10 +2246,18 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 
 - **Symptom:** (Android, Background pipelines on, the default) the first start after the pipeline cache is gone plays slower than a warm start long after its compile burst. Ocarina of Time on the Odin 3 (System Driver, v0.3.51): 41.2-51.2 ms a frame (18.5-23.0 fps) for the rest of the run, against 37.7-38.0 ms warm, with 6,109-22,634 draws skipped waiting. On v0.3.50, before the [kept-texture rule](#a-draw-skipped-for-a-background-pipeline-left-a-kept-texture-empty-android), the same start showed a white veil over the scene for 20-30 s.
 - **Cause:** with `DM_VK_PSO_ASYNC`, a draw whose pipeline is not made yet is skipped unless its pass draws into a target the game keeps. Inside one frame, though, later passes read what earlier draws wrote. Ocarina of Time's depth prepass writes the depth that its lit opaque draws test `EQUAL`, and those draws write over the full-screen sky. With them skipped, the HDR target kept the sky, and fog and bloom turned it white. The kept-texture rule covers this pass now, but not every draw whose output later passes read (depth and stencil writes, several colour targets, small offscreen targets, shader memory writes). Why stock stays slower once the compiles are done has not been traced pass by pass: open.
-- **Fix:** general (`vka_psogate.h` `vkpg_draw_waits`, `vka_draw.c` `draw_body`, `vka_pso.c` `vka_gfx_pipeline_wait`, `psow_wait`). By default replay waits for the pipeline of a draw that writes shader memory, discards, writes depth or stencil, writes several colour targets, writes a target of 960x540 or less, or writes opaque colour. With explicit `DM_VK_PSO_DROP=1`, such a draw waits up to `DM_VK_PSO_WAIT_MS` (live, 200 ms; `0` skips as before) for its pipeline, once per pipeline. Its compile is moved to the front of the background queue or run on a thread of its own (at most the compile slots). A compile that takes longer finishes in the background, and its draws are skipped until then. Blended single-target draws on full-size targets, such as particles and decals, are still skipped ([layers without a depth test](#a-2d-layer-skipped-for-a-background-pipeline-is-missing-from-a-copied-picture-android) wait since 2026-12-26). The log has one line a pipeline (`… made in N ms while its draw waited (<why>; DM_VK_PSO_WAIT_MS)`), a `pipeline warmup (last … s)` line a second while it lasts, and totals in the pipeline summary.
+- **Fix:** general (`vka_psogate.h` `vkpg_draw_waits`, `vka_draw.c` `draw_body`, `vka_pso.c` `vka_gfx_pipeline_wait`, `psow_wait`). By default replay waits for the pipeline of a draw that writes shader memory, discards, writes depth or stencil, writes several colour targets, writes a target of 960x540 or less, or writes opaque colour. With explicit `DM_VK_PSO_DROP=1`, such a draw waits up to `DM_VK_PSO_WAIT_MS` (live, 200 ms; `0` skips as before) for its pipeline, once per pipeline. Its compile is moved to the front of the background queue or run on a thread of its own (at most the compile slots). A compile that takes longer finishes in the background, and its draws are skipped until then. Blended single-target draws on full-size targets, such as particles and decals, are still skipped ([light tested with `EQUAL`](#the-scenes-light-skipped-for-a-background-pipeline-one-black-frame-android) and [layers without a depth test](#a-2d-layer-skipped-for-a-background-pipeline-is-missing-from-a-copied-picture-android) wait since 2026-12-26). The log has one line a pipeline (`… made in N ms while its draw waited (<why>; DM_VK_PSO_WAIT_MS)`), a `pipeline warmup (last … s)` line a second while it lasts, and totals in the pipeline summary.
 - **Check:** `dm/host/tests/t_android_psogate.c`. Odin 3 (the Android test app, System Driver, a fresh cache, Ocarina of Time, 2026-11-24): with the fix, 38.4-40.0 ms (23.5-23.8 fps) about 5 s after the compile burst, in 4 of 4 runs (1,655-3,531 draws skipped); stock v0.3.51 41.2-51.2 ms in 3 runs. 54-66 draws waited a run, and 8 a run hit the 200 ms limit (pipelines in `.heavy`). Warm runs unchanged (37.7 against 38.0 ms). Turnip v32: no veil, 57 pipelines waited. No new `[RED]` lines.
 - **Open:** one frame of 16-36 s at the scene's opening in both arms comes from compute pipelines made on the frame path, not from this rule. Why stock stays slower after the burst (above).
 - **Found on:** [The Legend of Zelda: Ocarina of Time](../../dm/games/0400486024DEC000/README.md#found-on-this-game).
+
+### The scene's light skipped for a background pipeline: one black frame (Android)
+
+- **Symptom:** (Android, Background pipelines on, the default) once in minutes the whole scenery is black for one frame, while the sky, the characters, smoke and the HUD stay. The log shows a few `draws skipped waiting` at that moment.
+- **Cause:** the game draws its deferred light as a grid of screen tiles, blended into the scene's colour target, one draw for each class of material, picked by an `EQUAL` depth test. The rule above took such a draw for a particle: blended, depth-tested, one target of more than 960x540. When the game first used another variant of the light shader, here at a step of its clock, its draws were skipped until the pipeline was there.
+- **Fix:** general (`vka_psogate.h` `vkpg_draw_waits`, `VKPG_WAIT_EQUAL`): a blended draw with an `EQUAL` depth test waits for its pipeline too. It adds to pixels an earlier pass chose; particles and decals test for nearer or farther. The log names the first 64 draws skipped this way (`draw skipped while its pipeline is made (…)`: shaders, target, blending, depth test).
+- **Check:** `t_android_psogate.c`; Lookout Landing started without a pipeline cache on Qualcomm 512.676: 61 of the first 64 skipped draws were the light's without the rule, none with it; no black picture in two runs of 165 s of moving about, nor in 680 s from a start without a pipeline cache (40,800 recorded pictures).
+- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0400F2C0115B6001/README.md#drivers) on the AYN Thor (Adreno 740, Qualcomm 512.676): one picture in about 19,000 recorded ones, at the frame that first used light shader `26305dd668a7040f`. No driver is involved.
 
 ### A 2D layer skipped for a background pipeline is missing from a copied picture (Android)
 
@@ -2241,6 +2267,27 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Check:** `dm/host/tests/t_android_psogate.c`. AYN Thor, Qualcomm V@0676: with an empty pipeline cache the map had the old menu before the change and the sea after it, and the same with a cache file that did not have the layer's pipeline. In the first 160 s of a cold start (title, menus, race introduction; the two runs were not pressed alike) 79 pipelines were made in the background while their draws were skipped before the change, 23 after it; the other 2D layers now cost their compile (tens of ms each) at their first draw instead of a frame without them. A cold start's longest frames (6 to 8 s, 270 to 360 pipelines of a new 3D scene) come from the kept-texture rule and were there before; the race's own load was not compared. Turnip (Mesa 27.0.0-devel): the map and the introduction after it are right.
 - **How to find one:** `DM_VK_RT_LOG=<w>x<h>` at the moment the picture appears, once with `DM_VK_PSO_ASYNC=0` and once with `2`: the shader pair that only the first run draws, in a single frame, is the lost layer.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) (1.9.0).
+
+### Large compute pipelines exhausted memory below the cache limit
+
+- **Symptom:** Android reports a low-memory kill when a new scene starts even with preparation disabled.
+- **Cause:** A few dozen compute handles with large driver allocations can consume several GiB before the count-based trim runs. Graphics retirement alone cannot reclaim those allocations.
+- **Fix:** On older Qualcomm drivers, use the change in KGSL process allocation during pipeline creation as a hint. Under memory pressure retire idle compute handles with growth of at least 8 MiB, deferring destruction until the submission fence. Keep the last eight frames above the compile reserve and two below it. Concurrent allocations can skew the estimate. An explicit compute cache limit retains the count policy.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
+### Large prewarm lists starved synchronous compute
+
+- **Symptom:** A memory-limited preparation run could finish thousands of pipelines without preparing a single recorded dispatch. Additional graphics history displaced compute records at the launch limit.
+- **Cause:** Graphics preceded compute in the queue. Only imported manifest dispatches could run early. The launch budget was half the default retained history.
+- **Fix:** Admit one eligible synchronous dispatch per eight graphics claims, keeping the heavy compiler lanes and explicit cutoff. Auto can process up to 16,384 exact records. Beyond 8,192 completed records workers check for at least 4 GiB available before continuing. Manifest imports, speculative graphics and older Qualcomm drivers keep their previous budgets. On a repeat with a matching driver cache and local history, Strong RAM saver limits automatic work to the graphics and compute handles it can retain. Ranking runs first. The remaining records stay available for future launches.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
+### Pipeline preparation left too little memory for the first scene
+
+- **Symptom:** Android kills the game for low memory immediately after the preparation screen finishes.
+- **Cause:** The normal prewarm gate allows one compiler to proceed below its reserve. When startup is held, the game has yet to allocate the first scene. A warm cache also triggered a full extraction at the first pipeline because its save clock started at zero.
+- **Fix:** Strong RAM saver ends speculative work during the startup hold when available memory drops below the repeat-start reserve (4 GiB by default, configurable with `DM_VK_PREWARM_MEM_MB`). The same reserve applies to automatic work beyond 8,192 records. An explicit zero disables both checks. The history and remaining recipes are still available on later launches. A valid cache starts the normal save interval when loaded.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
 
 ### Early prewarm built incomplete pipeline layouts (Android)
 
@@ -2610,3 +2657,17 @@ The slot is freed by the waiter when the compile finished in time, else by the c
 - **Cause:** A tiler stores each attachment independently and an unmodified tile can overwrite a written one.
 - **Fix:** Keep the single writer at its shader location, route pending clears in order and reopen the pass if a later draw writes an omitted slot.
 - **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md#found-on-this-game) upstream.
+
+### Raw global memory write logs exhausted in one submission
+
+- **Symptom:** The Vulkan log reports more than 256 raw global memory write logs in flight. Subsequent GPU writes can leave textures stale.
+- **Cause:** Each draw and dispatch reserved a separate bitmap until its submission fence completed. A single busy submission could use every slot.
+- **Fix:** Select the log format from the writing shader so a repaired stage can use a bitmap alongside an older library's page hashes. Share a bitmap within an unfenced submission. Shader stores atomically OR bits into it and the host needs the union of touched pools at completion. Allocate slots on demand and keep the older bounded page hashes separate per draw.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
+### Pipeline preparation estimate stays low during cold compiles
+
+- **Symptom:** The launcher predicts seconds remaining for minutes of compilation.
+- **Cause:** The estimate included fast graphics cache hits long after workers had moved to cold compute pipelines.
+- **Fix:** Estimate throughput from the most recent 10 to 20 seconds of progress after the initial sample. Report an unknown estimate when the window has no completions.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).

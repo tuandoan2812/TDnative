@@ -108,6 +108,7 @@ static inline void dm_applet_leave_(const char *const *name) { (void)name; dm_ap
 extern uint8_t *dm_fps_state;   // frame step state page (loader.c install_fps_state): +0 float target fps, +4 movie flag (dm_movie_hz() != 0, written by the host at each present: Tears of the Kingdom's step stub caps its first, undecided steps by it), +0x10 float render scale, +0x18 double game seconds stepped; NULL when the build has none
 extern int dm_fps_step_max;   // loader.c: the largest step the frame step stubs give the game (patch_nso.py ctx.step_max; 0 = FSTEP_MAX)
 int dm_movie_hz(void);   // hle_movie.c: the picture rate of the movie playing (the fastest video decoder that handed out a picture in the last half second), 0 when none: the frame step follows it
+int dm_nvn_game_interval(void);   // hle_nvn.c: the present interval the game asks for, also where the host presents without it (DM_PRESENT_INTERVAL=display): the frame limiter follows it
 int dm_movie_playing(void);   // hle_movie.c: dm_movie_hz() != 0 (the Vulkan replay's movie texture uploads, vka_tex.c)
 void dm_movie_picture(const void *dec, const char *lib, int64_t ts_ns, int unknown_hz);   // hle_movie.c: video decoder dec (nn::movie's or nn::codec's) handed out a picture of this time; unknown_hz: its rate while the times give none
 void dm_movie_stopped(const void *dec);   // hle_movie.c: dec was stopped or destroyed: its movie ends now

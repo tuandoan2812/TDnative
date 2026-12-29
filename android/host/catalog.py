@@ -32,7 +32,7 @@ def generate(ids, out):
                 'PLACE_PART_MB': '0', 'LOW_RAM_ADDR_NOPLACE': '0', 'LOW_RAM_TEX_SOFT': '0',
                 'TWB_TARGET_W': '0', 'TWB_TARGET_H': '0', 'TWB_TARGET_FORMAT': '0', 'TWB_TARGET_FLAGS': '0',
                 'WINDOW_TABLE': '{{"", 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{0, 0, 0, 0}}, 0, {0}, 0, 0, {{0, 0, 0, {0}}}}}',
-                'NWINDOW_TABLE': '0', 'XFB_GS': '0'}
+                'NWINDOW_TABLE': '0', 'XFB_GS': '0', 'TILED_WB': '0'}
     fg = ROOT / 'dm/gfx/vk_android/vka_fgprof.c'
     defaults.update(re.findall(r'^#define DM_GAME_(FG_\w+) (\S+)', fg.read_text(), re.M))
     for title in ids:

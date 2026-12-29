@@ -253,9 +253,10 @@ def _sead_regs(ins, which):
 
 def _sead_branch_kills(w, k, n):
     """Check both exits of a conditional branch after the quotient store.
-    Accept a plain load over N on the taken path. On fallthrough follow only
-    a store, a register move and a direct call that starts by replacing N.
-    A call alone proves nothing about the callee's inputs (including x8).
+    Accept a plain load over N on the taken path. On fallthrough follow a
+    store and then either such a load, or a register move and a direct call
+    that starts by replacing N. A call alone proves nothing about the
+    callee's inputs (including x8).
     """
     def target(pc, bits, width):
         sign = 1 << (width - 1)
@@ -270,6 +271,7 @@ def _sead_branch_kills(w, k, n):
     if not replaces(target(k, w[k] >> 5 & 0x7ffff, 19)): return False
     store, move, call = w[k + 1:k + 4]
     if store & UIMM_M != STRW or n in (store & 31, _sead_rn(store)): return False
+    if replaces(k + 2): return True
     if move & 0xffe0ffe0 != 0xaa0003e0 or (move >> 16 & 31) == n: return False
     return call >> 26 == 0x25 and replaces(target(k + 3, call & 0x3ffffff, 26))
 

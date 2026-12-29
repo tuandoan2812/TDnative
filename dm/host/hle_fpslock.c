@@ -767,6 +767,7 @@ static int sead_rate_on(void) {
     if (atomic_compare_exchange_strong(&g_decouple, &was, v)) { g_decouple_src = e ? "DM_FPS_DECOUPLE" : "default"; if (!v) LOG("main: frame rate decoupling off (DM_FPS_DECOUPLE=0)"); }
     return atomic_load(&g_decouple);
 }
+uintptr_t dm_fps_decouple_address(void) { sead_rate_on(); return (uintptr_t)&g_decouple; }
 int dm_fps_decouple_on(void) { return sead_rate_on(); }   // the same setting for a game's own speed gate, read at every frame (android/mtf_speed.c: Mario Tennis Fever's draw flag)
 // The two gates share the same elapsed-time clock. Exactly one gate is
 // installed per game. A zero result leaves the game's first frame alone.
@@ -838,9 +839,12 @@ static int limit_raw(void);
 // 60 (the limiter then holds the presents to 30 or 40 and the game's own 60 / interval at its longer interval is the right step; interval 1 would run it slow). With decoupling
 // on, the measured rate is the step whatever the limit, so the limit does not matter
 static int g_sead_display = -1;   // the unit tests reset it
-static int sead_pin_wanted(int decoupled) {
+static int sead_display(void) {
     if (g_sead_display < 0) { const char *m = getenv("DM_PRESENT_INTERVAL"); g_sead_display = m ? !strcmp(m, "display") : DM_GAME_PRESENT_DISPLAY; }
-    if (!g_sead_display || dm_fps_target() != 0) return 0;
+    return g_sead_display;
+}
+static int sead_pin_wanted(int decoupled) {
+    if (!sead_display() || dm_fps_target() != 0) return 0;
     int l = limit_raw();
     return decoupled || l == 0 || l >= 60;
 }
@@ -1016,6 +1020,18 @@ int nxhost_fps_decoupled(void) {
     pthread_once(&g_found, lock_find);
     return PLAT_ANDROID && (gate_obs_present(OBS_SEAD_RATE) || gate_obs_present(OBS_SEAD_STEP)) && sead_rate_on();   // live: the in-game panel may turn it off
 }
+// The limit where the game asks for a longer interval itself and the host presents every tick whatever it asks (fps_decouple sead: DM_PRESENT_INTERVAL=display). The pin (sead_pin) keeps
+// late frames from raising the interval, so one above 1 is the game's own minimum: Tears of the Kingdom - Switch 2 Edition sets it to 2 for its 30-picture movies, and its player takes one
+// picture per game frame, so at the limit of 60 they went at twice their speed (20.00 s of pictures in 10.03 s).
+//   while a decoder hands out pictures: the interval's rate, whatever the player's limit (as fps_step_cap in hle_nvn.c for a frame step)
+//   with decoupling off: at most the interval's rate, as the game steps 60 / interval; with it on the measured rate is the step, and outside a movie the limit stays
+static int interval_limit(int lim) {
+    if (!sead_display() || !gate_obs_present(OBS_SEAD_RATE) || dm_fps_target()) return lim;   // (a cap presents at its own interval)
+    int itv = dm_nvn_game_interval();
+    if (itv < 2 || itv > 4) return lim;
+    if (dm_movie_hz()) return 60 / itv;
+    return sead_rate_on() || (lim && lim < 60 / itv) ? lim : 60 / itv;
+}
 // The limiter's schedule for a present at now: returns the deadline of the one after it, and in *until when this one may go (now: no wait)
 static uint64_t fps_limit_next(uint64_t next, uint64_t now, uint64_t period, uint64_t *until) {
     if (next > now + period) next = 0;   // set by a lower limit, raised since: it is too far ahead to wait for, and frames shorter than the new period would never reach it
@@ -1025,7 +1041,7 @@ static uint64_t fps_limit_next(uint64_t next, uint64_t now, uint64_t period, uin
 }
 static void fps_limit_wait(void) {
     if (!PLAT_ANDROID) return;   // only the Android launcher sets a frame limit
-    int lim = limit_raw();
+    int lim = interval_limit(limit_raw());
     static uint64_t next;
     if (!lim || dm_fps_limit_step()) { next = 0; return; }   // none, or the frame step holds it (dm_fps_limit_step)
     uint64_t now = plat_abs_time(), until;   // the platform's monotonic clock and sleep (plat.h): clock_nanosleep is Linux only

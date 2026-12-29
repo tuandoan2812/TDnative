@@ -2291,7 +2291,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         return new PadOrder.Pad(d.getId(), d.getDescriptor(), d.getName(), d.isExternal(), full, d.getVendorId());
     }
     /** AYN's built-in controller (the Thor's and the Odins' "Odin Controller") reports Nintendo's labels unless the system's Controller style is Xbox: its face buttons
-     *  then go by label, every other pad by position as before (OdinPad; Xbox button labels and Button mapping still win, input_android.c take) */
+     *  then go by label, as do the Joy-Con 2 Driver motion pads. Other pads go by position (OdinPad; Xbox button labels and Button mapping still win, input_android.c take) */
     private static boolean odinLabelled(int id) {
         InputDevice d = InputDevice.getDevice(id);
         return d != null && OdinPad.labelled(d.getVendorId(), d.getProductId(), d.getName(), OdinPad.style());
@@ -2354,7 +2354,11 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (rumble != null) rumble.route(id);
         if (padMotion != null) padMotion.attach(id);
     }
-    @Override public void onInputDeviceChanged(int id) { deviceAxes.remove(id); panelBindings.remove(id); }
+    @Override public void onInputDeviceChanged(int id) {
+        deviceAxes.remove(id);
+        panelBindings.remove(id);
+        if (padMotion != null) padMotion.changed(id);
+    }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         if (panel == null) return super.dispatchKeyEvent(e);   // no host for this game (onCreate): only the message is shown

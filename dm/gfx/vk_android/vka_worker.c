@@ -457,6 +457,21 @@ uint64_t mtl_sub_commit(void) {
     push(&j);
     return j.fence;
 }
+// Flush through the last submit on this queue at entry. A finite SyncWait after
+// the flush must not spend its GPU budget compiling host pipelines. Stop at
+// replay (including a submission parked on another queue), never GPU completion.
+void mtl_queue_flush(uint64_t serial) {
+    if (t_worker) return;
+    pthread_mutex_lock(&g_mu);
+    uint64_t end = g_qin;
+    while (end > g_qout) {
+        const job_t *j = &g_q[(end - 1) % NJOB];
+        if (j->kind == J_SUB && j->serial == serial) break;
+        --end;
+    }
+    while (g_qout < end) pthread_cond_wait(&g_cv, &g_mu);
+    pthread_mutex_unlock(&g_mu);
+}
 // nvnQueueWaitSync on a fenced sync (hle_nvn.c): the queue's later work waits for that fence's submission
 void mtl_queue_wait_fence(uint64_t serial, uint64_t fence) {
     if (!fence || !up()) return;   // inline: in submission order, which already has the fence's submission before it

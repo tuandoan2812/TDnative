@@ -924,11 +924,11 @@ HLE_FORCE("_ZN2nn2fs18DeleteCacheStorageEi", "fsp-srv; cache storage → deletes
 }
 HLE_FORCE("_ZN2nn2fs17MountCacheStorageEPKc", "fsp-srv; cache storage 0 → host directory (SDK 11 one-argument form, Monster Hunter Rise)", Result, h_fs_MountCache0, const char *name) { return h_fs_MountCache(name, 0); }
 int dm_account_save_dir(const void *uid, const char *base, char *out, size_t cap);
-// Default fallback when neither an ExtendSaveData record nor control.nacp names a save size:
-// 256 MB data and 16 MB journal (not equal: games such as Little Busters! Converted Edition compute
-// usable save space as size - journal, which evaluated to 0 MB when both were 256 MB).
+// Without control.nacp, allow transactions of 30 MiB plus metadata. A smaller
+// journal can trigger rejection before WriteFile. Keep it below the data size
+// because Little Busters! Converted Edition computes usable space as size - journal.
 #define SAVE_FALLBACK_SIZE    ((int64_t)(256 << 20))
-#define SAVE_FALLBACK_JOURNAL ((int64_t)(16 << 20))
+#define SAVE_FALLBACK_JOURNAL ((int64_t)(64 << 20))
 #define SAVE_EXT_UNIT         ((int64_t)(1 << 20))   // nn::fs::SaveDataExtensionUnitSize (1 MiB)
 int dm_control_read(off_t off, void *data, size_t size) {
     const char *path = getenv("DM_CONTROL_NACP");
@@ -1021,7 +1021,7 @@ static int save_size_put_locked(const char *p, int device, int64_t size, int64_t
     }
     return 0;
 }
-// Current save size under g_lock: at least control.nacp's base (or fallback 256 MB / 16 MB),
+// Current save size under g_lock: at least control.nacp's base (or fallback 256 MB / 64 MB),
 // grown monotonically by any valid .size record beside DM_SAVE.
 static void save_size_current_locked(const char *p, int device, int64_t *size, int64_t *journal, const char **from) {
     int64_t bs = 0, bj = 0, rs = 0, rj = 0;
@@ -1034,7 +1034,7 @@ static void save_size_current_locked(const char *p, int device, int64_t *size, i
         if (from) *from = "its record";
     } else {
         *size = bs; *journal = bj;
-        if (from) *from = have_base ? "the control data" : "no record and no control data: 256 MB / 16 MB";
+        if (from) *from = have_base ? "the control data" : "no record and no control data: 256 MB / 64 MB";
     }
 }
 static Result save_size_get(int64_t *size, int64_t *journal, int device, const void *uid) {
@@ -1111,17 +1111,17 @@ static Result save_size_extend(int device, const void *uid, int64_t size, int64_
     return RES_OK;
 }
 // Save data size (Monster Hunter Rise, SDK 11; Little Busters! Converted Edition, SDK 8): an extended size recorded by ExtendSaveData, else the application's control data
-// (UserAccountSaveDataSize / UserAccountSaveDataJournalSize, s64 at 0x3080 / 0x3088), else 256 MB data + 16 MB journal
+// (UserAccountSaveDataSize / UserAccountSaveDataJournalSize, s64 at 0x3080 / 0x3088), else 256 MB data + 64 MB journal
 HLE_FORCE("_ZN2nn2fs15GetSaveDataSizeEPlS1_RKNS_7account3UidE", "fsp-srv; save data size from ExtendSaveData record or control.nacp", Result, h_fs_SaveSize, int64_t *size, int64_t *journal, const void *uid) {
     return save_size_get(size, journal, 0, uid);
 }
 // The largest account save data the game may extend to (Octopath Traveler 0, SDK 19: Unreal's save system asks before its first save, about 13 minutes in; the SDK's version read the
 // fsp-srv object the host never made, SIGSEGV at GetSaveDataSizeMax+0xbc): UserAccountSaveDataSizeMax / JournalSizeMax (s64 at 0x3148 / 0x3150, clamped >= base), else
-// UserAccountSaveDataSize / JournalSize (0x3080 / 0x3088) when the title declares no separate max, else 256 MB data + 16 MB journal
+// UserAccountSaveDataSize / JournalSize (0x3080 / 0x3088) when the title declares no separate max, else 256 MB data + 64 MB journal
 HLE_FORCE("_ZN2nn2fs18GetSaveDataSizeMaxEPlS1_", "fsp-srv; largest save data size from control.nacp", Result, h_fs_SaveSizeMax, int64_t *size, int64_t *journal) {
     int64_t s = 0, j = 0;
     int m = save_size_nacp_max(0, &s, &j);
-    const char *from = m == 1 ? "the control data's max" : m == 0 ? "the control data's base size" : "no control data: 256 MB / 16 MB";
+    const char *from = m == 1 ? "the control data's max" : m == 0 ? "the control data's base size" : "no control data: 256 MB / 64 MB";
     if (m < 0) { s = SAVE_FALLBACK_SIZE; j = SAVE_FALLBACK_JOURNAL; }
     if (size) *size = s;
     if (journal) *journal = j;

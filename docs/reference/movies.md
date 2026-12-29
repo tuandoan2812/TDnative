@@ -279,6 +279,13 @@ CPU video exposes two indices while keeping 16 decoded slots. Other modes expose
 - **Fix:** the host no longer forces `SetDataSource` to fail.
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md).
 
+### Empty video drains marked a delayed picture as the end
+
+- **Symptom:** A looping tutorial stops on a black panel. The rest of the scene continues drawing. VP9 reports the end twice and the next decoder never starts presenting its clip.
+- **Cause:** A hardware decoder can return earlier packets' pictures on a zero-byte end-of-stream submission. The host attached the end marker to the last of those pictures. A synchronous decoder returned a separate empty buffer for the same submission.
+- **Fix:** Carry the input size through delivery. A zero-byte drain publishes its own empty marker after all delayed pictures, including overflow from the Android decoder. A final packet with data can still flag its last picture.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
+
 ### VP9 on host threads with libvpx
 
 - **Fix:** VP9 packets are decoded with libvpx (`dm/third_party/libvpx`) on one host thread per decoder: guest threads run on the stacks the SDK gives them, too small for libvpx. Packets are decoded in arrival order from one queue.

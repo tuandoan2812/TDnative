@@ -100,6 +100,15 @@ static int qnth(const qjob *j, int n, int pct) {   // the tick by which pct % of
 }
 
 int main(void) {
+    vkpg_rate rate = {0};
+    CHECK(vkpg_eta(&rate, 1, 5, 4000) == -1, "too few observations");
+    CHECK(vkpg_eta(&rate, 10, 2000, 4000) == 10, "cached graphics");
+    CHECK(vkpg_eta(&rate, 20, 2050, 4000) == 390, "cold computes replace the early rate");
+    CHECK(vkpg_eta(&rate, 30, 2050, 4000) == -1, "no progress in the window");
+    CHECK(vkpg_eta(&rate, 31, 4000, 4000) == 0, "preparation finished");
+    CHECK(vkpg_active_reserve(4096, 1, 0, 0) == 4096 && !vkpg_active_reserve(4096, 0, 0, 0), "Strong reserve only during startup");
+    CHECK(!vkpg_active_reserve(0, 1, 2048, 0) && vkpg_active_reserve(0, 0, 2048, 1) == 2048, "extended work honours a custom reserve");
+    CHECK(!vkpg_active_reserve(0, 1, 0, 1), "zero disables both checks");
     CHECK(vkpg_prewarm_slots(0, 2048, 4) == 4 && vkpg_prewarm_slots(1000, 0, 4) == 4, "unknown or disabled");
     CHECK(vkpg_prewarm_slots(1024, 2048, 4) == 1 && vkpg_prewarm_slots(2048, 2048, 4) == 1 && vkpg_prewarm_slots(2559, 2048, 4) == 1, "one compile goes on below the reserve");
     CHECK(!vkpg_prewarm_slots(1023, 2048, 4) && !vkpg_prewarm_slots(1023, 4096, 4), "none under the low mark");
@@ -223,20 +232,23 @@ int main(void) {
     CHECK(one < fifo_last / 2, "frame first beats arrival order by more than half (%d against %d)", one, fifo_last);
 
     // Which draws wait (bounded, DM_VK_PSO_WAIT_MS) and which are skipped under DM_VK_PSO_ASYNC (vkpg_draw_waits)
-    CHECK(vkpg_draw_waits(1, 0, 0, 0, 1, 1, 1920, 1080) == VKPG_WAIT_MEM, "a draw that writes shader memory waits (%s)", vkpg_wait_why(VKPG_WAIT_MEM));
-    CHECK(vkpg_draw_waits(0, 1, 0, 0, 1, 0, 1920, 1080) == VKPG_WAIT_DISCARD, "a rasterizer-discard or transform-feedback draw waits (%s)", vkpg_wait_why(VKPG_WAIT_DISCARD));
-    CHECK(vkpg_draw_waits(0, 0, 1, 0, 1, 0, 1920, 1080) == VKPG_WAIT_DS, "a depth-only prepass draw (c0 mask 0, depth write 1) waits (%s)", vkpg_wait_why(VKPG_WAIT_DS));
-    CHECK(vkpg_draw_waits(0, 0, 1, 0, 1, 1, 1920, 1080) == VKPG_WAIT_DS, "a depth-writing blended draw (b41a4c84b127d96f) waits (%s)", vkpg_wait_why(VKPG_WAIT_DS));
-    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 2, 1920, 1080) == VKPG_WAIT_MRT, "a multi-target G-buffer or dual-output draw waits (%s)", vkpg_wait_why(VKPG_WAIT_MRT));
-    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 1, 960, 540) == VKPG_WAIT_OFFSCREEN && vkpg_draw_waits(0, 0, 0, 0, 1, 1, 480, 270) == VKPG_WAIT_OFFSCREEN,
+    CHECK(vkpg_draw_waits(1, 0, 0, 0, 1, 0, 1, 1920, 1080) == VKPG_WAIT_MEM, "a draw that writes shader memory waits (%s)", vkpg_wait_why(VKPG_WAIT_MEM));
+    CHECK(vkpg_draw_waits(0, 1, 0, 0, 1, 0, 0, 1920, 1080) == VKPG_WAIT_DISCARD, "a rasterizer-discard or transform-feedback draw waits (%s)", vkpg_wait_why(VKPG_WAIT_DISCARD));
+    CHECK(vkpg_draw_waits(0, 0, 1, 0, 1, 0, 0, 1920, 1080) == VKPG_WAIT_DS, "a depth-only prepass draw (c0 mask 0, depth write 1) waits (%s)", vkpg_wait_why(VKPG_WAIT_DS));
+    CHECK(vkpg_draw_waits(0, 0, 1, 0, 1, 0, 1, 1920, 1080) == VKPG_WAIT_DS, "a depth-writing blended draw (b41a4c84b127d96f) waits (%s)", vkpg_wait_why(VKPG_WAIT_DS));
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 0, 2, 1920, 1080) == VKPG_WAIT_MRT, "a multi-target G-buffer or dual-output draw waits (%s)", vkpg_wait_why(VKPG_WAIT_MRT));
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 0, 1, 960, 540) == VKPG_WAIT_OFFSCREEN && vkpg_draw_waits(0, 0, 0, 0, 1, 0, 1, 480, 270) == VKPG_WAIT_OFFSCREEN,
           "a small offscreen pass (960x540 analysis, 480x270 light/bloom) waits even when blended (%s)", vkpg_wait_why(VKPG_WAIT_OFFSCREEN));
-    CHECK(vkpg_draw_waits(0, 0, 0, 1, 1, 1, 1920, 1080) == VKPG_WAIT_OPAQUE,
+    CHECK(vkpg_draw_waits(0, 0, 0, 1, 1, 0, 1, 1920, 1080) == VKPG_WAIT_OPAQUE,
           "an EQUAL-depth opaque colour draw (Ocarina of Time's main lit geometry: 3c571def, 35a02875, edce918b) waits (%s)", vkpg_wait_why(VKPG_WAIT_OPAQUE));
-    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 1, 1920, 1080) == VKPG_WAIT_NONE && vkpg_draw_waits(0, 0, 0, 0, 1, 1, 1280, 720) == VKPG_WAIT_NONE,
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 0, 1, 1920, 1080) == VKPG_WAIT_NONE && vkpg_draw_waits(0, 0, 0, 0, 1, 0, 1, 1280, 720) == VKPG_WAIT_NONE,
           "a blended depth-tested draw on one full-size target with no depth or memory write (a particle, a decal) is skipped while compiling");
-    CHECK(vkpg_draw_waits(0, 0, 0, 0, 0, 1, 1280, 720) == VKPG_WAIT_LAYER,
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 0, 0, 1, 1280, 720) == VKPG_WAIT_LAYER,
           "a blended full-size layer without a depth test (Mario Kart World's route map background, 44a158136cfe4b81: drawn once, then copied) waits (%s)", vkpg_wait_why(VKPG_WAIT_LAYER));
-    CHECK(vkpg_draw_waits(0, 0, 0, 0, 0, 0, 1280, 720) == VKPG_WAIT_NONE, "a draw that writes no colour is no layer");
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 0, 0, 0, 1280, 720) == VKPG_WAIT_NONE, "a draw that writes no colour is no layer");
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 1, 1, 1152, 648) == VKPG_WAIT_EQUAL,
+          "a blended draw with an EQUAL depth test (Tears of the Kingdom's deferred light, 26305dd668a7040f: a frame without it is black) waits (%s)", vkpg_wait_why(VKPG_WAIT_EQUAL));
+    CHECK(vkpg_draw_waits(0, 0, 0, 0, 1, 1, 0, 1152, 648) == VKPG_WAIT_NONE, "one that writes no colour has nothing to add");
 
     // The frame's wait budget (vkpg_wait_budget, DM_VK_PSO_WAIT_FRAME_MS)
     CHECK(vkpg_wait_budget(5000000000ull, 0, 200) == 200, "no frame budget: every wait keeps its 200 ms bound");
@@ -473,6 +485,9 @@ int main(void) {
     CHECK(vkpg_gfx_keep_frames(64) == 1, "a burst can retire the preceding frame");
     CHECK(vkpg_pipeline_age(9, 10, 1) == 0 && vkpg_pipeline_age(10, 10, 1) == 0, "recent use cannot wrap to an old age");
     CHECK(vkpg_pipeline_age(70, 11, 30) == 1 && vkpg_pipeline_age(70, 10, 30) == 2, "ordinary graphics trim keeps two intervals");
+    CHECK(!vkpg_idle_compute(12, 11, 512) && vkpg_idle_compute(12, 10, 512), "protect recent compute under pressure");
+    CHECK(!vkpg_idle_compute(12, 5, 2048) && vkpg_idle_compute(12, 4, 2048), "reuse intermittent dispatches");
+    CHECK(!vkpg_idle_compute(12, 13, 512), "future use cannot wrap");
     CHECK(!vkpg_gfx_pressure(0), "unknown available memory keeps normal trim cadence");
     CHECK(vkpg_gfx_pressure(2048) && vkpg_gfx_pressure(3071), "trim before the compile reserve is exhausted");
     CHECK(!vkpg_gfx_pressure(3072), "normal cadence above the pressure threshold");

@@ -748,9 +748,15 @@ HLE_FORCE("_ZN2nn3hid20GetNpadJoyAssignmentERKj", "Joy-Con assignment: single fo
 HLE_FORCE("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKj", "Joy-Con single assignment; ignored by the host", void, h_hid_JoySingle, const uint32_t *id) { (void)id; }
 HLE_FORCE("_ZN2nn3hid18SwapNpadAssignmentERKjS2_", "swap the controllers of two npads: the front end's players trade controllers", void, h_hid_Swap, const uint32_t *a, const uint32_t *b) {
     int pa = a ? player_of_npad(*a) : -1, pb = b ? player_of_npad(*b) : -1;
+    // Some games swap the controller used at the title with No1 even in handheld mode.
+    // Only resolve No1 for a swap with a controller visible to the game. DisconnectNpad still uses the exact id.
+    if (a && b && connected_id() == NPAD_HANDHELD) {
+        if (*a == NPAD_NO1 && pb > 0 && reported(pb)) pa = 0;
+        if (*b == NPAD_NO1 && pa > 0 && reported(pa)) pb = 0;
+    }
     LOG("hid: the game swaps npads %#x and %#x (players %d and %d)", a ? *a : 0, b ? *b : 0, pa + 1, pb + 1);
     void (*fn)(int, int, int) = atomic_load(&g_assign_fn);
-    if (pa >= 0 && pb >= 0 && pa != pb && fn) { fn(DM_PAD_SWAP, pa, pb); style_changed(*a); style_changed(*b); }
+    if (pa >= 0 && pb >= 0 && pa != pb && fn) { fn(DM_PAD_SWAP, pa, pb); style_changed(dm_player_npad(pa)); style_changed(dm_player_npad(pb)); }
 }
 // L/R assignment mode: Joy-Con pairs re-pair by L + R (and a single Joy-Con by SL + SR); the host has no Joy-Con, so it only notes it
 HLE_FORCE("_ZN2nn3hid21StartLrAssignmentModeEv", "L/R assignment mode (Joy-Con pairing by L + R); the host has no Joy-Con and only logs it", void, h_hid_LrStart, void) { LOG("hid: the game starts L/R assignment mode"); }

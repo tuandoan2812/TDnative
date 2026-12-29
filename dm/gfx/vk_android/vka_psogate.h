@@ -22,6 +22,21 @@
 #include <sys/syscall.h>
 #endif
 
+// A driver cache can cover the graphics queue but none of the compute queue. Estimate from the last
+// 10–20 seconds of progress once available, so early cache hits stop biasing the remaining time.
+typedef struct { double start, next; uint32_t first, middle; } vkpg_rate;
+static inline int vkpg_eta(vkpg_rate *r, double elapsed, uint32_t done, uint32_t total) {
+    if (done >= total) return 0;
+    if (elapsed < r->next || done < r->middle) *r = (vkpg_rate){0};
+    if (elapsed - r->next >= 10) {
+        r->start = r->next; r->first = r->middle;
+        r->next = elapsed; r->middle = done;
+    }
+    if (done < 16 || done == r->first) return -1;
+    double seconds = (elapsed - r->start) * (total - done) / (done - r->first);
+    return seconds < INT32_MAX - 1 ? (int)(seconds + 0.5) : -1;
+}
+
 enum { VKPG_CAP = 4,                // DM_VK_PSO_SLOTS default: compiles at once at most (vkpg_cap_default: 1 on Turnip)
        VKPG_CAP_MAX = 8,            // ... and the most it may ask for
        VKPG_MEM_FREE_MB = 2048,     // MemAvailable under which only one compile runs (DM_VK_PREWARM_MEM_MB's default: the share the game and the system keep) ...
@@ -118,11 +133,12 @@ static inline int vkpg_may_enter(const vkpg_state *s, int slots, int frame, int 
 // Which graphics draws wait for an unbuilt pipeline under DM_VK_PSO_ASYNC instead of being skipped (bounded by DM_VK_PSO_WAIT_MS only with DM_VK_PSO_DROP=1): any draw whose
 // outputs later passes or later frames read, or that paints the opaque scene surface over the cleared/sky background. A colour draw that no depth test limits waits too: it is
 // a layer of a 2D picture (menus, HUD, a full-screen effect), and a game may compose such a picture once and copy it. The copy then lacks the layer for good, though the target
-// itself is drawn every frame: Mario Kart World's route map kept the menu before it as its background. Only a blended, depth-tested single-target draw on a full-size target
+// itself is drawn every frame: Mario Kart World's route map kept the menu before it as its background. A blended draw with an EQUAL depth test waits as well: it adds to pixels
+// an earlier pass chose, and may be the whole scene's light (Tears of the Kingdom draws its deferred light so, by material class: a frame without it is black). Only another blended, depth-tested single-target draw on a full-size target
 // with no memory, depth/stencil or discard side effects (a particle or decal of a 3D scene, whose absence costs one frame of that object alone) is skipped while compiling
 enum { VKPG_SMALL_TARGET_PX = 960 * 540 };
-enum { VKPG_WAIT_NONE = 0, VKPG_WAIT_MEM, VKPG_WAIT_DISCARD, VKPG_WAIT_DS, VKPG_WAIT_MRT, VKPG_WAIT_OFFSCREEN, VKPG_WAIT_OPAQUE, VKPG_WAIT_LAYER };
-static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_ds, int writes_opaque, int depth_tested, uint32_t ncolor_written, uint32_t target_w, uint32_t target_h) {
+enum { VKPG_WAIT_NONE = 0, VKPG_WAIT_MEM, VKPG_WAIT_DISCARD, VKPG_WAIT_DS, VKPG_WAIT_MRT, VKPG_WAIT_OFFSCREEN, VKPG_WAIT_OPAQUE, VKPG_WAIT_LAYER, VKPG_WAIT_EQUAL };
+static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_ds, int writes_opaque, int depth_tested, int depth_equal, uint32_t ncolor_written, uint32_t target_w, uint32_t target_h) {
     if (writes_mem) return VKPG_WAIT_MEM;
     if (rast_discard) return VKPG_WAIT_DISCARD;
     if (writes_ds) return VKPG_WAIT_DS;
@@ -130,6 +146,7 @@ static inline int vkpg_draw_waits(int writes_mem, int rast_discard, int writes_d
     if (target_w && target_h && (uint64_t)target_w * target_h <= VKPG_SMALL_TARGET_PX) return VKPG_WAIT_OFFSCREEN;
     if (writes_opaque) return VKPG_WAIT_OPAQUE;
     if (ncolor_written && !depth_tested) return VKPG_WAIT_LAYER;
+    if (ncolor_written && depth_equal) return VKPG_WAIT_EQUAL;
     return VKPG_WAIT_NONE;
 }
 static inline const char *vkpg_wait_why(int w) {
@@ -141,6 +158,7 @@ static inline const char *vkpg_wait_why(int w) {
     case VKPG_WAIT_OFFSCREEN: return "small offscreen target";
     case VKPG_WAIT_OPAQUE: return "opaque colour";
     case VKPG_WAIT_LAYER: return "2D layer, no depth test";
+    case VKPG_WAIT_EQUAL: return "EQUAL depth test";
     default: return "none";
     }
 }
@@ -337,6 +355,11 @@ static inline int vkpg_write_paced(const char *path, const char *tmp, const void
 // A repeat start can speculate only with room for the first scene as well as
 // the compiler. Unknown headroom, borrowed lists and cold caches stay demand-only.
 enum { VKPG_REPEAT_RESERVE_MB = 4096, VKPG_REPEAT_KEY_MB = 32 };
+// During a startup hold the first scene has yet to allocate its textures
+// and buffers. Strong RAM saver preserves the same headroom as repeat starts.
+static inline unsigned vkpg_active_reserve(unsigned boot, int holding, unsigned extra, int extended) {
+    return holding && boot ? boot : extended ? extra : 0;
+}
 static inline unsigned vkpg_repeat_keys(int matched, int own, uint64_t available_mb) {
     if (!matched || own <= 0 || available_mb <= VKPG_REPEAT_RESERVE_MB) return 0;
     uint64_t room = (available_mb - VKPG_REPEAT_RESERVE_MB) / VKPG_REPEAT_KEY_MB;
@@ -396,6 +419,11 @@ static inline unsigned vkpg_gfx_keep_frames(uint64_t new_keys) {
 }
 static inline uint64_t vkpg_pipeline_age(uint64_t now, uint64_t used, unsigned interval) {
     return now > used ? (now - used) / interval : 0;
+}
+// Allow intermittent dispatches to reuse their handles above the reserve.
+// Under the reserve a single burst can consume the remaining memory.
+static inline int vkpg_idle_compute(uint64_t now, uint64_t used, uint64_t available_mb) {
+    return vkpg_pipeline_age(now, used, 1) >= (available_mb < VKPG_MEM_FREE_MB ? 2 : 8);
 }
 static inline int vkpg_gfx_pressure(uint64_t available_mb) {
     return available_mb && available_mb < VKPG_MEM_FREE_MB + 2 * VKPG_MEM_PER_MB;

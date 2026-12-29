@@ -193,6 +193,7 @@ static inline uint64_t dm_return_address(uint64_t address) {
     return address;
 }
 void crash_watch_progress(uint32_t tick, const char *stage);
+void crash_watch_prepared(void);
 void crash_watch_frame(void);
 void crash_watch_pregame_done(void);
 uint64_t crash_watch_progress_count(void);

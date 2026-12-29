@@ -336,11 +336,18 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `plat_android.c` reports `EOPNOTSUPP` from `getxattr` / `removexattr` as `ENODATA` (`PLAT_ENOATTR`): on a filesystem with no attributes, none is present, as `plat.h` promises. Setting one still fails; FUSE `/sdcard` is case-insensitive, so two guest names differing only in case (a `.dm-case-N` alias, which needs the attribute) still cannot be created there (open; no game has needed it).
 - **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md) on Android, a new game in the play app (its save had only `config.sav`); the test seed already had the slot folder `0`.
 
+### Save transaction rejected before WriteFile
+
+- **Symptom:** A save file is created empty and stays empty after commit. Reloading can produce a read error and a loading screen that never finishes.
+- **Cause:** Without control metadata the host advertised a 16 MiB save journal. A game can compare the total dirty ranges against the journal minus metadata and reject the transaction before calling `WriteFile`. Free space on the host does not enter that check.
+- **Fix:** `hle_fs.c` reports a 64 MiB fallback journal for 256 MiB of data, leaving room for large transactions and keeping the journal smaller than the data area. The account maximum uses the same fallback. Declared sizes and the rules for save extensions still apply. The host does not allocate a journal of this size.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#save-prompt-and-black-loading-screen).
+
 ### Save data size queries
 
 - **Symptom:** SIGSEGV at address 0 in `nn::fs::GetSaveDataSizeMax`, about 13 minutes into a new game.
 - **Cause:** Unreal's save system asks before its first save; the SDK's version reads the fsp-srv object the host never made.
-- **Fix:** it reports 256 MB of data and journal, as `GetSaveDataSize` does (`hle_fs.c`). `fs::GetCacheStorageSize` and `fs::GetFreeSpaceSize` give the same answers. Also hooked: `fs::GetSaveDataSize` / `ExtendSaveData` and the one-argument `fs::MountCacheStorage`.
+- **Fix:** the host implements the maximum and current size queries in `hle_fs.c` and reads the declared sizes when available. `fs::GetCacheStorageSize` and `fs::GetFreeSpaceSize` are separate queries. Also hooked: `fs::GetSaveDataSize` / `ExtendSaveData` and the one-argument `fs::MountCacheStorage`.
 - **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (`GetSaveDataSizeMax`, `GetCacheStorageSize`, `GetFreeSpaceSize`, found by the import list); [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (SDK 11: `GetSaveDataSize`, `ExtendSaveData`, `MountCacheStorage`).
 
 ### Release save mount names and resolve caller application ID
@@ -637,6 +644,13 @@ The controller must therefore come already turned for the sideways grip, buttons
 - **Fix:** `DM_PAD_STYLE` (`pad_style_rules.h`, applied by `input_android.c` whenever a controller takes a player) gives a player or a device its own style through `dm_pad_style`, shown while the game supports it, with the style event signalled and that player's rumble cleared on a change. In a one-player game player 1's npad, which the merged players' controllers feed, takes the first merged player's own style while player 1 has none (on an AYN Thor the built-in controls hold player 1 and a Joy-Con pair player 2), and a restyle stops the merged players' rumble too; not the controller last used, as rumble picks, since the style would flip each time the other one is touched. Player 1 in handheld mode stays on the Handheld npad, so its `DM_PAD_STYLE` shows only docked, and the log says so on a mode change. A pair's left sensor (JoyDual device 0) reads `dm_motion_set_hid_left` while it is fresh, the player's own motion otherwise; a DSU slot ending in `:left` feeds it, as each Joy-Con of a pair streams on a slot of its own (a lone Joy-Con streams on its player's slot). In a one-player game the controller that gives player 1 its Joy-Con style comes first for every sensor while its motion is fresh, the freshest controller otherwise (`motion_pick`): player 1's own controller would otherwise take a hand of a merged pair whenever its sample is newer. `GetNpadJoyAssignment` answers single for a controller shown as one Joy-Con, which also changes it for games where `pad_style` picks one Joy-Con with no `DM_PAD_STYLE`. Pokémon: Let's Go, Pikachu! 1.0.2 (shown as a right Joy-Con) never reads it: its `main` imports `SetNpadJoyAssignmentModeSingle` but not `GetNpadJoyAssignment`, and a run on an AYN Thor (2026-12-17) logged no call. The log gives the number of `DM_PAD_STYLE` rules and their styles, never the value, which is free text the launcher's log leaves out too (`AdvancedSettings.logValue`). `t_hid` covers the styles, merged players, the two sensors and the assignment, `t_pad_style_rules` the switch and its log text, `t_android_dsu` the `:left` slots.
 - **Found on:** [The Legend of Zelda: Skyward Sword HD](../../dm/games/01002DA013484000/README.md) (1.0.1, supported styles 0x7: full-key, handheld, pair) on an AYN Thor, Joy-Con 2s through Joycon2Android (2026-12-14): with `DM_PAD_STYLE=Joy-Con Virtual Gamepad 1=dual` and `DM_DSU_SLOTS=Joy-Con Virtual Gamepad 1,0,0,Joy-Con Virtual Gamepad 1:left` the game took its motion controls; the sword follows the right Joy-Con and the shield the left. [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) (4.0.0, supported styles 0x1f) on the same Thor with two players: a full-key controller beside a pair (2026-12-17), and a single left beside a single right Joy-Con held sideways (2026-12-27), with buttons, stick and tilt steering right on each. Before `six_upright` the two single ones steered only from the wrong end, their motion turned twice.
 
+### Controller motion missing after reconnect on Android
+
+- **Symptom:** A controller can steer with the stick but loses tilt steering after it rejoins.
+- **Cause:** Android can report a gamepad before its gyroscope and accelerometer appear. PadMotion kept that first empty result for the connection.
+- **Fix:** Check pending controllers again after 100 and 500 ms and when Android reports a device change. Keep a controller pending until both listeners register, removing any partial registration. Cancel its checks on success or removal so a reused device ID cannot inherit them. Pause cancels all checks and resume starts pending controllers again.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (1.9.0, Android).
+
 ### Nintendo controllers' pitch and roll inverted (Android)
 
 - **Symptom:** Android, a Pro Controller or Joy-Con's own gyro (`PadMotion.java`): turning it left and right (yaw) aims the right way, tilting it forward or sideways (pitch, roll) aims the opposite way.
@@ -687,6 +701,13 @@ The controller must therefore come already turned for the sideways grip, buttons
 - **Resolved** on Android by [The controller applet as a join screen](#the-controller-applet-as-a-join-screen): there the applet itself assigns the players, as on a console.
 - **Found on:** [Orbitals](../../dm/games/040032B023CA4000/README.md) on an AYN Thor (the built-in Odin Controller and an Xbox Wireless Controller over Bluetooth); the controller listed again also on [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) (device 18 on player 2, device 19 on player 3: Wonder reads players 1 to 4, and asked for three players).
 
+### Joy-Con 2 Driver face buttons reversed on Android
+
+- **Symptom:** A cancels and B confirms when both Joy-Cons act as one controller.
+- **Cause:** The Joy-Con 2 Driver exposes a virtual DualSense for motion but sends the Nintendo button labels. Position mapping swaps A with B and X with Y.
+- **Fix:** Use labels for the driver's named motion controllers with the matching vendor and product. Keep position mapping for physical DualSense controllers and respect explicit button mappings.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (1.9.0, Android).
+
 ### Confirm and back reversed in the Android side menu
 
 - **Symptom:** A and B work in the game but trade places in the in-game menu.
@@ -701,6 +722,13 @@ The controller must therefore come already turned for the sideways grip, buttons
 - **Fix:** `pad_slot_take` gives a free player to a device whose name is its last holder's followed by ` (` (or the other way round: the controller back from the remapper), after an exact name. A longer name without ` (` is another controller.
 - **Check:** `t_hid` `t_slots_remapper` (built with the NDK and run on the Thor).
 - **Found on:** [Orbitals](../../dm/games/040032B023CA4000/README.md) on an AYN Thor (Odin Controller and a GameSir-G7 Pro through Wayfinder).
+
+### Controller stops working after the title screen in handheld mode
+
+- **Symptom:** An external controller starts the game with L + R, then only the built-in controls work in the menu.
+- **Cause:** The game asks to swap the external controller with No1. In handheld mode player 1 uses the Handheld ID, so No1 has no player and the host skips the swap.
+- **Fix:** For a swap with another controller that the game can see, resolve No1 to the handheld player and signal the active controller IDs. Leave disconnect requests and ordinary inputs alone.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) (1.9.0, Android).
 
 ### The game swaps or disconnects controllers
 
@@ -722,6 +750,13 @@ The controller must therefore come already turned for the sideways grip, buttons
 - **Cause:** the mode change moves player 1's controller between the No1 and the Handheld npad (`dm_hid_opmode_changed`), the game sees its controller go and calls `nn::hid::ShowControllerSupport` for one player. Since [The controller applet as a join screen](#the-controller-applet-as-a-join-screen) every call opens the screen, also when one player is wanted and one controller is there.
 - **Fix:** `hle_hid.c` `ctrl_support` answers at once, without the front end, in two cases: one player wanted and no device besides player 1's holds a player (the answer is player 1); and the first applet within 5 s of an operation mode change when the connected players are at least the minimum (the players as they are, capped at the maximum). A second connected controller outside that window, or a game that asks for more players than are connected, opens the join screen as before. From Peanuts Native (igawa6/peanuts-native e368e74c2ed2); `t_hid` cannot tell it apart (it has no front end, and the applet answers at once there anyway), and it has not been run on a device here.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) on an AYN Thor (Peanuts Native).
+
+### The stall watchdog exits while Vulkan prepares the first frame
+
+- **Symptom:** With `DM_WATCH_STALL=25`, the test exits at tick 0, stage `present frame`, while the launcher counts completed pipelines and the dump shows active `vk-prewarm` threads.
+- **Cause:** Replay waits in `prep_wait` before the first pipeline. Even when workers finish records continuously, the game cannot present another frame until preparation ends.
+- **Fix:** During that wait, `prep_completed` updates the watchdog timestamp for each finished record or shader pair. It leaves the game tick and stage alone. A compiler that stops completing work can still time out. Skip ends this accounting even if background work continues. The watchdog is opt-in for tests.
+- **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game) on the AYN Thor with Turnip R3.
 
 ### A test's stall watchdog ends the run at the join screen
 

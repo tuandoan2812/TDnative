@@ -13,6 +13,8 @@
 #include "../hle_fpslock.c"
 static int movie_hz;
 int dm_movie_hz(void) { return movie_hz; }
+static int game_itv = 1;
+int dm_nvn_game_interval(void) { return game_itv; }
 #include <assert.h>
 #include <math.h>
 #include <sys/mman.h>
@@ -381,6 +383,19 @@ static void sead_rate_check(void) {
     atomic_store(&g_fps_limit, 30); assert(!sead_pin_wanted(0) && sead_pin_wanted(1));   // a 30 fps host, decoupling off: the game's own 60 / interval at its longer interval
     atomic_store(&g_fps_limit, 0); atomic_store(&g_target, 30); assert(!sead_pin_wanted(0) && !sead_pin_wanted(1));   // a cap: the cap's interval is the step
     atomic_store(&g_target, 0);
+    // The limiter follows the interval the game asks for (Tears of the Kingdom - Switch 2 Edition's movies went at twice their speed): during a movie, and with decoupling off
+    int p0 = g_gate_present; g_gate_present = 1; nxhost_fps_decouple_set(1);
+    for (int l = 0; l <= 60; l += 20) assert(interval_limit(l) == l);   // interval 1: the player's limit
+    movie_hz = 30; assert(interval_limit(60) == 60 && interval_limit(0) == 0);
+    game_itv = 2; assert(interval_limit(60) == 30 && interval_limit(0) == 30 && interval_limit(20) == 30);
+    movie_hz = 0; assert(interval_limit(60) == 60 && interval_limit(0) == 0 && interval_limit(20) == 20);   // the movie's end: the measured rate is the step again
+    nxhost_fps_decouple_set(0); assert(interval_limit(60) == 30 && interval_limit(0) == 30 && interval_limit(20) == 20);
+    game_itv = 1; assert(interval_limit(60) == 60);
+    nxhost_fps_decouple_set(1); game_itv = 2; movie_hz = 30;
+    atomic_store(&g_target, 30); assert(interval_limit(60) == 60); atomic_store(&g_target, 0);   // a cap presents at its own interval
+    g_gate_present = 0; assert(interval_limit(60) == 60); g_gate_present = 1;   // another game
+    setenv("DM_PRESENT_INTERVAL", "game", 1); g_sead_display = -1; assert(interval_limit(60) == 60);   // the game's interval paces the presents already
+    movie_hz = 0; game_itv = 1; g_gate_present = p0; atomic_store(&g_target, 0);
     setenv("DM_PRESENT_INTERVAL", "game", 1); g_sead_display = -1; assert(!sead_pin_wanted(0) && !sead_pin_wanted(1));   // the game's interval paces the presents: free
     g_sead_display = -1; atomic_store(&g_target, t0); atomic_store(&g_fps_limit, l0);
 }

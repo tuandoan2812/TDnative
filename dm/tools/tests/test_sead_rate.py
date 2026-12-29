@@ -136,6 +136,19 @@ class SeadRate(unittest.TestCase):
             self.assertIsNone(nso_code.sead_find(image(bad)[0], TEXT)[0], index)
             self.assertEqual(nso_code.sead_observe(image(bad)[0], TEXT)[0], off)
 
+    def test_fallthrough_loads_over_dividend_after_store(self):   # Tears of the Kingdom - Nintendo Switch 2 Edition 1.4.3: no call, the store is followed by a load over the dividend
+        body = [mov60(8), ldr_w(9, 20, 0x28), str_w(21, 20, 0x40), sdiv(2, 8, 21),
+                str_w(2, 20, 0x50), 0x6b09005f, b_lt(0, 20), str_w(2, 20, 0x54),
+                ldr_w(8, 19, 0xe0), 0x6b02011f, RET, 0xf9401e88, RET]
+        img, off = image(body)
+        self.assertEqual(nso_code.sead_find(img, TEXT)[:2], (off, (8, 21, 20)))
+        for index, word in ((6, b_lt(0, -0x2000)), (7, str_w(8, 20, 0x54)), (7, 0x6b08013f),   # a branch out of the text, the dividend stored, or compared
+                            (8, ldr_w(8, 8, 0)), (8, ldr_w(9, 19, 0xe0)), (11, ldr_w(9, 0, 0xe0))):   # an address from the dividend, a load over another register on either path
+            bad = body.copy()
+            bad[index] = word
+            self.assertIsNone(nso_code.sead_find(image(bad)[0], TEXT)[0], (index, hex(word)))
+            self.assertEqual(nso_code.sead_observe(image(bad)[0], TEXT)[0], off)
+
     def test_two_controllers(self):
         img, _ = image(DKB, second=DKB)
         off, r, why = nso_code.sead_find(img, TEXT)
