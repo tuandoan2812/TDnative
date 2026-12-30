@@ -68,6 +68,10 @@ That the networks are what takes the GPU time is read from the code and the fram
 - The shader split found 56,834 shaders. A dedicated Vulkan build of the 74 Rouleau compute shaders produced 119 SPIR-V modules, including variants. All passed Vulkan 1.3 validation.
 - On the AYN Thor (Adreno 740), the test APK loaded the NRO and rendered the cave prologue on the Qualcomm system driver and Turnip 27.0.0-R3 using the on-demand shader layer. Turnip rendered the characters and the torch during the initial descent.
 
+## Second screen
+
+Current. On 1.4.3 in the opening cave, checked panning, Full View and the + menu on Turnip with an existing shader library. Map access comes later in the game. See [portable panels](../../../android/README.md#portable-panels).
+
 ## Found on this game
 
 - [A game's neural movie upscaler holds the GPU for longer than a movie frame](../../../docs/reference/movies.md#a-games-neural-movie-upscaler-holds-the-gpu-for-longer-than-a-movie-frame-android): [Prerendered movies](#prerendered-movies).
@@ -75,6 +79,8 @@ That the networks are what takes the GPU time is read from the code and the fram
 - [An equality test on a depth image a shader wrote hides the next pass](../../../docs/reference/rendering.md#an-equality-test-on-a-depth-image-a-shader-wrote-hides-the-next-pass-android): [Drivers](#drivers).
 - [The scene's light skipped for a background pipeline: one black frame](../../../docs/reference/rendering.md#the-scenes-light-skipped-for-a-background-pipeline-one-black-frame-android): [Drivers](#drivers).
 - [A pixel shader's derivatives in one-lane subgroups](../../../docs/reference/shaders.md#a-pixel-shaders-derivatives-in-one-lane-subgroups-android): [Drivers](#drivers).
+- [Switch 1 companion rejects the Switch 2 edition](../../../docs/reference/packing.md#switch-1-companion-rejects-the-switch-2-edition)
+- The picture jumping back for a frame during camera turns (resolved on Qualcomm's driver and Turnip, 2026-12-28). [CPU events set after the present, released before the CPU was done](../../../docs/reference/nvn-objects.md#cpu-events-set-after-the-present-released-before-the-cpu-was-done-android)
 
 ## Open
 

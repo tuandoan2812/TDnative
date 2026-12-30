@@ -320,10 +320,10 @@
 
 ### Prepare reports a Vulkan library version mismatch
 
-- **Symptom:** The APK builds but shader preparation stops before translation for every game.
-- **Cause:** Gradle and the native host use the chain and ABI in the generated header. The phone recomputes them from the packaged tools. A translator source check alone misses a change to the Vulkan builder.
-- **Fix:** Run `python3 dm/gfx/tools/vk_android_build.py --header` before building the APK after a Vulkan tool change. The packaging check compares both values before shipping tools. Follow [shader versioning](../../android/SHADERS.md#versions) for library updates.
-- **Found on:** Android after #1039, reproduced before reading any game input.
+- **Symptom:** The APK builds but shader preparation stops before translation for every game. A game using an older library can keep skipping draws while the layer log reports that `dmsh_chain.h` does not hold the current chain version.
+- **Cause:** Gradle and the native host use the chain and ABI in the generated header. The phone recomputes them from the packaged tools. A translator source check alone misses a change to the Vulkan builder. The Vulkan digest uses the computed base version, so the Vulkan check can pass with a stale base header.
+- **Fix:** After a base chain change run `python3 dm/gfx/tools/dmsh_chain.py --header` first. After that or a Vulkan tool change run `python3 dm/gfx/tools/vk_android_build.py --header` before building the APK. The packaging check compares the base version captured for `BuildConfig` with the header and inputs in `tools.zip` and verifies the Vulkan version and ABI. Restart the APK build if the header changed after Gradle configuration. Follow [shader versioning](../../android/SHADERS.md#versions) for library updates.
+- **Found on:** Android after #1039 and [Yoshi and the Mysterious Book](../../dm/games/0400245021D2C000/README.md#found-on-this-game).
 
 ### A failed shader reflection stops a resumed Vulkan build
 
@@ -849,6 +849,37 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Fix:** The launcher selects a bundled profile recipe by path and optional input CRC. It maps files or changes selected members in a copy of the active dump's archives. For compressed archives it preserves unrelated resource sizes and collision records, and accounts for archive growth. Converted trees live under `.bn-layers/main=<build ID>`. Both shader preparation and game startup select only the active build. No mod code runs.
 - **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md#romfs-mods) and [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#romfs-mods).
 
+### Switch 1 companion rejects the Switch 2 edition
+
+- **Symptom:** A companion for the original game fails the title or build check on the related edition.
+
+- **Cause:** Identical labels can come from different native readers and memory layouts. Replacing the title ID leaves those dependencies in place.
+
+- **Fix:** Keep the package checks. Use [portable panels](../../android/README.md#portable-panels) to map visible fields to the target picture and reuse selected controller actions. Hidden data still needs a reader for that build.
+
+- **Found on:** [Wonder](../../dm/games/040015100B514001/README.md#second-screen) and [Odyssey](../../dm/games/0400000000010000/README.md#second-screen).
+
+### Companion text sits below the centre of its row
+
+- **Symptom:** Ranking numbers cross the bottom of their rows. The last number clips and the loading caption and item button text sit too low.
+- **Cause:** The panel added the full Android font ascent to each point label’s top coordinate. The space above the glyphs displaced the visible text.
+- **Fix:** `DuoCanvas.drawLabel` centres the measured ink bounds in the widget or the estimated line height for point labels. The centre stays fixed when long labels shrink to fit.
+- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md#second-screen).
+
+### Companion layouts overlap on the second screen
+
+- **Symptom:** The race track, racer markers and bottom controls appear twice, with the two copies offset horizontally.
+- **Cause:** Companion widgets can use `anim.bind` to select mutually exclusive layouts. The panel checked only `need_bind` and `hide_bind`, so both sets of widgets reached drawing and touch handling.
+- **Fix:** `DuoCanvas.shown` checks the animation binding before adding a widget to the visible list. Verify one map and one set of buttons with both short and long rankings in both themes.
+- **Found on:** [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md#second-screen).
+
+### A companion imports but is refused when the game starts
+
+- **Symptom:** The import succeeds, then the game shows "The companion could not start" and the log has `[RED] companion: module needs host capabilities 0x8, not offered here`.
+- **Cause:** The module requires a service that this loader does not have. `0x8` is Eden Duo's map output. A module states its requirements in its own code, which the import does not run.
+- **Fix:** Open. `duo.c` refuses the module and logs the missing capability. The game keeps running. Offering map output needs a renderer for its fog, water, walls and points.
+- **Found on:** the 1.0.1 package for [Metroid Dread](../../dm/games/010093801237C000/README.md#found-on-this-game), by reading its module table.
+
 ### Controller focus overlaps a choice label
 
 - **Symptom:** In Frame generation, the focus ring cuts through the last letter of Off. Round controls and inset buttons get a different outline when focused than when pressed.
@@ -1015,3 +1046,10 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Cause:** A hole in the file supplied zeros where a compressed stream should begin.
 - **Fix:** After a decoder refusal, distinguish a nonempty all-zero block or a 16-byte zero prefix. Name its container in Prepare and keep the member and decoder details in the log. Other failures retain the decoder diagnosis.
 - **Found on:** Demon Slayer The Hinokami Chronicles 2 in [Peanuts Native #2706](https://github.com/igawa6/peanuts-native/issues/2706).
+
+### Repeated offset reads across NUP blocks
+
+- **Symptom:** A request spanning 129 LZ4B blocks makes 129 reads of adjacent offset pairs in addition to the header, endpoints and payload reads.
+- **Cause:** Each pair repeats the previous block's end offset.
+- **Fix:** Fetch up to 65 consecutive offsets at once for up to 64 requested blocks. Keep the extent endpoint checks, validate every block before use and retain the scratch copy into guest memory.
+- **Found on:** Synthetic mixed raw and compressed extents in `test_vk_offline_paths.py`. The 129-block request uses three offset windows.

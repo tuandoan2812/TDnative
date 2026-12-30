@@ -1426,7 +1426,7 @@ public final class MainActivity extends Activity {
             }
         }
         if (!listed && !addWithPack(dir, id, pack, null, !run)) return;
-        if (save != null && !isolated) Prefs.folder(this, "save_" + id, new File(save).getPath());
+        if (save != null && !isolated) Prefs.folder(this, "save_" + Pack.saveOwner(pack, id), new File(save).getPath());
         if (run) for (Game g : games) if (g.titleId.equals(id) && GameList.samePath(g.gameDir, dir.getPath())) {
             launch(g, isolated ? new File(save).getPath() : null);
             break;
@@ -2388,7 +2388,7 @@ public final class MainActivity extends Activity {
     }
 
     private List<String> checkInputs(Game g) {
-        return java.util.Arrays.asList(g.packDir, Prefs.folder(this, "pack_" + g.titleId), Prefs.folder(this, "save_" + g.titleId),
+        return java.util.Arrays.asList(g.packDir, Prefs.folder(this, "pack_" + g.titleId), Prefs.folder(this, "save_" + Folders.saveId(g)),
                 Prefs.savesRoot(this), Prefs.layerEnv(this, g.titleId), Boolean.toString(Prefs.autoShaderUpdate(this)),
                 Boolean.toString(Environment.isExternalStorageManager()), getResources().getConfiguration().getLocales().toLanguageTags());
     }
@@ -2848,6 +2848,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == DuoUi.PICK) {
+            if (result == RESULT_OK && data != null) DuoUi.result(this, settingsGame, this::gameSettingsAgain, data.getData());
+            return;
+        }
         if (request == SAVE_PIPELINES) {
             String id = pipelineGame;
             pipelineGame = null;
@@ -3259,7 +3263,7 @@ public final class MainActivity extends Activity {
         }
         String why = Profile.missing(g.titleId, g.name);
         if (why != null) { error(why); return; }
-        if (SaveUi.busy(g.titleId)) { error(Tx.s(R.string.err_save_busy, g.name)); return; }
+        if (SaveUi.busy(Folders.saveId(g))) { error(Tx.s(R.string.err_save_busy, g.name)); return; }
         if (PackUi.busy(g.titleId)) { error(Tx.s(R.string.err_pack_busy, g.name)); return; }
         if (BcatUi.busy(g.titleId)) { error(Tx.s(R.string.bcat_busy, g.name)); return; }
         File gd = new File(g.gameDir);

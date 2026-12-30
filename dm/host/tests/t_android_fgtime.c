@@ -66,6 +66,14 @@ static void gaps_str(const result *r, char *s, size_t n) {
 }
 
 int main(int argc, char **argv) {
+    CHECK(vkft_remaining(16, 100, 110) == 6, "elapsed time counted");
+    CHECK(!vkft_remaining(16, 100, 116), "deadline reached");
+    CHECK(!vkft_remaining(16, 100, 140), "preempted before drain");
+    CHECK(!vkft_remaining(0, 100, 100), "disabled");
+    CHECK(!vkft_copy_budget(1, 0, 0, 10), "no submission");
+    CHECK(!vkft_copy_budget(1, 1, 1, 10), "generated");
+    CHECK(!vkft_copy_budget(0, 1, 0, 10), "disabled");
+    CHECK(vkft_copy_budget(1, 1, 0, 10) == 10 && vkft_copy_budget(1, 1, 0, 0) == 20000000, "bounded");
     int verbose = argc > 1 && !strcmp(argv[1], "-v");
     static const struct { double fps, hz; } cases[] = {{60, 60}, {60, 90}, {60, 120}, {60, 144}, {30, 60}, {30, 90}, {40, 120}, {60, 165}};
     static const struct { int64_t jn, jv; double err; const char *name; } jits[] = {

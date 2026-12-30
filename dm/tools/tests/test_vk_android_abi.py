@@ -587,9 +587,13 @@ class Rewrites(unittest.TestCase):
         self.assertEqual(m.header[1], 0x10400)
         self.assertIn(spv.CAP_MESH_SHADING, m.caps)
         self.assertEqual(m.exts, ['SPV_EXT_mesh_shader'])
+        # SPIRV-Tools can print decoration 5271 as PerPrimitiveNV or PerPrimitiveEXT.
+        # Check its binary value and require it on exactly the location 0 input.
+        decorated = [op[1] for op in m.ins if op[0] == (3 << 16 | spv.OP_DECORATE) and op[2] == 5271]
+        self.assertEqual(decorated, [m.io(spv.SC_INPUT)[0][0]])
         text = self.valid(m)
         if text:
-            self.assertIn('PerPrimitiveEXT', text); self.assertIn('StorageBuffer', text); self.assertNotIn('BufferBlock', text)
+            self.assertIn('StorageBuffer', text); self.assertNotIn('BufferBlock', text)
         self.assertEqual(spv.per_primitive_inputs(self.module(MESH_FS), {3}), [])   # no such input: unchanged
 
     def test_scale_identity(self):

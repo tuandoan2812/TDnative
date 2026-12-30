@@ -562,8 +562,70 @@ static const uint32_t SPV_QUAD_FRAG[] = {
     0x00000010, 0x0000000e, 0x00060159, 0x00000007, 0x00000015, 0x0000000c, 0x00000011, 0x00000014, 0x00050083, 0x00000007, 0x00000016, 0x00000013, 0x00000015,
     0x0003003e, 0x00000004, 0x00000016, 0x000100fd, 0x00010038};
 int main(void) {
+    {   // Dynamic c[slot] texture handles, both combined and with a separate sampler in c2.
+        uint32_t w[] = {
+            0x07230203, 0x10300, 0, 40, 0,
+            4u<<16|71, 1, 34, 0, 4u<<16|71, 1, 33, 2,   // uniform binding 2
+            4u<<16|71, 2, 34, 1, 4u<<16|71, 2, 33, 0,   // sampled pool
+            4u<<16|43, 30, 3, 1, 4u<<16|43, 30, 4, 2, 4u<<16|43, 30, 5, 3, 4u<<16|43, 30, 6, 0xfffff,
+            5u<<16|196, 30, 7, 31, 3, 5u<<16|194, 30, 8, 7, 4, 5u<<16|199, 30, 9, 7, 5,
+            7u<<16|65, 32, 10, 1, 33, 8, 9, 4u<<16|61, 34, 11, 10, 4u<<16|124, 30, 12, 11,
+            7u<<16|65, 32, 13, 35, 33, 3, 4, 4u<<16|61, 30, 14, 13, 5u<<16|197, 30, 15, 12, 14,
+            5u<<16|199, 30, 16, 15, 6, 5u<<16|65, 36, 17, 2, 16,
+            7u<<16|65, 32, 18, 1, 33, 3, 4   // an unrelated access to the same buffer
+        };
+        size_t count = sizeof w / sizeof *w - 7;
+        CHECK(vka_spv_handle_tables(w, count, 1, 0) == 4, "separate sampler handle table");
+        CHECK(!vka_spv_handle_tables(w, count, 1, 1), "different pool binding");
+        CHECK(!vka_spv_handle_tables(w, count + 7, 1, 0), "mixed uniforms are not handle tables");
+        CHECK(!vka_spv_handle_tables(w, count - 1, 1, 0), "truncated pool access");
+        memmove(w + count - 26, w + count - 10, 10 * sizeof *w);
+        count -= 16;
+        w[count - 7] = 12;
+        CHECK(vka_spv_handle_tables(w, count, 1, 0) == 4, "combined handle table");
+        w[count - 7] = 31;
+        CHECK(!vka_spv_handle_tables(w, count, 1, 0), "unrelated pool index");
+    }
     int val = have_val();
     size_t n = sizeof SPV_TRI_VERT / 4, on = 0; char err[200] = "";
+    {   // VertexIndex selects one of 16 attributes. The vec4 Input pointer is declared after the bank.
+        static const uint32_t bank[] = {
+            0x7230203, 0x10300, 0x70000, 26, 0, 0x20011, 1, 0x3000e, 0, 1, 0x8000f, 0,
+            1, 0x6e69616d, 0, 2, 3, 4, 0x40047, 2, 30, 0, 0x40047, 3,
+            11, 42, 0x40047, 4, 11, 0, 0x20013, 5, 0x30021, 6, 5, 0x30016,
+            7, 32, 0x40017, 8, 7, 4, 0x40015, 9, 32, 0, 0x4002b, 9,
+            10, 16, 0x4001c, 11, 8, 10, 0x40020, 12, 1, 11, 0x4003b, 12,
+            2, 1, 0x40020, 13, 1, 9, 0x4003b, 13, 3, 1, 0x40020, 14,
+            3, 8, 0x4003b, 14, 4, 3, 0x40020, 15, 1, 8,
+            0x4002b, 9, 20, 4, 0x4001c, 21, 8, 20, // unrelated vec4[4]
+            0x40020, 22, 1, 7, 0x4002b, 9, 23, 0,
+            0x50036, 5, 1, 0, 6, 0x200f8, 16, 0x4003d, 9, 17, 3, 0x50041, 15, 18,
+            2, 17, 0x4003d, 8, 19, 18,
+            0x50041, 22, 24, 18, 23, 0x4003d, 7, 25, 24, // nested component access
+            0x3003e, 4, 19, 0x100fd, 0x10038,
+        };
+        uint32_t mask = 0;
+        size_t count = 0;
+        uint32_t *split = vka_spv_input_bank(bank, sizeof bank / 4, &count, &mask, 0xffff);
+        CHECK(split && mask == 0xffff, "indexed vertex input exposes every location");
+        if (split) {
+            if (val) CHECK(validate(split, count, "indexed inputs"), "valid indexed input bank");
+            uint32_t *typed = vka_spv_vin_retype(split, count, 1u << 6, 1u << 5, &on, err, sizeof err);
+            CHECK(typed, "integer attributes can be retyped independently: %s", err);
+            if (typed && val) CHECK(validate(typed, on, "typed bank"), "valid retyped input bank");
+            free(typed);
+            free(split);
+        }
+        split = vka_spv_input_bank(bank, sizeof bank / 4, &count, &mask, 0x105);
+        CHECK(split && (!val || validate(split, count, "partial bank")), "non-contiguous varying locations");
+        uint32_t exposed = 0;
+        if (split) for (size_t i = 5; i < count; i += split[i] >> 16)
+            if (split[i] == 0x40047 && split[i+2] == 30 && split[i+3] < 32) exposed |= 1u << split[i+3];
+        CHECK(exposed == 0x105, "only locations supplied by the preceding stage are exposed");
+        CHECK(!vka_spv_vec4_outputs(bank, sizeof bank / 4), "built-in Position does not supply a varying");
+        free(split);
+        CHECK(!vka_spv_input_bank(SPV_TRI_VERT, n, &count, &mask, 0xffff), "ordinary vertex inputs unchanged");
+    }
     {   // A screen triangle copying depth has just one output, gl_FragDepth.
         size_t words = sizeof vka_depthcopy_frag / 4, count = 0;
         uint32_t *aux = vka_spv_depth_color(vka_depthcopy_frag, words, &count);

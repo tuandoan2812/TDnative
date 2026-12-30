@@ -279,7 +279,8 @@ final class StorageScan {
         for (File f : list(r.cache == null ? null : new File(r.cache, "updates"))) if (keep == null || !same(f, keep.getPath())) add(r, out, Kind.DOWNLOADS, f, r.cache);
         for (File f : list(r.cache)) {
             String n = f.getName();
-            if (n.startsWith("driver-") && n.endsWith(".zip")) add(r, out, Kind.DOWNLOADS, f, r.cache);
+            if (n.matches("vk-" + TITLE) && f.isDirectory()) add(r, out, Kind.GAME_TEMP, f, r.cache);
+            else if (n.startsWith("driver-") && n.endsWith(".zip")) add(r, out, Kind.DOWNLOADS, f, r.cache);
             else if (n.startsWith("dm_fileback_")) add(r, out, Kind.FILEBACK, f, r.cache);
         }
         return out;
@@ -301,6 +302,7 @@ final class StorageScan {
             add(r, out, Kind.GAME_DATA, new File(r.ext, "temp/" + g.titleId), r.ext);
             for (File f : list(new File(r.ext, "logs"))) if (f.getName().startsWith(g.titleId + "-")) add(r, out, Kind.GAME_DATA, f, r.ext);
         }
+        if (r.cache != null && g.titleId.matches(TITLE)) add(r, out, Kind.GAME_DATA, new File(r.cache, "vk-" + g.titleId), r.cache);
         if (r.files != null) add(r, out, Kind.GAME_DATA, new File(r.files, "aoc/" + g.titleId), r.files);
         return out;
     }

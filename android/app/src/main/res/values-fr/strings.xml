@@ -923,6 +923,7 @@
     <string name="err_the_game_reached_something_the">Le jeu a atteint quelque chose que l\'app ne sait pas encore gérer, il a donc été arrêté.</string>
     <string name="err_the_game_ran_into_an">Le jeu a rencontré une erreur et a planté.</string>
     <string name="err_the_app_ran_into_an">L\'app a rencontré une erreur et a dû fermer le jeu.</string>
+    <string name="err_pool_storage_full">Le stockage interne est plein. Libérez de la place pour économiser la RAM.</string>
     <string name="err_the_game_stopped_unexpectedly">Le jeu s\'est arrêté de manière inattendue</string>
     <string name="ready_missing_degraded">"manquant (dégradé) : "</string>
     <string name="ready_status_on_android">État sur Android</string>
@@ -1684,4 +1685,12 @@
     <string name="home_pipeline_empty">Aucune donnée. Jouez avec l’apprentissage des pipelines activé, puis réessayez.</string>
     <string name="home_pipeline_error">Échec de l’exportation des pipelines.</string>
     <string name="home_pipeline_saved">Liste enregistrée.</string>
+    <string name="duo_title">Compagnons</string>
+    <string name="duo_note">Utilisez le second écran. Importez le fichier Eden Duo .dsmod.zip (%1$s). Les modules natifs ont les droits de l’application et peuvent modifier la mémoire du jeu. Les changements prennent effet au prochain lancement.</string>
+    <string name="duo_native">Ce compagnon pour %1$s (v%2$s) exécute du code natif avec les droits de l’application. Il peut lire ou modifier vos fichiers et sauvegardes. Importez-le uniquement si la source est fiable.</string>
+    <string name="duo_install">Importer un ZIP</string>
+    <string name="duo_error">Vérifiez le jeu et la version du compagnon.</string>
+    <string name="duo_build">Cette version du jeu est incompatible.</string>
+    <string name="duo_installed">Compagnon installé</string>
+    <string name="duo_failed">Échec du lancement du compagnon. Consultez le journal du jeu.</string>
 </resources>

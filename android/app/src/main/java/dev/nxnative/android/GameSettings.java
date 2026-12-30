@@ -584,6 +584,7 @@ final class GameSettings {
                 .value(AppVolume.label(Prefs.volume(a, id))).chevron(a), () -> Prefs.ownVolume(a, id)));
         // files the player adds: with the main rows once there are some (or the profile brings a cheat file), else one short line each under More
         CheatsUi.rows(a, g, CheatsUi.used(a, id) ? options::add : row -> rare.accept(GAME, row), again);
+        rare.accept(GAME, DuoUi.row(a, g, again));
         ModsUi.row(a, g, ModsUi.used(a, id) ? options::add : row -> rare.accept(GAME, row), again);
         rare.accept(GAME, Covers.row(a, card, again));
         if (prof != null && prof.timeOfDay)   // the one global setting (Prefs.timeOverride → DM_TIME), here for a game whose day/night cycle follows the user clock

@@ -53,8 +53,6 @@ final class Pack {
             if (c.length == 2) aoc.put(Integer.parseInt(c[0]), c[1]);
         }
         modules = one(rows, "modules").split(" ");
-        for (String m : modules)
-            if (!new File(dir, m + ".patched.bin").isFile()) throw new IOException("the pack has no " + m + ".patched.bin");
         builds = rows.getOrDefault("build", List.of());
         List<String> pk = rows.get("packer");
         packer = pk == null || pk.isEmpty() ? "" : pk.get(0);
@@ -130,6 +128,20 @@ final class Pack {
             if (path != null && hasCombinedXenobladeRomfs(path, archive)) out.put(0, path);
         }
         return out;
+    }
+
+    // A program card and its parent share saves. Their platform bytes can differ.
+    String saveOwner(String card) {
+        if (program <= 0 || program != Profile.program(titleId) || !titleId.matches("[0-9A-Fa-f]{16}")
+                || !application.matches("[0-9A-F]{14}00") || !titleId.regionMatches(true, 2, application, 2, 12)) return card;
+        return titleId.equalsIgnoreCase(card) || application.equalsIgnoreCase(card) ? application : card;
+    }
+
+    static String saveOwner(File dir, String card) {
+        if (Profile.program(card) == 0) return card;
+        // Rebuilding a missing module must not change which save a backup or restore targets.
+        try { return readManifest(dir).saveOwner(card); }
+        catch (IOException | IllegalArgumentException | SecurityException e) { return card; }
     }
 
     boolean matchesEdition(String baseId, String program1) {
@@ -326,6 +338,13 @@ final class Pack {
     }
 
     static Pack read(File dir) throws IOException {
+        Pack pack = readManifest(dir);
+        for (String m : pack.modules)
+            if (!new File(dir, m + ".patched.bin").isFile()) throw new IOException("the pack has no " + m + ".patched.bin");
+        return pack;
+    }
+
+    private static Pack readManifest(File dir) throws IOException {
         File f = new File(dir, "pack.tsv");
         if (!f.isFile()) throw new IOException(dir + " has no pack.tsv");
         Map<String, List<String>> rows = new LinkedHashMap<>();

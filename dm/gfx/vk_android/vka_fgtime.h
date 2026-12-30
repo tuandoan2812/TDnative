@@ -8,6 +8,20 @@
 #define VKA_FGTIME_H
 #include <stdint.h>
 
+// A preemption between the gate check and the drain can exhaust the
+// budget. Unsigned subtraction would turn that into a near-infinite wait.
+static inline uint64_t vkft_remaining(uint64_t budget, uint64_t start, uint64_t now) {
+    uint64_t elapsed = now - start;
+    return elapsed < budget ? budget - elapsed : 0;
+}
+
+// Bound the optional wait to one refresh. A skipped or rejected submission
+// leaves its fence unsignalled. Generated presents have their own pacing.
+static inline uint64_t vkft_copy_budget(int enabled, int submitted, int generated, uint64_t refresh) {
+    if (!enabled || !submitted || generated) return 0;
+    return refresh && refresh < 20000000 ? refresh : 20000000;
+}
+
 // The time t moved to the nearest refresh of the grid through vsync (refresh apart); t at or before vsync, or no vsync, is not moved
 static inline uint64_t vkft_snap(uint64_t t, uint64_t vsync, uint64_t refresh) {
     if (!vsync || !refresh || t <= vsync) return t;

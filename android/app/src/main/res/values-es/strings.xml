@@ -923,6 +923,7 @@
     <string name="err_the_game_reached_something_the">El juego llegó a algo que la app aún no puede manejar, así que se detuvo.</string>
     <string name="err_the_game_ran_into_an">El juego encontró un error y se bloqueó.</string>
     <string name="err_the_app_ran_into_an">La app encontró un error y tuvo que cerrar el juego.</string>
+    <string name="err_pool_storage_full">El almacenamiento interno está lleno. Libera espacio para el ahorro de RAM.</string>
     <string name="err_the_game_stopped_unexpectedly">El juego se detuvo inesperadamente</string>
     <string name="ready_missing_degraded">"falta (degradado): "</string>
     <string name="ready_status_on_android">Estado en Android</string>
@@ -1684,4 +1685,12 @@
     <string name="home_pipeline_empty">Aún no hay datos. Juega con el aprendizaje de pipelines activado y vuelve a intentarlo.</string>
     <string name="home_pipeline_error">No se pudieron exportar los pipelines.</string>
     <string name="home_pipeline_saved">Lista guardada.</string>
+    <string name="duo_title">Complementos de segunda pantalla</string>
+    <string name="duo_note">Usa la segunda pantalla. Importa el archivo Eden Duo .dsmod.zip (%1$s). Los módulos nativos tienen los permisos de la aplicación y pueden modificar la memoria del juego. Los cambios se aplican al reiniciar el juego.</string>
+    <string name="duo_native">Este complemento de %1$s (v%2$s) ejecuta código nativo con los permisos de la aplicación. Puede leer o modificar archivos y partidas. Impórtalo solo si confías en la fuente.</string>
+    <string name="duo_install">Importar ZIP</string>
+    <string name="duo_error">Comprueba el juego y la versión del complemento.</string>
+    <string name="duo_build">Esta versión del juego no es compatible.</string>
+    <string name="duo_installed">Complemento instalado</string>
+    <string name="duo_failed">No se pudo iniciar el complemento. Consulta el registro del juego.</string>
 </resources>

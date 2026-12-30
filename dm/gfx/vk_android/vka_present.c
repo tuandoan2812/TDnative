@@ -63,7 +63,7 @@ void nxhost_set_window(ANativeWindow *w) {
 enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
 static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static VkExtent2D g_ext;
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
-static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted, stale_acq; } g_fr[NFRAME];
+static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted, stale_acq; uint64_t submitted_ns; } g_fr[NFRAME];
 static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns, g_vsync_ns;   // g_vsync_ns: the latest actual present time (display timing)
 static int64_t g_last_frac;   // the part of a refresh carried from g_last_desired to the next desired time (vka_fgtime.h; reset with the chain)
@@ -1094,6 +1094,30 @@ static int present_one(const pq_item *it) {
         VkResult vka_tl_wait(VkSemaphore s, uint64_t v, uint64_t timeout_ns); vka_tl_wait(V.tl, fence, vka_hang_ns());   // a timeout: the submission below waits as before, and the hang handling sees it
         g_fg_gpu_ns += now_ns() - start;
     }
+    // Some compositors block queueBuffer until the preceding blit completes.
+    // Leave the queue available to replay during that wait. Keep all queue
+    // calls serialized even if the bounded wait expires.
+    unsigned prev = (k + NFRAME - 1) % NFRAME;
+    uint64_t budget = vkft_copy_budget(VKA_ENV("DM_VK_COPY_AHEAD_WAIT", 0), g_fr[prev].submitted, g_fg_on, g_refresh_ns);
+    if (budget && !vka_hung()) {
+        static uint64_t elapsed;
+        static unsigned samples, late;
+        uint64_t begin = now_ns();
+        // The preceding submit, compositor and timeline wait already
+        // consumed part (often all) of this copy's refresh interval.
+        budget = vkft_remaining(budget, g_fr[prev].submitted_ns, begin);
+        if (budget) {
+            VkResult wr = vk.vkWaitForFences(V.dev, 1, &g_fr[prev].fence, VK_TRUE, budget);
+            if (wr == VK_ERROR_DEVICE_LOST) vka_device_lost("previous present copy");
+            elapsed += now_ns() - begin;
+            late += wr == VK_TIMEOUT;
+        }
+        if (++samples == 300) {
+            VLOG("previous present copy: %.2f ms per frame outside queue lock, %u timeouts in 300 frames", elapsed / 3e8, late);
+            samples = late = 0;
+            elapsed = 0;
+        }
+    }
     // No gate pending when the copy goes to the queue (vka_dev.c vka_gate_drain): on Turnip the driver would hold the copy back behind the gated work while Android
     // already shows the image. DM_VK_PRESENT_GATE_WAIT=<ms> (live; 30 on Turnip, 0 = off elsewhere): the longest wait, after which the present goes on as before
     uint64_t gw_ns = (uint64_t)(VKA_ENVF("DM_VK_PRESENT_GATE_WAIT", V.driver_id == VK_DRIVER_ID_MESA_TURNIP ? 30.0 : 0.0) * 1e6), gw_t0 = now_ns(); int gw_had = 0, gw_left = 0;
@@ -1102,7 +1126,8 @@ static int present_one(const pq_item *it) {
         gw_left = vka_hung() ? 0 : vka_gate_pending();
         if (!gw_left || !gw_ns || now_ns() - gw_t0 >= gw_ns) break;
         pthread_mutex_unlock(&V.qmu);   // (the replay's gated submission and its opening need no lock of ours, but its other submissions take this one)
-        gw_had = 1; vka_gate_drain(gw_ns - (now_ns() - gw_t0));
+        uint64_t remaining = vkft_remaining(gw_ns, gw_t0, now_ns());
+        if (remaining) { gw_had = 1; vka_gate_drain(remaining); }
     }
     { static uint64_t n, nw, nl, sum, mx; uint64_t w = gw_had ? now_ns() - gw_t0 : 0;   // (under the queue lock)
       n++; nw += gw_had; nl += gw_left > 0; sum += w; if (w > mx) mx = w;
@@ -1121,6 +1146,7 @@ static int present_one(const pq_item *it) {
     void vka_qhold_add(int k, uint64_t ns); uint64_t th0 = now_ns();
     r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, g_fr[k].fence);
     uint64_t th1 = now_ns();
+    g_fr[k].submitted_ns = th1;
     VkResult pr = r;
     if (!r) {
         // The image's desired present time, chosen here, after the waits above (the frame's timeline value, a gate, the queue lock) and the submission: chosen before them

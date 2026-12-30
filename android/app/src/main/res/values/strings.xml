@@ -972,6 +972,7 @@
     <string name="err_the_game_reached_something_the">The game reached something the app cannot handle yet, so it was stopped.</string>
     <string name="err_the_game_ran_into_an">The game ran into an error and crashed.</string>
     <string name="err_the_app_ran_into_an">The app ran into an error and had to close the game.</string>
+    <string name="err_pool_storage_full">Internal storage is full. Free space so RAM saver can use it.</string>
     <string name="err_the_game_stopped_unexpectedly">The game stopped unexpectedly</string>
     <string name="ready_missing_degraded">"missing (degraded): "</string>
     <string name="ready_status_on_android">Status on Android</string>
@@ -1777,4 +1778,12 @@
     <string name="home_pipeline_empty">No recorded draws yet. Play this game with pipeline learning enabled, then try again.</string>
     <string name="home_pipeline_error">Could not export pipelines.</string>
     <string name="home_pipeline_saved">Pipeline list saved.</string>
+    <string name="duo_title">Companions</string>
+    <string name="duo_note">Use the second screen for an Eden Duo companion. Import an Eden Duo .dsmod.zip for %1$s. Native modules run with this app’s permissions and can change game memory. Changes take effect next launch.</string>
+    <string name="duo_native">This companion for %1$s (v%2$s) runs native code with the app’s permissions. It can read or change your files and saves. Import only if you trust the source.</string>
+    <string name="duo_install">Import ZIP</string>
+    <string name="duo_error">Could not use that file. Check the game and the companion format.</string>
+    <string name="duo_build">The companion does not support this game build.</string>
+    <string name="duo_installed">Companion installed</string>
+    <string name="duo_failed">The companion could not start. Check the game log.</string>
 </resources>

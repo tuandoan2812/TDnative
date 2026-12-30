@@ -2780,3 +2780,176 @@ fail:
 #undef INS
 #undef FAIL
 }
+
+// Follow the low word of an eight-byte uniform handle to a sampled pool index
+// (vk_android_spv.py:ubo_handle_tables). The shader may also read that table
+// directly or combine the handle with a separate sampler. A fixed field in the
+// same buffer means it could be a material block, so leave it to GPU feedback.
+uint64_t vka_spv_handle_tables(const uint32_t *w, size_t nw, uint32_t pool_set, uint32_t pool_binding) {
+    enum { Constant = 43, Shr = 194, Shl = 196, Or = 197, And = 199 };
+    if (nw < 5 || !w[3] || w[3] > 1u << 22) return 0;
+    uint32_t bound = w[3];
+    typedef struct {
+        uint32_t set, binding, value, word, row, col, source, index;
+        int fixed, table;
+    } info;
+    info *ids = calloc(bound, sizeof *ids);
+    if (!ids) return 0;
+    uint64_t tables = 0;
+    for (size_t i = 5, n; i < nw; i += n) {
+        const uint32_t *p = w + i;
+        n = *p >> 16;
+        if (!n || n > nw - i) goto done;
+        unsigned op = *p & 65535;
+        if (op == OpDecorate && n == 4 && p[1] < bound) {
+            if (p[2] == DecDescriptorSet) ids[p[1]].set = p[3] + 1;
+            if (p[2] == DecBinding) ids[p[1]].binding = p[3] + 1;
+        }
+        if (n < 4 || p[2] >= bound) continue;
+        info *dst = &ids[p[2]];
+        if (op == Constant && n == 4) { dst->value = p[3]; dst->fixed = 1; continue; }
+        if (p[3] >= bound) continue;
+        info *a = &ids[p[3]];
+        if (op == OpLoad || op == OpBitcast) dst->source = a->source;
+        if (n < 5 || p[4] >= bound) continue;
+        info *b = &ids[p[4]];
+        if (op == Shl && b->value == 1) dst->word = p[2];
+        if (op == Shr && b->value == 2) dst->row = a->word;
+        if (op == And && b->value == 3) dst->col = a->word;
+        if (op == Or) dst->source = a->source;
+        if (op == And && b->value == 0xfffff) dst->index = a->source;
+        if (op != OpAccessChain && op != OpInBoundsAccessChain) continue;
+        if (a->set == 1) {
+            if (n != 7 || p[5] >= bound || p[6] >= bound || ids[p[5]].fixed || ids[p[6]].fixed) a->fixed = 1;
+            else if (ids[p[5]].row && ids[p[5]].row == ids[p[6]].col) dst->source = p[3];
+        }
+        if (a->set == pool_set + 1 && a->binding == pool_binding + 1 && b->index) ids[b->index].table = 1;
+    }
+    for (uint32_t i = 1; i < bound; i++) {
+        const info *b = &ids[i];
+        if (b->table && !b->fixed && b->binding && b->binding <= 64) tables |= UINT64_C(1) << (b->binding - 1);
+    }
+done:
+    free(ids);
+    return tables;
+}
+
+uint32_t vka_spv_vec4_outputs(const uint32_t *w, size_t nw) {
+    spvmod_t m;
+    uint32_t mask = 0;
+    if (smod_open(&m, w, nw)) {
+        uint8_t sig[32];
+        smod_io(&m, SCOutput, sig);
+        for (unsigned j = 0; j < 16; j++) if (sig[j] == 0x14) mask |= 1u << j;
+    }
+    smod_close(&m);
+    return mask;
+}
+
+// Indexed attributes are emitted as one vec4[16] at Location 0. Library
+// reflection lists only its base, and integer fetch retyping needs a separate
+// Input variable for each location. Keep indexing in a private copy populated
+// at entry, so the existing per-location bitcasts precede any dynamic read.
+uint32_t *vka_spv_input_bank(const uint32_t *w, size_t nw, size_t *out_nw, uint32_t *mask, uint32_t active) {
+    enum { OpTypeArray = 28, Count = 16, OpLine = 8, OpNoLine = 317 };
+    if (nw < 5 || w[0] != 0x07230203 || w[1] >= 0x10400 || w[3] > 0x3fffff - (2 * Count + 6)) return NULL;
+    uint32_t f = 0, v = 0, a = 0, ptr = 0, id = 0, entry = 0, len_id = 0, pv = 0;
+    size_t fn = 0, ep = 0;
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        const uint32_t *p = w + i;
+        unsigned n = *p >> 16, op = *p & 65535;
+        if (!n || n > nw - i) return NULL;
+        if (op == OpEntryPoint && n >= 5) {
+            if (entry || (p[1] != 0 && p[1] != 4)) return NULL;
+            ep = i; entry = p[2];
+        }
+        if (op == OpTypeFloat && n == 3 && p[2] == 32) f = p[1];
+        if (op == OpTypeVector && n == 4 && p[2] == f && p[3] == 4) v = p[1];
+        if (!ptr && op == OpTypeArray && n == 4 && p[2] == v) { a = p[1]; len_id = p[3]; }
+        if (op == OpTypePointer && n == 4 && p[2] == SCInput) {
+            if (p[3] == v) pv = p[1];
+            if (p[3] == a) ptr = p[1];
+        }
+        if (op == OpVariable && n == 4 && p[1] == ptr && p[3] == SCInput) id = p[2];
+        if (op == OpFunction) { fn = i; break; }
+    }
+    if (!id || !fn || !entry || !f || !v || !a) return NULL;
+    size_t loc = 0, arg = ep + 3;
+    int count = 0;
+    for (size_t i = 5; i < fn; i += w[i] >> 16) {
+        const uint32_t *p = w + i;
+        if (*p == (4u << 16 | OpConstant) && p[2] == len_id && p[3] == Count) count = 1;
+        if ((*p & 65535) == OpDecorate && (*p >> 16) >= 3 && p[1] == id) {
+            if (*p != (4u << 16 | OpDecorate) || p[2] != DecLocation || p[3]) return NULL;
+            loc = i;
+        }
+    }
+    if (!count || !loc) return NULL;
+    size_t end = ep + (w[ep] >> 16);
+    while (arg < end && !memchr(w + arg++, 0, sizeof *w)) {}
+    while (arg < end && w[arg] != id) arg++;
+    if (arg == end) return NULL;
+    *mask = 0xffff;
+    active &= *mask;
+    if (!active) return NULL;
+    vec_t out = {0};
+    uint32_t next = w[3], vars = next, loads = vars + Count;
+    next += 2 * Count;
+    uint32_t pa = next++, pf = next++, priv_v = next++, assembled = next++, zero = next++;
+    // A chain can select a vector and a second chain then a component.
+    // Both results must point into the private array.
+    uint8_t *depth = calloc(w[3], 1);
+    if (!depth || id >= w[3]) { free(depth); return NULL; }
+    depth[id] = 1;
+    int init = 0, main_fn = 0;
+#define BANK_COPY(p,n) do { if (!put_n(&out, (p), (n))) goto fail; } while (0)
+#define BANK_EMIT(...) do { uint32_t x[] = {__VA_ARGS__}; BANK_COPY(x, sizeof x / sizeof *x); } while (0)
+    BANK_COPY(w, 5);
+    for (size_t i = 5; i < nw; i += w[i] >> 16) {
+        const uint32_t *p = w + i;
+        unsigned n = *p >> 16, op = *p & 65535;
+        if (!n || n > nw - i) goto fail;
+        if (init == 1 && op != OpVariable && op != OpLine && op != OpNoLine) {
+            for (unsigned j = 0; j < Count; j++) if (active >> j & 1) BANK_EMIT(4u << 16 | OpLoad, v, loads+j, vars+j);
+            BANK_EMIT((3u+Count) << 16 | OpCompositeConstruct, a, assembled);
+            for (unsigned j = 0; j < Count; j++) BANK_EMIT(active >> j & 1 ? loads+j : zero);
+            BANK_EMIT(3u << 16 | OpStore, id, assembled);
+            init = 2;
+        }
+        if (op == OpFunction && n == 5) main_fn = p[2] == entry;
+        if (op == OpLabel && main_fn && !init) init = 1;
+        if (i == ep) {
+            BANK_EMIT(*p + ((__builtin_popcount(active & 0xffff)-1u) << 16));
+            BANK_COPY(p+1, arg-i-1);
+            for (unsigned j = 0; j < Count; j++) if (active >> j & 1) BANK_EMIT(vars+j);
+            BANK_COPY(w+arg+1, end-arg-1);
+        } else if (i == loc) {
+            for (unsigned j = 0; j < Count; j++) if (active >> j & 1) BANK_EMIT(4u << 16 | OpDecorate, vars+j, DecLocation, j);
+        } else if (op == OpVariable && n == 4 && p[2] == id) {
+            continue;
+        } else if (i == fn) {
+            if (active != 0xffff) BANK_EMIT(3u << 16 | OpConstantNullL, v, zero);   // OpConstantNull for absent varyings
+            if (!pv) { pv = next++; BANK_EMIT(4u << 16 | OpTypePointer, pv, SCInput, v); }
+            BANK_EMIT(4u << 16 | OpTypePointer, pa, SCPrivate, a, 4u << 16 | OpTypePointer, pf, SCPrivate, f,
+                      4u << 16 | OpTypePointer, priv_v, SCPrivate, v, 4u << 16 | OpVariable, pa, id, SCPrivate);
+            for (unsigned j = 0; j < Count; j++) if (active >> j & 1) BANK_EMIT(4u << 16 | OpVariable, pv, vars+j, SCInput);
+            BANK_COPY(p, n);
+        } else if ((op == OpAccessChain || op == OpInBoundsAccessChain || op == OpCopyObject)
+                   && n >= 4 && p[3] < w[3] && depth[p[3]]) {
+            unsigned level = depth[p[3]] + n - 4;
+            if (level > 3 || p[2] >= w[3]) goto fail;
+            depth[p[2]] = (uint8_t)level;
+            BANK_EMIT(*p, level == 1 ? pa : level == 2 ? priv_v : pf);
+            BANK_COPY(p+2, n-2);
+        } else BANK_COPY(p, n);
+    }
+#undef BANK_COPY
+#undef BANK_EMIT
+    if (init != 2) goto fail;
+    free(depth);
+    out.w[3] = next; *out_nw = out.n;
+    return out.w;
+fail:
+    free(depth);
+    free(out.w); return NULL;
+}

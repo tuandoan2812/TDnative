@@ -35,7 +35,7 @@ final class StorageUi {
                 return Tx.s(R.string.game_prepare_or_a_shader_build);
         }
         if (GameCopy.running()) return Tx.s(R.string.game_a_copy_into_the_app);
-        for (Game g : games) if (SaveUi.busy(g.titleId) || PackUi.busy(g.titleId)) return Tx.s(R.string.game_backup_or_export_running, g.name);
+        for (Game g : games) if (SaveUi.busy(Folders.saveId(g)) || PackUi.busy(g.titleId)) return Tx.s(R.string.game_backup_or_export_running, g.name);
         return null;
     }
 

@@ -927,6 +927,7 @@
     <string name="err_the_game_reached_something_the">Gra dotarła do czegoś, czego aplikacja jeszcze nie obsługuje, więc ją zatrzymano.</string>
     <string name="err_the_game_ran_into_an">Gra napotkała błąd i uległa awarii.</string>
     <string name="err_the_app_ran_into_an">Aplikacja napotkała błąd i musiała zamknąć grę.</string>
+    <string name="err_pool_storage_full">Pamięć wewnętrzna jest pełna. Zwolnij miejsce, aby korzystać z oszczędzania RAM.</string>
     <string name="err_the_game_stopped_unexpectedly">Gra nieoczekiwanie się zatrzymała</string>
     <string name="ready_missing_degraded">"brak (ograniczone): "</string>
     <string name="ready_status_on_android">Stan na Androidzie</string>
@@ -1695,4 +1696,12 @@
     <string name="home_pipeline_empty">Brak danych. Zagraj z włączonym uczeniem potoków i spróbuj ponownie.</string>
     <string name="home_pipeline_error">Nie udało się wyeksportować potoków.</string>
     <string name="home_pipeline_saved">Zapisano listę.</string>
+    <string name="duo_title">Dodatki na drugi ekran</string>
+    <string name="duo_note">Użyj drugiego ekranu. Zaimportuj plik Eden Duo .dsmod.zip (%1$s). Moduły natywne mają uprawnienia aplikacji i mogą zmieniać pamięć gry. Zmiany zaczną obowiązywać przy następnym uruchomieniu.</string>
+    <string name="duo_native">Ten dodatek do %1$s (v%2$s) uruchamia kod natywny z uprawnieniami aplikacji. Może odczytywać lub zmieniać pliki i zapisy gry. Importuj tylko z zaufanego źródła.</string>
+    <string name="duo_install">Importuj ZIP</string>
+    <string name="duo_error">Sprawdź grę i wersję dodatku.</string>
+    <string name="duo_build">Ta wersja gry nie jest obsługiwana.</string>
+    <string name="duo_installed">Zainstalowano dodatek</string>
+    <string name="duo_failed">Nie udało się uruchomić dodatku. Sprawdź dziennik gry.</string>
 </resources>

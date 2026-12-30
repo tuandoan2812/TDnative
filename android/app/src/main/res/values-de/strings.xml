@@ -919,6 +919,7 @@
     <string name="err_the_game_reached_something_the">Das Spiel hat etwas erreicht, das die App noch nicht verarbeiten kann, daher wurde es gestoppt.</string>
     <string name="err_the_game_ran_into_an">Im Spiel ist ein Fehler aufgetreten und es ist abgestürzt.</string>
     <string name="err_the_app_ran_into_an">In der App ist ein Fehler aufgetreten und sie musste das Spiel schließen.</string>
+    <string name="err_pool_storage_full">Der interne Speicher ist voll. Gib Platz für den RAM-Sparmodus frei.</string>
     <string name="err_the_game_stopped_unexpectedly">Das Spiel wurde unerwartet beendet</string>
     <string name="ready_missing_degraded">"fehlt (eingeschränkt): "</string>
     <string name="ready_status_on_android">Status auf Android</string>
@@ -1673,4 +1674,12 @@
     <string name="home_pipeline_empty">Noch keine Aufzeichnung. Spiele mit aktiviertem Pipeline-Lernen und versuche es erneut.</string>
     <string name="home_pipeline_error">Pipelines konnten nicht exportiert werden.</string>
     <string name="home_pipeline_saved">Pipeline-Liste gespeichert.</string>
+    <string name="duo_title">Begleiter</string>
+    <string name="duo_note">Auf dem zweiten Bildschirm anzeigen. Eden Duo-Datei .dsmod.zip (%1$s) importieren. Native Module haben die Rechte der App und können den Spielspeicher ändern. Änderungen gelten ab dem nächsten Start.</string>
+    <string name="duo_native">Dieser Begleiter für %1$s (v%2$s) führt nativen Code mit den Rechten der App aus. Er kann Dateien und Spielstände lesen und ändern. Nur aus vertrauenswürdigen Quellen importieren.</string>
+    <string name="duo_install">ZIP importieren</string>
+    <string name="duo_error">Datei nicht verwendbar. Spiel und Begleiterversion prüfen.</string>
+    <string name="duo_build">Dieser Spielbuild wird nicht unterstützt.</string>
+    <string name="duo_installed">Begleiter installiert</string>
+    <string name="duo_failed">Start fehlgeschlagen. Spielprotokoll prüfen.</string>
 </resources>

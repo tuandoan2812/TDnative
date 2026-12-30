@@ -935,6 +935,7 @@
     <string name="err_the_game_reached_something_the">وصلت اللعبة إلى شيء لا يستطيع التطبيق التعامل معه بعد، فتوقفت.</string>
     <string name="err_the_game_ran_into_an">واجهت اللعبة خطأً وتعطلت.</string>
     <string name="err_the_app_ran_into_an">واجه التطبيق خطأً واضطر إلى إغلاق اللعبة.</string>
+    <string name="err_pool_storage_full">مساحة التخزين الداخلية ممتلئة. حرّر بعض المساحة ليعمل موفّر الذاكرة.</string>
     <string name="err_the_game_stopped_unexpectedly">توقفت اللعبة بشكل غير متوقع</string>
     <string name="ready_missing_degraded">"مفقود (أداء منخفض): "</string>
     <string name="ready_status_on_android">الحالة على Android</string>
@@ -1717,4 +1718,12 @@
     <string name="home_pipeline_empty">لا توجد بيانات بعد. العب مع تفعيل تعلّم مسارات الرسم ثم حاول مرة أخرى.</string>
     <string name="home_pipeline_error">تعذّر تصدير المسارات.</string>
     <string name="home_pipeline_saved">تم حفظ القائمة.</string>
+    <string name="duo_title">المرافقون</string>
+    <string name="duo_note">استخدم الشاشة الثانية. استورد الملف Eden Duo .dsmod.zip (%1$s). تعمل الوحدات الأصلية بأذونات التطبيق ويمكنها تعديل ذاكرة اللعبة. تُطبّق التغييرات عند التشغيل التالي.</string>
+    <string name="duo_native">يشغّل مرافق %1$s (الإصدار %2$s) تعليمات برمجية أصلية بأذونات التطبيق. يمكنه قراءة ملفاتك ومحفوظاتك أو تغييرها. لا تستورده إلا إذا كنت تثق بالمصدر.</string>
+    <string name="duo_install">استيراد ZIP</string>
+    <string name="duo_error">تحقق من اللعبة وإصدار المرافق.</string>
+    <string name="duo_build">إصدار اللعبة هذا غير مدعوم.</string>
+    <string name="duo_installed">تم تثبيت المرافق</string>
+    <string name="duo_failed">تعذر بدء المرافق. راجع سجل اللعبة.</string>
 </resources>

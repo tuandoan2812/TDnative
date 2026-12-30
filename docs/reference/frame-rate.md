@@ -336,6 +336,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Found on:** [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md#found-on-this-game) (`main+0x1bbfb0`), 2026-12-22. The search also finds it in [Nintendo Switch Sports Resort](../../dm/games/04008E001F098000/README.md) (`main+0x33b820`, the interval at `+0x48`), and in none of the other mains of the 34 games looked at that did not already have a rate gate or a frame step.
 - **Check:** `t_fpslock` (`sead_ctl_check`: both layouts, 30 writes 2, a cap over the longest writes nothing, Hold 60 on and off, a cap below 60 wins over it, and the rate gate's controller), `test_sead_rate.py` (`test_observed`).
 
+### GPU timestamps drift from the game's ticks, and a dynamic interval drops to 30 fps after some minutes
+
+- **Symptom:** a game with a dynamic present interval starts at a steady 60 fps and gets worse as it runs, with the CPU and GPU far from busy: single 33 ms frames after about 5 minutes, more every minute (Mario Kart World: 51 fps in races in minute 12). Restarting the game brings 60 back. A higher power profile does not.
+- **Cause:** since `86ad4a77b9` (2026-12-22) the game's system tick (`guest_ticks`, and the gate in `entry.S`) is the CPU's counter at its nominal rate, from one calibration at start, while `guest_ns`, which the GPU's timestamps are made from (`vka_exec.c` `post_run`), stayed on `CLOCK_MONOTONIC`, whose rate NTP steers. The two part by the clock's frequency correction. On an AYN Odin 3 (6.5 ppm by `chronyc tracking`) the GPU clock was 5.0 ms ahead after 13 minutes. A controller that takes a frame's start from the tick and its GPU end from a timestamp sees every frame that much longer.
+- **Fix:** `guest_ns` is the system tick converted to ns (`hle_os.c`), so both are one clock however far `CLOCK_MONOTONIC` goes. The fast tick path is unchanged. With `DM_DETCLOCK` the clock is as before.
+- **Check:** `test_cnt_fast.py`, part 6: the counter falls 4 ms behind `CLOCK_MONOTONIC` after the calibration, and `guest_ns` still reads between two ticks, at 31.25 and at 19.2 MHz.
+- **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md#found-on-this-game) 1.9.0 on an AYN Odin 3 (the Linux host), 2026-12-29: interval 2 on 16.7 % of race frames in minute 12 before, 0.0 % after.
+
 ### A framework's fixed steps per frame hold the frame rate cap at full speed
 
 - **Symptom:** (Android) the launcher's Frame rate cap does nothing for a game whose framework steps by a fixed 1/60 s: choosing 30 logs `present cap 30 fps not applied: this main has neither a frame step nor an engine frame limit the host writes`, and the game keeps 60 / its own interval. A plain frame limit (the host's limiter) would run it at half speed at 30 and a third at 20, since every frame still advances one step.
@@ -911,3 +919,10 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Cause:** A single remaining mapping can belong to an alias, so a count alone cannot identify the entry.
 - **Fix:** Verify the original serial still points to the image before taking the direct path. Keep the general scan for aliases and remaps.
 - **Found on:** Synthetic single and aliased registrations in `t_android_smap`.
+
+### Queue submission waits behind a presentation copy
+
+- **Symptom:** The pace cost log shows a long queue lock wait overlapping presentation.
+- **Cause:** The compositor can wait for an earlier copy while the present thread owns the queue lock.
+- **Fix:** DM_VK_COPY_AHEAD_WAIT=1 waits outside the lock only until one refresh or 20 ms after the preceding submission, whichever comes first. The separate gate drain also checks its remaining budget after releasing the queue lock so a preemption cannot wrap an expired timeout. It leaves generated frames alone. The fence remains owned by its slot and queue operations stay serialized.
+- **Found on:** Android smoke test with [Yoshi and the Mysterious Book](../../dm/games/0400245021D2C000/README.md). Compare the queue lock time and the previous-copy wait together. Performance effect open.
