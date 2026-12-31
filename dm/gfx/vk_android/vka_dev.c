@@ -979,7 +979,7 @@ uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint6
     uint64_t g = 0;
     for (int i = 0; i < g_ngban; i++) if (g_gban[i] == w) goto out;
     if (g_gate_up > 0 && g_gate_in - g_gate_out < NGATE) {
-        g = ++g_gate_val;
+        g = __atomic_add_fetch(&g_gate_val, 1, __ATOMIC_RELEASE);
         VkEvent e = VK_NULL_HANDLE;
         if (ev_on && ev && fence > vka_done()) {   // (a fence already done would destroy it at once)
             VkEventCreateInfo ei = {VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
@@ -992,7 +992,22 @@ uint64_t vka_gate_add(volatile uint32_t *w, uint32_t mode, uint32_t value, uint6
     }
 out:
     pthread_mutex_unlock(&g_gmu);
+    if (g) { pthread_mutex_lock(&g_fmu); pthread_cond_broadcast(&g_fcv); pthread_mutex_unlock(&g_fmu); }   // (vka_hold_wait)
     return g;
+}
+// The game held between two frames (vka_hold.h): until the fence (0: none) is done (1) or the time (now_ns) has come (0), or a gate past the first `gates` was made (-1): the
+// held thread may be the one that signals its event. Nothing depends on this wait, so a gate or a parked queue is not told of it and none is let go early
+uint64_t vka_gates_made(void) { return __atomic_load_n(&g_gate_val, __ATOMIC_ACQUIRE); }
+int vka_hold_wait(uint64_t fence, uint64_t until, uint64_t gates) {
+    struct timespec dl = {(time_t)(until / 1000000000ull), (long)(until % 1000000000ull)};
+    pthread_mutex_lock(&g_fmu); int r;
+    for (;;) {
+        r = vka_gates_made() != gates ? -1 : fence && g_done >= fence;
+        if (r || now_ns() >= until) break;
+        pthread_cond_clockwait(&g_fcv, &g_fmu, CLOCK_MONOTONIC, &dl);
+    }
+    pthread_mutex_unlock(&g_fmu);
+    return r;
 }
 void vka_gate_poll(void) {
     if (g_gate_up <= 0) return;

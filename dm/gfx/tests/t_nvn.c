@@ -353,10 +353,13 @@ int main(void) {
       setenv("DM_FPS_TARGET","30",1);g_present_cap=-1;
       EXPECT("display mode under a 30 cap: the game reads back 2",2,window_interval(&w));
       setenv("DM_FPS_TARGET","0",1);g_present_cap=-1;nvn_present_config(60,0);
-      g_steps_fast_stub=1;
+      g_steps_interval_stub=1;
       EXPECT("a second simulation update costs no extra refresh",16666666,present_period(&w));
       EXPECT("catch-up preserves window readback",2,window_interval(&w));
-      g_steps_fast_stub=0;
+      g_steps_interval_stub=2; w.interval=3;
+      EXPECT("a third update preserves the 30 fps cap",2,present_itv(&w));
+      EXPECT("three updates preserve the game interval",3,window_interval(&w));
+      w.interval=2; g_steps_interval_stub=0;
       EXPECT("no cap preserves game pacing",2,present_itv(&w));
       EXPECT("game mode: the game reads back the interval it set",2,window_interval(&w));
       _Alignas(8) uint8_t state[64]={0};float cap=60;memcpy(state,&cap,4);dm_fps_state=state;

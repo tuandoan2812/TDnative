@@ -593,7 +593,7 @@
     <string name="home_no_pack_for_this_what">This %1$s is not set up</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nIf you have a setup folder made for exactly this %2$s (with pack.tsv), you can pick it.</string>
     <string name="home_remove_entry_message">Add game brings it back.</string>
-    <string name="home_edition_needs_pack">%1$s needs its own setup (its own code and shaders), and the phone cannot make that one yet. To play the Switch version, turn the Switch 2 Edition switch off on the game\'s page. To play the Edition, make its setup on a computer with scripts/pack_android.py --program 1 and put it in the app\'s packs/%2$s.</string>
+    <string name="home_edition_needs_pack">%1$s needs its own setup (its own code and shaders). Set it up now from the same game files, or turn the Switch 2 Edition switch off on the game\'s page to play the Switch version.</string>
 
     <!-- titles of the game dialogs: "Setting · Game" -->
     <string name="game_title_for">%1$s · %2$s</string>
@@ -1107,7 +1107,9 @@
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Memory: the game\'s and the phone\'s</string>
     <string name="game_build_tag">Build tag</string>
+    <string name="game_battery_degrees">battery %1$s°C</string>
     <string name="game_battery_temperature_and_level">Battery temperature and level</string>
+    <string name="game_chip_temperature">Chip temperature (CPU and GPU)</string>
     <string name="game_cpu_clock_caps">CPU clock caps</string>
     <string name="game_gpu_time_a_frame">GPU time a frame</string>
     <string name="game_throttle_dot_green_yellow_red">Throttle dot (green / yellow / red)</string>

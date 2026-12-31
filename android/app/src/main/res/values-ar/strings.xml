@@ -566,7 +566,7 @@
     <string name="home_no_pack_for_this_what">لم تتم تهيئة %1$s هذا</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nإذا كان لديك مجلد تهيئة أُنشئ لـ %2$s هذا تحديدًا (ويحتوي على pack.tsv)، يمكنك اختياره.</string>
     <string name="home_remove_entry_message">«إضافة لعبة» تعيدها.</string>
-    <string name="home_edition_needs_pack">يحتاج %1$s إلى تهيئة خاصة به (رمزه ومُظلِّلاته)، ولا يستطيع الهاتف إنشاءها بعد. للعب إصدار Switch، أوقف مفتاح Switch 2 Edition في صفحة اللعبة. وللعب هذا الإصدار، أنشئ تهيئته على حاسوب باستخدام scripts/pack_android.py --program 1 وضعها في packs/%2$s داخل التطبيق.</string>
+    <string name="home_edition_needs_pack">يحتاج %1$s إلى تهيئة خاصة به (رمزه ومُظلِّلاته). هيّئه الآن من ملفات اللعبة نفسها، أو أوقف مفتاح Switch 2 Edition في صفحة اللعبة للعب إصدار Switch.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">إظهار %1$d</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1070,7 +1070,9 @@
     <string name="game_auto">تلقائي</string>
     <string name="game_memory_the_game_s_and">الذاكرة: للعبة وللهاتف</string>
     <string name="game_build_tag">وسم الإصدار</string>
+    <string name="game_battery_degrees">البطارية %1$s°C</string>
     <string name="game_battery_temperature_and_level">حرارة البطارية ومستواها</string>
+    <string name="game_chip_temperature">حرارة الشريحة (CPU وGPU)</string>
     <string name="game_cpu_clock_caps">حدود تردد CPU</string>
     <string name="game_gpu_time_a_frame">زمن GPU لكل إطار</string>
     <string name="game_throttle_dot_green_yellow_red">نقطة التقييد (أخضر / أصفر / أحمر)</string>

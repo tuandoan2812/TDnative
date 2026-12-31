@@ -420,14 +420,16 @@ final class Pack {
     static String playableIdOf(File game) throws IOException {
         String id = titleIdOf(game);
         if (Profile.of(id) != null) return id;
-        for (Profile p : Profile.otherPrograms(id)) {
-            File d = DumpLayout.programDir(game, Profile.program(p.titleId));
-            File npdm = d == null ? null : new File(d, "exefs/main.npdm");
-            if (npdm != null && npdm.isFile() && programId(npdm).equals(p.titleId)) return p.titleId;
-            String s = DumpLayout.programSpec(game, Profile.program(p.titleId));   // an .nx: program n's packages, else its program<n>/ folder
-            if (s != null && programId(DumpLayout.read(s, "exefs/main.npdm"), s + "/exefs/main.npdm").equals(p.titleId)) return p.titleId;
-        }
+        for (Profile p : Profile.otherPrograms(id)) if (p.titleId.equals(programTitle(game, Profile.program(p.titleId)))) return p.titleId;
         return id;
+    }
+
+    /** The title ID of program n &gt; 0 of a dump, from its main.npdm: a folder's (DumpLayout.programDir) or an .nx's packages or folder (DumpLayout.programSpec); null when the dump has none */
+    static String programTitle(File game, int n) throws IOException {
+        File d = DumpLayout.programDir(game, n);
+        if (d != null) return programId(new File(d, "exefs/main.npdm"));   // programDir found the file
+        String s = DumpLayout.programSpec(game, n);
+        return s == null ? null : programId(DumpLayout.read(s, "exefs/main.npdm"), s + "/exefs/main.npdm");
     }
 
     private static long le32(byte[] b, int o) {

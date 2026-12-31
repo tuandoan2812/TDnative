@@ -563,7 +563,7 @@
     <string name="home_no_pack_for_this_what">Ce %1$s n\'est pas configuré</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nSi vous avez un dossier de configuration fait exactement pour ce %2$s (avec pack.tsv), vous pouvez le choisir.</string>
     <string name="home_remove_entry_message">Ajouter un jeu le ramène.</string>
-    <string name="home_edition_needs_pack">%1$s a besoin de sa propre configuration (son propre code et ses shaders), et le téléphone ne peut pas encore la créer. Pour jouer à la version Switch, désactivez l\'interrupteur Switch 2 Edition sur la page du jeu. Pour jouer à l\'Edition, créez sa configuration sur un ordinateur avec scripts/pack_android.py --program 1 et placez-la dans packs/%2$s de l\'app.</string>
+    <string name="home_edition_needs_pack">%1$s a besoin de sa propre configuration (son propre code et ses shaders). Configurez-la maintenant à partir des mêmes fichiers du jeu, ou désactivez l\'interrupteur Switch 2 Edition sur la page du jeu pour jouer à la version Switch.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">Afficher %1$d</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1052,7 +1052,9 @@
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Mémoire : celle du jeu et celle du téléphone</string>
     <string name="game_build_tag">Étiquette de version</string>
+    <string name="game_battery_degrees">batterie %1$s°C</string>
     <string name="game_battery_temperature_and_level">Température et niveau de la batterie</string>
+    <string name="game_chip_temperature">Température de la puce (CPU et GPU)</string>
     <string name="game_cpu_clock_caps">Plafonds d\'horloge du CPU</string>
     <string name="game_gpu_time_a_frame">Temps GPU par image</string>
     <string name="game_throttle_dot_green_yellow_red">Point de bridage (vert / jaune / rouge)</string>

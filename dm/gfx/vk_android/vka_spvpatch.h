@@ -41,6 +41,9 @@ uint32_t *vka_spv_instance(const uint32_t *w, size_t nw, uint32_t binding, uint3
 uint32_t *vka_spv_gs_link(const uint32_t *gw, size_t gn, const uint32_t *vw, size_t vn, const uint32_t *fw, size_t fn, uint32_t *copied, uint32_t *nulled, size_t *out_nw, char *err, size_t errn);
 // A geometry shader that may emit nothing for a primitive made to emit one degenerate primitive instead (Adreno's binning pass; vka_spvpatch.c). NULL with err empty: nothing to do
 uint32_t *vka_spv_gs_fill(const uint32_t *w, size_t nw, size_t *out_nw, char *err, size_t errn);
+// A vertex shader whose constant rows of uniform blocks are read in the shader instead of preloaded by the driver (vka_spvpatch.c). A malloc'd copy (*out_nw words, *reads the
+// reads changed); NULL with err empty: nothing to do, NULL with the reason in err when it cannot be made
+uint32_t *vka_spv_cbuf_load(const uint32_t *w, size_t nw, size_t *out_nw, int *reads, char *err, size_t errn);
 // True when the sole compute entry point immediately returns.
 int vka_spv_compute_empty(const uint32_t *w, size_t nw);
 // A pixel shader's colour outputs: the components each location's stores can write (bit c of comp[loc]), for the colour write mask: 0, or -1 when the module is not read

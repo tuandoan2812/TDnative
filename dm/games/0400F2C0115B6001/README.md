@@ -1,5 +1,7 @@
 # The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition (`0400F2C0115B6001`)
 
+**Shader upgrades (0.4.1 preview, 2026-12-30).** The [manifest](vk_delta.tsv) for `db0c05d8eb34` uses the full Android Prepare output. The fixed manifest header describes the usual Mac build. All 56,834 entries match the profile key set. No previous library was available for a reuse count.
+
 Version 1.4.3 uses SDK 20.5.22 for Switch 2 and NVN2. It has its own code, graphics and memory layout alongside the [Switch version](../0100F2C0115B6000/README.md). A standalone Edition archive supplies 1.4.3 as its base package (catalog version 0). The packer checks the build IDs of `main`, `subsdk0` and `sdk`.
 
 **Android prewarm (v0, 2026-12-24, open).** Turnip captures supplied 7 additional [draw recipes](vk_prewarm.tsv). The frame-path log recorded a link of at least 16 ms for each pair. Each pair matched only one state in its capture. Startup and gameplay impact remain unmeasured.

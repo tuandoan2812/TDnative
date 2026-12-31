@@ -516,6 +516,16 @@ static void gs_fill(uint64_t key, int stage, uint32_t **w, size_t *nb) {
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VLOG("geometry shader %016llx: emits a degenerate primitive where it would emit none (DM_VK_GS_FILL)", (unsigned long long)key);
     free(*w); *w = o; *nb = on * 4;
 }
+// A vertex shader's constant uniform rows loaded in the shader (vka_spv_cbuf_load: Qualcomm's driver before 512.800 preloads some of them wrong for the binning pass, and the
+// tiles lose the draw). DM_VK_VS_CBUF_LOAD (restart): 1 on that driver, 0 elsewhere; 0 / 1 to choose. Logged for the first few shaders
+static void cbuf_load(uint64_t key, int stage, uint32_t **w, size_t *nb) {
+    if (stage != DMSH_VK_STAGE_VS) return;
+    if (!VKA_ENV("DM_VK_VS_CBUF_LOAD", V.qcom_old)) return;
+    size_t on = 0; int reads = 0; char e[256] = ""; uint32_t *o = vka_spv_cbuf_load(*w, *nb / 4, &on, &reads, e, sizeof e);
+    if (!o) { if (e[0]) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("vertex shader %016llx: its constant uniform rows are left to the driver to preload: %s", (unsigned long long)key, e); } return; }
+    static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("vertex shader %016llx: %d constant uniform reads loaded in the shader (DM_VK_VS_CBUF_LOAD=0: as built)", (unsigned long long)key, reads);
+    free(*w); *w = o; *nb = on * 4;
+}
 // A pixel shader's shuffles within the quad (Maxwell's derivatives) read through quad operations, in which helper invocations take part (vka_spv_quad_shuffle). After
 // single_lane, which leaves no shuffle where the stage runs as one lane (but in a pixel shader with nothing else). DM_VK_QUAD_SHUFFLE=0 (restart): as built. Logged for the first few shaders
 static void quad_shuffle(uint64_t key, int stage, uint32_t **w, size_t *nb) {
@@ -537,7 +547,7 @@ static void kill_demote(uint64_t key, uint32_t **w, size_t *nb) {
     free(*w); *w = o; *nb = on_ * 4;
 }
 // The library's words for a module, made ready for this device: subgroups of one lane where the stage has none (single_lane), quad shuffles of a pixel shader (quad_shuffle),
-// a geometry shader's empty runs filled (gs_fill)
+// a geometry shader's empty runs filled (gs_fill), a vertex shader's constant uniform rows loaded in the shader (cbuf_load)
 static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_t *nb) {
     if (e->stage == DMSH_VK_STAGE_FS) {   // a pixel shader's arithmetic into FragDepth keeps its rounding (vka_spv_precise_depth); done here, so libraries already on the phone get it too
         size_t count = 0;
@@ -546,6 +556,7 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
     }
     if (e->flags & DMSH_VK_F_SUBGROUP) { single_lane(key, e->stage, w, nb); quad_shuffle(key, e->stage, w, nb); }
     gs_fill(key, e->stage, w, nb);
+    cbuf_load(key, e->stage, w, nb);
     vka_tf_prep(key, w, nb);   // a transform feedback capture variant's words get their capture (vka_tf.c; a key of no variant, every library key among them: untouched)
 }
 // A library module's words. With the mesh draws drawn through compute (V.memu, vka_memu.c), a pixel shader of per-primitive inputs is only ever drawn behind the generated

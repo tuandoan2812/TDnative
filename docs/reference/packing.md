@@ -578,6 +578,13 @@ The rewriter is unchanged: 48 s of rewriting in both runs of Mario Kart 8 Deluxe
 - **Fix:** Resolve a unique main build, remove its version prefix and compare map records by package, stage and key. Require all facts and pairs. Only explicit optional rows for other versions excuse missing keys. Ambiguous builds retain the original comparison.
 - **Found on:** [Peanuts Native targeted scans](https://github.com/igawa6/peanuts-native/commit/6048f949), reproduced with a synthetic two-build profile.
 
+### Targeted split repeats the scan after a single-stage input cover changes
+
+- **Symptom:** The targeted split reports a different `shader_pairs.tsv` and scans the full archive. Both scans select the same pixel shaders for vertex padding.
+- **Cause:** Older splits read the pixel input mask at offset `0x48` for every shader. NVN2 omits the 48-byte NVN header, so its mask starts at `0x18`. The corrected splitter can select a different set of pixel shaders to cover all inputs.
+- **Fix:** On a pair mismatch, `shader_split.py` reconstructs the older cover from the scanned pixel code for comparison only. The entire historical pair table must match, including explicit variations. The output keeps the corrected cover. The map, facts and supplemental pairs still have to pass their usual checks.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md#found-on-this-game).
+
 ### Prepare reads every RomFS file to find the shaders
 
 - **Symptom:** Prepare's "Finding the shaders" step takes long on the phone, and its count reads like shaders but is files: The Legend of Zelda: Ocarina of Time showed "Finding the shaders 186,583" for a game with 42,898 shaders.
@@ -778,6 +785,14 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Check:** `dm/tools/tests/test_nsp_dump.py` `test_program_1_splits_the_addons` (a folder whose `base/` is program 1, and `dump_addons`), `test_nup.py` `test_program_1_nup` (the `.nup` of it), and `test_size_prefixed_frames.py` (`lz4_frame` against python-lz4's frame module for every block size, linked and independent blocks, checksums and stored blocks; a `.cmp` opens with the frame module absent). Not yet run on a phone with the game.
 - **Found on:** [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](../../dm/games/04004D300C5AE001/README.md#found-on-this-game) 1.1.0. Applies to every program n > 0 whose map has add-on sources ([Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) too).
 
+### The Switch 2 Edition of a listed game cannot be set up on the phone
+
+- **Symptom:** with the card's **Switch 2 Edition** switch on, Play says that the edition needs its own setup and that the phone cannot make it, and names `pack_android.py --program 1`. Prepare again on the same card makes the original game's setup once more.
+- **Cause:** Prepare took a dump and no program. `DumpLayout.find` looked at program 0, the job kept no program, and the rewrite, split and pack steps used program 0's `main` and RomFS. The split chose its add-ons by the dump's own title ID, so an edition's shaders in `/aoc/romfs/…` were left out.
+- **Fix:** general, for every program n > 0 with a profile. The launcher passes the title ID of the game it shows (`Edition.forSettings`) to Prepare. `DumpLayout.find` checks that program's modules and RomFS against its own profile. The job records the program (`Job.program`) in a work folder of its own, the rewrite and pack steps run `pack_android.py --program n`, and the split gets program 0's newest RomFS, the program's own and the add-ons (`shader_split.split_program` goes by `DM_GAME`). The finished setup goes to the app's `packs/<program ID>`, where Play looks for it, and the original game's card and setup stay as they are. The split's map is compared with the profile's by key (`ShaderLibs.holdsKeys`, `pack_android.py`'s rule), because the sources of the second RomFS start with its folder's name: `/0/Data/…` from an `.nx` whose update is version 0, `/1/Data/…` from `updates/0/program/1/`. The starter set and the quick check of an older library read the program's own `main` and both RomFS (`DumpLayout.shaderRomfs`). Settings › Storage counts the setup as the original game's, and Remove game takes it too.
+- **Check:** `test_android_nx.py` (program 1 in an `.nx` and in folders, console and flattened layout, another build, a dump without it), `test_nsp_dump.py` `test_program_1_splits_the_addons`, `test_android_shader_delta.py` `test_a_program_n_map_is_compared_by_key`, `test_shader_seed.py` `test_two_romfs_of_a_program_n` and `test_android_storage.py`. On a Mac, the split of the Kirby `.nx` with the phone's arguments makes the profile's `shader_map.tsv` (93,349 rows), `shader_facts.tsv` and `shader_pairs.tsv` row for row.
+- **Found on:** [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](../../dm/games/04004D300C5AE001/README.md#found-on-this-game) 1.1.0.
+
 ### An `.nx` with an add-on and a later version of it is refused, or reads the older one
 
 - **Symptom:** an `.nx` of a console's install that holds an add-on twice, at two versions (`nx.py <file> packages` lists `addon/<title ID>` on two rows). The launcher refuses the file ("two snapshots are both addon/…, which this app cannot tell apart"). The shader split stops with `FileNotFoundError: … 2 packages addon/<title ID>` (`nup.py select`). The host's `.nx` reader refuses the add-on mount ("more than one snapshot is addon/…"). The host's `.nup` reader and the launcher's `Nup.find` took the first record, which can be the older version.
@@ -858,6 +873,13 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Fix:** Keep the package checks. Use [portable panels](../../android/README.md#portable-panels) to map visible fields to the target picture and reuse selected controller actions. Hidden data still needs a reader for that build.
 
 - **Found on:** [Wonder](../../dm/games/040015100B514001/README.md#second-screen) and [Odyssey](../../dm/games/0400000000010000/README.md#second-screen).
+
+### A companion for a Switch 2 Edition without a setup is refused as a bad file
+
+- **Symptom:** with the **Switch 2 Edition** switch on and no setup of the edition, importing its companion says "Could not use that file. Check the game and the companion format." The same archive imports once the edition is set up.
+- **Cause:** the import read the main build ID from the setup's `pack.tsv`. Without that file the read failed, and every failure showed the message for a damaged archive.
+- **Fix:** `DuoUi.compatible` takes the build from the setup when there is one, else from the game files (`DumpLayout.find` for the title the card plays), so a companion can be added before the game is set up. When the game files do not give a build, the import says why. The launch still checks the companion against the running build.
+- **Found on:** [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](../../dm/games/04004D300C5AE001/README.md#second-screen).
 
 ### Companion text sits below the centre of its row
 

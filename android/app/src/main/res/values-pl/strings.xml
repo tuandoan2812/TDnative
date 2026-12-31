@@ -564,7 +564,7 @@
     <string name="home_no_pack_for_this_what">Brak konfiguracji dla: %1$s</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nJeśli masz folder konfiguracji zrobiony dokładnie dla: %2$s (z pack.tsv), możesz go wybrać.</string>
     <string name="home_remove_entry_message">Dodaj grę przywraca ją.</string>
-    <string name="home_edition_needs_pack">%1$s potrzebuje własnej konfiguracji (własnego kodu i shaderów), a telefon nie umie jej jeszcze utworzyć. Aby zagrać w wersję na Switch, wyłącz przełącznik Switch 2 Edition na stronie gry. Aby zagrać w tę edycję, utwórz jej konfigurację na komputerze przez scripts/pack_android.py --program 1 i umieść ją w packs/%2$s aplikacji.</string>
+    <string name="home_edition_needs_pack">%1$s potrzebuje własnej konfiguracji (własnego kodu i shaderów). Skonfiguruj ją teraz z tych samych plików gry albo wyłącz przełącznik Switch 2 Edition na stronie gry, aby zagrać w wersję na Switch.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">Pokaż %1$d</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1058,7 +1058,9 @@
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Pamięć: gry i telefonu</string>
     <string name="game_build_tag">Znacznik wersji</string>
+    <string name="game_battery_degrees">bateria %1$s°C</string>
     <string name="game_battery_temperature_and_level">Temperatura i poziom baterii</string>
+    <string name="game_chip_temperature">Temperatura układu (CPU i GPU)</string>
     <string name="game_cpu_clock_caps">Limity taktowania CPU</string>
     <string name="game_gpu_time_a_frame">Czas GPU na klatkę</string>
     <string name="game_throttle_dot_green_yellow_red">Kropka throttlingu (zielona / żółta / czerwona)</string>

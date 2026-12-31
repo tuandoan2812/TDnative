@@ -112,6 +112,12 @@ public final class DuoPackageJvmTest {
         DuoPackage nativePkg = parse(zip(mod, lib, "A"));
         assert nativePkg.module()[0] == 65 && nativePkg.data(FULL) != null;
         assert nativePkg.data("00000000000000000102030405060708") == null;
+        // A game's own files hold all 32 bytes of the ID, its setup and the host 16: a package that asks for 32 is refused at both, not added and then never started
+        String nso = FULL + "00112233445566778899AABBCCDDEEFF";
+        assert DuoPackage.hostBuild(nso).equals(FULL) && DuoPackage.hostBuild(FULL).equals(FULL) && DuoPackage.hostBuild(null) == null;
+        DuoPackage strict = parse(zip(mod.replace(BUILD, nso), lib, "A"));
+        assert strict.data(nso) != null && strict.data(DuoPackage.hostBuild(nso)) == null;
+        assert nativePkg.data(DuoPackage.hostBuild(nso)) != null;
         reject(zip(mod, lib, "B"), TITLE);
         reject(zip(mod), TITLE);
         reject(zip("", lib, "A"), TITLE);

@@ -562,7 +562,7 @@
     <string name="home_no_pack_for_this_what">Bu %1$s kurulmadı</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nTam olarak bu %2$s için yapılmış bir kurulum klasörünüz varsa (pack.tsv ile) onu seçebilirsiniz.</string>
     <string name="home_remove_entry_message">Oyun ekle onu geri getirir.</string>
-    <string name="home_edition_needs_pack">%1$s kendi kurulumuna ihtiyaç duyar (kendi kodu ve gölgelendiricileri) ve telefon bunu henüz yapamıyor. Switch sürümünü oynamak için oyunun sayfasındaki Switch 2 Edition anahtarını kapatın. Edition\'ı oynamak için kurulumunu bilgisayarda scripts/pack_android.py --program 1 ile yapın ve uygulamanın packs/%2$s klasörüne koyun.</string>
+    <string name="home_edition_needs_pack">%1$s kendi kurulumuna ihtiyaç duyar (kendi kodu ve gölgelendiricileri). Aynı oyun dosyalarından şimdi kurun ya da Switch sürümünü oynamak için oyunun sayfasındaki Switch 2 Edition anahtarını kapatın.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">%1$d göster</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1046,7 +1046,9 @@
     <string name="game_auto">Otomatik</string>
     <string name="game_memory_the_game_s_and">Bellek: oyunun ve telefonun</string>
     <string name="game_build_tag">Sürüm etiketi</string>
+    <string name="game_battery_degrees">pil %1$s°C</string>
     <string name="game_battery_temperature_and_level">Pil sıcaklığı ve seviyesi</string>
+    <string name="game_chip_temperature">Yonga sıcaklığı (CPU ve GPU)</string>
     <string name="game_cpu_clock_caps">CPU saat sınırları</string>
     <string name="game_gpu_time_a_frame">Kare başına GPU süresi</string>
     <string name="game_throttle_dot_green_yellow_red">Kısma noktası (yeşil / sarı / kırmızı)</string>

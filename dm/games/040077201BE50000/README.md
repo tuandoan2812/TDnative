@@ -109,6 +109,8 @@ The v458752 full scan on the AYN Thor matched the profile and found [2 shader so
 
 ## Found on this game
 
+- [Movie playback with a host frame limit](../../../docs/reference/frame-rate.md#a-host-frame-limit-slows-movie-playback) (verified on the Thor system driver). With the 30 fps setting, the opening 1080p60 VP9 movie switched to 60 fps. Two consecutive 10.00 s samples each took 10.00 s.
+
 - [Compute preparation on repeat launches](../../../docs/reference/rendering.md#learning-which-graphics-pipelines-a-scene-needs) (improved, later stalls open, 2026-12-29). On the Thor with Turnip R4, v458752, RAM saver, four workers and an eight-second hold, the same saved cache produced 45 compute stalls totalling 20.79 s at character selection. Mixing 96 new recipes into the 384 compute slots reduced stalls on those shaders to one at 0.34 s. At frame 900, compute pipelines increased from 97 to 166 and all 167 distinct graphics requests were ready at first use in both runs. The faster run reached a later batch of synchronous compiles at frame 1181.
 
 - [Compute lighting maps were black on first use](../../../docs/reference/rendering.md#compute-lighting-maps-were-black-on-first-use-android) (resolved, 2026-12-29). The left Air Ride preview, its border and the Online Match card were dark. Kernel `dc18d866b6690050` produced eleven empty vertex lighting maps on scene load. The 64×18 map shared by the tablet and cards had 0 of 1,130 expected values. In a capture of v1.3.3, the first dispatches on Turnip R4 patched and Qualcomm 512.676 now match the warmed maps byte for byte across all 8,553 populated texels. The separate report of intermittent race overexposure remains open.

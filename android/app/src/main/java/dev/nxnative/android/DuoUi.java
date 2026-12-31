@@ -19,8 +19,26 @@ final class DuoUi {
                 !new File(file(c, id) + ".off").exists();
     }
 
+    /** The game files do not say which build they are: the message is the reason, shown as it is */
+    private static final class NoBuild extends IOException {
+        NoBuild(String why) { super(why); }
+    }
+
+    /**
+     * Whether the companion supports the game's build: its setup's, else the one its files hold. A companion can so be added before the game is set up, and to a
+     * Switch 2 Edition whose switch was just turned on
+     */
     private static boolean compatible(Game g, DuoPackage p) throws IOException {
-        return g.packDir != null && p.data(BuildCheck.builds(Pack.read(new File(g.packDir))).get("main")) != null;
+        File pack = g.packDir == null ? null : new File(g.packDir);
+        String main;
+        if (pack != null && new File(pack, "pack.tsv").isFile()) main = BuildCheck.builds(Pack.read(pack)).get("main");
+        else {
+            DumpLayout.Found f = DumpLayout.find(new File(g.gameDir), true, g.titleId);
+            main = f.buildIds.get("main");
+            if (main == null && f.error != null) throw new NoBuild(f.error);
+            main = DuoPackage.hostBuild(main);
+        }
+        return p.data(main) != null;
     }
 
     static Ui.Setting row(MainActivity a, Game g, Runnable again) {
@@ -92,6 +110,8 @@ final class DuoUi {
                             .setPositiveButton(R.string.duo_install, (d, i) ->
                                     installAsync(a, g, again, p)).show();
                 });
+            } catch (NoBuild e) {
+                a.runOnUiThread(() -> { if (!a.isFinishing() && !a.isDestroyed()) a.error(e.getMessage()); });
             } catch (IOException | RuntimeException e) { done(a, again, R.string.duo_error); }
         }, "Duo import").start();
     }

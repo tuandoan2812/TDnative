@@ -143,6 +143,26 @@ public final class StorageScanJvmTest {
         twice.add(new StorageScan.Listed(A, "/sdcard/Switch2/a2", packA.getPath()));
         check(!listed(StorageScan.gameData(r, games.get(0), twice), packA), "a pack another entry uses is not taken");
 
+        // A Switch 2 Edition plays from the game's card: its setup is no unused one, and goes with the card's game; another application's program 1 stays unused
+        String P0 = "0100000000004000", P1 = "0400000000004001", X1 = "0400000000005001";
+        File packP1 = put(new File(ext, "packs/" + P1 + "/pack.tsv"), "p").getParentFile(), layerP1 = put(new File(packP1, "shaders/layer/built.tsv"), "x").getParentFile();
+        File oldP1 = put(new File(packP1, "shaders/v-" + OLD + "/dmsh_vk.lib"), "OLD").getParentFile(), packX1 = put(new File(ext, "packs/" + X1 + "/pack.tsv"), "p").getParentFile();
+        File tempP1 = put(new File(ext, "temp/" + P1 + "/t.bin"), "t").getParentFile(), logP1 = put(new File(ext, "logs/" + P1 + "-20260101-000000.log"), "l");
+        File mesaP1 = put(new File(cache, "vk-" + P1 + "/index"), "m").getParentFile(), tempX1 = put(new File(ext, "temp/" + X1 + "/t.bin"), "t").getParentFile();
+        StorageScan.Listed card = new StorageScan.Listed(P0, "/sdcard/Switch2/p", "/sdcard/Switch2/p-work/android-pack");
+        List<StorageScan.Listed> one = new ArrayList<>(games);
+        one.add(card);
+        List<StorageScan.Item> le = StorageScan.scan(r, one, CUR, upKeep), ge = StorageScan.gameData(r, card, one);
+        check(!listed(le, packP1) && !listed(le, oldP1) && kind(le, layerP1) == StorageScan.Kind.LAYER && kind(le, packX1) == StorageScan.Kind.UNUSED_PACKS, "an edition's setup is in use: " + le);
+        check(listed(ge, packP1) && listed(ge, tempP1) && listed(ge, logP1) && listed(ge, mesaP1) && ge.size() == 4 && !listed(ge, tempX1), "the edition's data goes with its card: " + ge);
+        check(kind(StorageScan.scan(r, games, CUR, upKeep), packP1) == StorageScan.Kind.UNUSED_PACKS, "no card of the game: its edition's setup is unused");
+        List<StorageScan.Listed> own = new ArrayList<>(one), again = new ArrayList<>(one);
+        own.add(new StorageScan.Listed(P1, "/sdcard/Switch2/p1", packP1.getPath()));
+        again.add(new StorageScan.Listed(P0, "/sdcard/Switch2/p2", "/sdcard/Switch2/p2-work/android-pack"));
+        check(StorageScan.gameData(r, card, own).isEmpty(), "an edition with a card of its own keeps its data");
+        check(!listed(StorageScan.gameData(r, card, again), packP1), "a second card of the game still plays the edition's pack");
+        check(StorageScan.programOf(P1, P0) && !StorageScan.programOf(P0, P0) && !StorageScan.programOf(P1, P1) && !StorageScan.programOf(X1, P0) && !StorageScan.programOf("x", P0), "programOf");
+
         // Deletion: everything listed and A's data; an item pointing at a save is refused; every save and the link's target stay
         List<StorageScan.Item> all = new ArrayList<>(l);
         all.addAll(ga);

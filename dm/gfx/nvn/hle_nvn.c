@@ -2629,12 +2629,12 @@ NVN(nvnWindowInitialize, NVNboolean, NVNwindow *w, const NVNwindowBuilder *b) {
 }
 // The framework mirrors its simulation count into the window. Keep the requested
 // interval for readback, but don't wait or log each change caused by catch-up.
-static int g_steps_fast_stub;
-__attribute__((weak)) int dm_fps_steps_fast(void) { return g_steps_fast_stub; }
+static int g_steps_interval_stub;
+__attribute__((weak)) int dm_fps_steps_interval(void) { return g_steps_interval_stub; }
 static int window_interval(const win_t *o);
 NVN(nvnWindowGetPresentInterval, int, const NVNwindow *w) { return window_interval((const win_t *)w); }   // Link's Awakening reads it back every frame
 NVN(nvnWindowSetPresentInterval, void, NVNwindow *w, int v) {
-    if (((win_t *)w)->interval != v && !dm_fps_steps_fast()) { module_t *m = module_of(__builtin_return_address(0));
+    if (((win_t *)w)->interval != v && !dm_fps_steps_interval()) { module_t *m = module_of(__builtin_return_address(0));
         LOG("[nvn] the game sets present interval %d → %d (from %s+%#llx)", ((win_t *)w)->interval, v, m ? m->name : "?", m ? (unsigned long long)((uint64_t)__builtin_return_address(0) - (uint64_t)m->base) : 0ULL); }
     ((win_t *)w)->interval = v;
 }
@@ -2670,6 +2670,8 @@ extern uint32_t mtl_present_qos(void);
 static uint64_t g_frame;
 static _Atomic uint64_t g_acq_wait_ns, g_pq_wait_ns;   // Accumulated acquire pacing wait / wait for the present queue to return the texture, recorded per frame at present (there can be several acquires within one frame)
 static uint64_t g_fs_start, g_fs_wait;   // frame step (fstep_tick): when the first acquire wait after a present finished (the frame's start, 0 = none yet), and its pacing wait (under g_acq.mu)
+static _Atomic uint64_t g_hold_tk;   // the last present the game's next frame has not been held for yet (acq_pace_do; 0: none)
+__attribute__((weak)) uint64_t mtl_present_hold(uint64_t ticket, uint64_t deadline) { (void)ticket; (void)deadline; return 0; }
 static uint64_t g_fs_settle_at;   // g_fs_settle_seq at the frame's start: a resume between the acquire and the present belongs to the next frame's span, not this one's
 uint64_t dm_nvn_frame_count(void) { return g_frame; }
 extern uint64_t g_t0_ns;   // Host process start point (main.c; same base as the UIMSG timestamps)
@@ -2710,6 +2712,9 @@ static int acq_pace_do(void *w, uint64_t at, uint64_t timeout_ns, uint64_t deadl
             else if (!link_wait(o, lt) && at > now_ns()) { *waited = 1; if (!sleep_until_or(at, deadline)) return 0; }
         }
         else if (wait) { *waited = 1; if (!sleep_until_or(at, deadline)) return 0; }   // Android (no display link): the slot's time
+        // While the GPU is the limit: until it needs the next frame (vka_present.c), once a present. Not for a poll, which leaves it to the wait after it
+        uint64_t tk = timeout_ns ? atomic_exchange(&g_hold_tk, 0) : 0, held = tk ? mtl_present_hold(tk, deadline) : 0;
+        if (held) { *waited = 1; atomic_fetch_add(&g_acq_wait_ns, held); }
         pace_ns = now_ns() - p0;
     } else {   // DM_DETCLOCK_PACE=1 (used by the screenshot gate): while the guest clock advances per frame, each frame's wall clock is no shorter than one step -- frame count and in-game time are deterministic, and the background loading thread has at least one step of wall clock available per frame;
                // When the machine is fully loaded frames only get slower and the background only gets more wall clock, so the picture captured at "the Nth frame after the message" is independent of load
@@ -3205,7 +3210,7 @@ static void present_cfg(const win_t *o) {
     LOG("[nvn] present tick %d Hz, interval mode %s (%s; present interval set by the game %d; %s)", g_hz, g_display_mode ? "display (one frame per tick, a cut)" : "game (original semantics)",
         m ? "DM_PRESENT_INTERVAL" : "game profile present_interval", o->interval, scr > 0 ? "window, fixed 60 Hz" : "no window, fixed 60 Hz");
 }
-static int game_interval(const win_t *o) { return o->interval > 1 && !dm_fps_steps_fast() ? o->interval : 1; }
+static int game_interval(const win_t *o) { int forced = dm_fps_steps_interval(); return forced ? forced : o->interval > 1 ? o->interval : 1; }
 static int present_itv(const win_t *o) {
     int c = fps_present_cap(), k = atomic_load(&g_fs_k);
     return c ? (k && fstep_on() ? k : 60 / c) : g_display_mode ? 1 : game_interval(o);
@@ -3308,7 +3313,7 @@ __attribute__((weak)) int dm_fps_hold60(void);   // hle_fpslock.c (weak: the gfx
 static int fstep_hold(void) {
     static int h = -1, h60 = -1;
     int o = dm_fps_hold60 ? dm_fps_hold60() : 0;
-    if (o != h60) { if (h60 >= 0 || o) LOG("[nvn] frame step: hold 60 fps %s: frames %s", o ? "on" : "off", o ? "are shown as soon as they are ready, late time paid back one extra step a frame" : "may be held longer than the cap's vsyncs again"); h60 = o; }
+    if (o != h60) { if (h60 >= 0 || o) LOG("[nvn] frame step: hold 60 fps %s: frames %s", o ? "on" : "off", o ? "are shown as soon as they are ready, late time paid back within the engine step range" : "may be held longer than the cap's vsyncs again"); h60 = o; }
     if (o) return 0;
     if (h < 0) {
         const char *e = getenv("DM_FPS_HOLD"); h = e ? strcmp(e, "off") != 0 : DM_GAME_FPS_HOLD;
@@ -3482,7 +3487,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
         o->ticket[idx] = tk;
         o->pfence[idx] = pf;
         pthread_mutex_unlock(&g_acq.mu);
-        presented = 1; dm_vi_frame_ticket(g_frame + 1, tk);   // the layer's frame history (hle_vi.c): this frame's own ticket; dump_frame below counts the frame
+        presented = 1; atomic_store(&g_hold_tk, tk); dm_vi_frame_ticket(g_frame + 1, tk);   // the layer's frame history (hle_vi.c): this frame's own ticket; dump_frame below counts the frame
     }
     gfx_leave();
     atomic_fetch_add(&g_nvn_ns, now_ns() - t0);

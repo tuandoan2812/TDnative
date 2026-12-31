@@ -36,6 +36,18 @@ The Thor booted the exact Switch 2 Edition snapshot at about 60 fps on the syste
   streamed checkpoints. The Prepare process used about 2,500 mappings during
   that split and stayed alive through the transition.
 
+## Opening movies
+
+**Resolved in the test build.** With the 30 fps gameplay limit on the Thor,
+the 1080p60 AVC opening took 20.00 s per 10.00 s of steady playback on
+the system driver. With the [limiter change](../../../docs/reference/frame-rate.md#a-host-frame-limit-slows-movie-playback)
+and [RGBA conversion change](../../../docs/reference/movies.md#avc-conversion-falls-behind-at-1080p60-on-android),
+the same measurement across the first two movies was 10.02–10.05 s on the
+system driver and 10.04–10.07 s on Turnip v27.0.0 R3. Both delivered all
+2,352 frames of the first movie. Exclude each decoder's first sample when
+measuring steady playback. The game acquires the next movie's first pictures
+while the previous one is playing, so that sample includes the wait.
+
 ## Arm cannon in Fury Green
 
 **Resolved on Turnip R3 and the system driver.** Facing the door after loading Fury Green, the
@@ -72,6 +84,8 @@ The v131072 full scan on the AYN Thor matched the profile and found [146 shader 
 
 ## Found on this game
 
+- [AVC conversion falls behind at 1080p60 on Android](../../../docs/reference/movies.md#avc-conversion-falls-behind-at-1080p60-on-android).
+- [A host frame limit slows movie playback](../../../docs/reference/frame-rate.md#a-host-frame-limit-slows-movie-playback).
 - [Indexed fragment varyings flash multicoloured on older Qualcomm](../../../docs/reference/rendering.md#indexed-fragment-varyings-flash-multicoloured-on-older-qualcomm).
 - [Indexed vertex inputs leave a skinned mesh invisible](../../../docs/reference/rendering.md#indexed-vertex-inputs-leave-a-skinned-mesh-invisible).
 - [Sparse volume lighting reads unmapped tiles](../../../docs/reference/rendering.md#sparse-volume-lighting-reads-unmapped-tiles).

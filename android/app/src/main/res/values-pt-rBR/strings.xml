@@ -563,7 +563,7 @@
     <string name="home_no_pack_for_this_what">Este %1$s não está instalado</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nSe você tiver uma pasta de instalação feita exatamente para este %2$s (com pack.tsv), pode escolhê-la.</string>
     <string name="home_remove_entry_message">Adicionar jogo traz de volta.</string>
-    <string name="home_edition_needs_pack">%1$s precisa de sua própria instalação (código e shaders próprios), e o celular ainda não consegue criá-la. Para jogar a versão de Switch, desative a opção Switch 2 Edition na página do jogo. Para jogar a Edition, crie a instalação no computador com scripts/pack_android.py --program 1 e coloque-a em packs/%2$s no app.</string>
+    <string name="home_edition_needs_pack">%1$s precisa de sua própria instalação (código e shaders próprios). Instale agora com os mesmos arquivos do jogo ou desative a opção Switch 2 Edition na página do jogo para jogar a versão de Switch.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">Mostrar %1$d</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1052,7 +1052,9 @@
     <string name="game_auto">Automático</string>
     <string name="game_memory_the_game_s_and">Memória: do jogo e do celular</string>
     <string name="game_build_tag">Tag da build</string>
+    <string name="game_battery_degrees">bateria %1$s°C</string>
     <string name="game_battery_temperature_and_level">Temperatura e nível da bateria</string>
+    <string name="game_chip_temperature">Temperatura do chip (CPU e GPU)</string>
     <string name="game_cpu_clock_caps">Limites de clock da CPU</string>
     <string name="game_gpu_time_a_frame">Tempo de GPU por quadro</string>
     <string name="game_throttle_dot_green_yellow_red">Indicador térmico (verde / amarelo / vermelho)</string>

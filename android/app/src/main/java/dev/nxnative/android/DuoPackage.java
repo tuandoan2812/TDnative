@@ -135,6 +135,9 @@ final class DuoPackage {
 
     byte[] module() { return entries.get("dualscreen/modules/android-arm64-v8a/" + title + ".so"); }
 
+    /** A file's NSO ID as a setup and the running game know it (its first 16 bytes): a package that asks for more is refused when it is added, as it is at the start */
+    static String hostBuild(String build) { return build != null && build.length() > 32 ? build.substring(0, 32) : build; }
+
     // The host knows 16 bytes of the NSO ID. Never guess the missing half of a 32-byte requirement.
     String data(String build) throws IOException {
         if (build == null || !build.matches("(?i)[0-9a-f]{32}([0-9a-f]{32})?")) return null;

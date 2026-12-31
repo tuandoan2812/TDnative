@@ -562,7 +562,7 @@
     <string name="home_no_pack_for_this_what">Dieses %1$s ist nicht eingerichtet</string>
     <string name="home_pick_a_pack_folder_hint">%1$s\n\nWenn du einen Einrichtungsordner hast, der genau für dieses %2$s erstellt wurde (mit pack.tsv), kannst du ihn auswählen.</string>
     <string name="home_remove_entry_message">„Spiel hinzufügen“ holt es zurück.</string>
-    <string name="home_edition_needs_pack">%1$s braucht eine eigene Einrichtung (eigener Code und eigene Shader), und das Handy kann diese noch nicht erstellen. Um die Switch-Version zu spielen, schalte den Schalter „Switch 2 Edition“ auf der Seite des Spiels aus. Um die Edition zu spielen, erstelle ihre Einrichtung auf einem Computer mit scripts/pack_android.py --program 1 und lege sie in packs/%2$s der App.</string>
+    <string name="home_edition_needs_pack">%1$s braucht eine eigene Einrichtung (eigener Code und eigene Shader). Richte sie jetzt aus denselben Spieldateien ein, oder schalte den Schalter „Switch 2 Edition“ auf der Seite des Spiels aus, um die Switch-Version zu spielen.</string>
     <string name="game_title_for">%1$s · %2$s</string>
     <string name="game_show_n">%1$d anzeigen</string>
     <plurals name="game_show_advanced_n_settings">
@@ -1046,7 +1046,9 @@
     <string name="game_auto">Auto</string>
     <string name="game_memory_the_game_s_and">Speicher: der des Spiels und der des Handys</string>
     <string name="game_build_tag">Build-Tag</string>
+    <string name="game_battery_degrees">Akku %1$s°C</string>
     <string name="game_battery_temperature_and_level">Akkutemperatur und -stand</string>
+    <string name="game_chip_temperature">Chiptemperatur (CPU und GPU)</string>
     <string name="game_cpu_clock_caps">CPU-Takt-Limits</string>
     <string name="game_gpu_time_a_frame">GPU-Zeit pro Bild</string>
     <string name="game_throttle_dot_green_yellow_red">Drosselungspunkt (grün / gelb / rot)</string>

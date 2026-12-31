@@ -846,6 +846,13 @@ fgtime: $(B)/t_android_fgtime
 run: fgtime
 $(B)/t_android_fgtime: t_android_fgtime.c $(VKA)/vka_fgtime.h | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I.. -o $@ t_android_fgtime.c -lm
+# The hold between two frames while the GPU is the limit, in a timing model (vka_hold.h; vka_present.c mtl_present_hold). make hold, in `run`
+.PHONY: hold
+hold: $(B)/t_android_hold
+	$(B)/t_android_hold
+run: hold
+$(B)/t_android_hold: t_android_hold.c $(VKA)/vka_hold.h | $(B)
+	$(CLANG) -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I.. -o $@ t_android_hold.c -lm
 # The deferred acquire wait's state machine (nvn_acq.h; hle_nvn.c nvnWindowAcquireTexture / nvnSyncWait), with fake pacing and two threads
 $(B)/t_android_acqwait: t_android_acqwait.c ../../gfx/nvn/nvn_acq.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_acqwait.c -lpthread
