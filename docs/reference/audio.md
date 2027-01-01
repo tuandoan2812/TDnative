@@ -470,6 +470,14 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** Buffer one mixer period plus the usual margin for short bursts on normal latency streams. Keep renderer output direct by default.
 - **Found on:** Dragon Ball Sparking! ZERO upstream. Reproduced with 384-frame callbacks in `t_audio_feed`.
 
+### A low-latency stream that stops calling back (Android)
+
+- **Symptom:** the sound stops for a second or more, again and again, with `the device has not called back for … ms while playing` in the log.
+- **Cause:** the watchdog reopened the output with the same low-latency request each time. Why some devices stop calling such a stream back is not known.
+- **Fix:** on a stall or a timeout error the watchdog reopens that output at once in the ordinary performance mode (`aa_change_mode`, `retrying this output with the Android mixer`). A disconnect keeps the low-latency request, and a route change makes a new output that asks for it again. When the watchdog itself ran late by the stall time (`wd_late`), the whole process stood still: it counts afresh instead of taking that for a stall.
+- **Open:** not reproduced on a device that loses its callbacks. The audio renderer's own output has no feeder ring by default, so a game with a shallow queue could underrun there in the ordinary mode.
+- **Found on:** no game yet. `t_audio_feed` covers the choice of mode and the late watchdog.
+
 ### Game volume follows the other screen on AYN Thor
 
 - **Symptom:** The volume buttons move the main slider but the game stays audible at zero. More presses at the end of the range can change the sound.

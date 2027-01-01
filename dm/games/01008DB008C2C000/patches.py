@@ -18,3 +18,8 @@ BINDING = [
     {'what': 'dress-up slots: an empty slot skips the call that reads its handle', 'now': 'build', 'goal': 'game', 'purpose': 'race',
      'why': "the game's own dress-up function: its four call sites can be found by the function's fingerprint in another build"},
 ]
+
+from engine_patches import sword_shield_path_lifetime, sword_shield_path_binding
+
+MATCH_STUBS = {'main': [dict(sword_shield_path_lifetime, build_id="a16802625e7826bf83b6f9708e475b91")]}
+BINDING.append(dict(sword_shield_path_binding, now='build'))

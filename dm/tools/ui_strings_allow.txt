@@ -318,7 +318,6 @@ ondevice/java/dev/nxnative/android/Ondevice.java	\n\nDump:
 main/java/dev/nxnative/android/PackUi.java	# the game and the profile inputs this library was built from (dm/gfx/tools/dmsh_chain.py inputs)\ngame\t
 ondevice/java/dev/nxnative/android/Ondevice.java	 moved in, no check
 ondevice/java/dev/nxnative/android/Ondevice.java	; the sampled check decides)
-main/java/dev/nxnative/android/SelftestActivity.java	DM_VK_DRIVER=
 
 # Fixed diagnostic text written to the run log.
 main/java/dev/nxnative/android/GameActivity.java	Extra environment

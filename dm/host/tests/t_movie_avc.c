@@ -331,6 +331,13 @@ static void cpu_video_port(void) {
 }
 
 int main(void) {
+    static mdec_t audio;
+    audio.type = MD_TYPE_AAC;
+    pthread_mutex_init(&audio.mu, NULL); pthread_mutex_init(&audio.dmu, NULL);
+    audio.aac_refused = 1;
+    md_reset(&audio, 0);
+    assert(!audio.aac_refused);
+    pthread_mutex_destroy(&audio.dmu); pthread_mutex_destroy(&audio.mu);
     cpu_video_port();
     loop_order(1); loop_order(0);
     puts("AVC loops: all 36 pictures ordered through packet parsing and callback refcons, with 3- and 4-byte start codes");

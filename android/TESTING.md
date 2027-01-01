@@ -178,7 +178,7 @@ The `chmod` is needed: a file `adb shell` writes there belongs to the shell user
 
 ### File reads during a loading stall
 
-Set `DM_FSLOG` to a writable trace file in the test app's folder. After copying the TSV to the game's work folder, run `python3 scripts/fs_read_stats.py "$trace" --start 55 --end 75` with the trace path and time window in seconds. The start is inclusive and the end exclusive. The optional hash column is accepted.
+Set `DM_FSLOG` to a writable trace file in the test app's folder. After copying the TSV to the game's work folder, run `python3 scripts/fs_read_stats.py "$trace" --start 55 --end 75` with the trace path and time window in seconds. The start is inclusive and the end exclusive. The optional hash column is accepted. To check that the files a game read last are whole in its `.nup`, run `python3 scripts/check_nup_reads.py game.nup "$trace" update/<version>` (or `base`): it compares up to 32 files and 256 MiB (`--files`, `--mib`) with their hashes in the archive and exits non-zero when one is missing, unreadable, damaged or over the limit. `--mount` names the RomFS mount when the game does not call it `rom`.
 
 The report counts overlapping byte ranges per guest path within the window. A sequential read starts where the previous logged read of that path ended. Multiple threads may finish out of order. Unknown paths are counted separately. Repeated ranges can come from the OS cache, so use the frame log's read times and faults to evaluate storage cost. Tracing itself adds overhead.
 

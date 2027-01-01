@@ -3,6 +3,7 @@
 // by validation. DM_VK_SPV_DIR=<folder of .spv vertex modules> also rewrites each of those (every vec4 input as uint) and validates it. DM_VK_GS_SPV=<a geometry module
 // that writes memory> puts its writes under a per-primitive claim (vka_spv_gs_claim, after the one-invocation subgroup rewrite) and validates it. A small culling
 // geometry shader gets a degenerate primitive where a run emits nothing (vka_spv_gs_fill), a vertex shader's constant uniform rows are loaded in it (vka_spv_cbuf_load)
+#include "../../gfx/vk_android/vka_wordindex.h"
 #include "../../gfx/vk_android/vka_spvpatch.h"
 #include "../../gfx/vk_android/vka_selftest_spv.h"
 #include "../../gfx/vk_android/vka_depthcopy_spv.h"
@@ -613,6 +614,29 @@ static const uint32_t SPV_QUAD_FRAG[] = {
     0x00000010, 0x0000000e, 0x00060159, 0x00000007, 0x00000015, 0x0000000c, 0x00000011, 0x00000014, 0x00050083, 0x00000007, 0x00000016, 0x00000013, 0x00000015,
     0x0003003e, 0x00000004, 0x00000016, 0x000100fd, 0x00010038};
 int main(void) {
+    {
+        uint32_t words[] = {
+            0x07230203, 0x10000, 0, 20, 0,
+            4u << 16 | 21, 1, 32, 0,
+            4u << 16 | 43, 1, 2, 1,
+            4u << 16 | 43, 1, 3, 2,
+            4u << 16 | 43, 1, 4, 4,
+            4u << 16 | 43, 1, 5, 0x7fffffffu,
+            2u << 16 | 248, 6,
+            5u << 16 | 199, 1, 7, 4, 5,
+            5u << 16 | 194, 1, 8, 7, 3,
+            5u << 16 | 128, 1, 9, 7, 4,
+            5u << 16 | 194, 1, 10, 9, 3
+        };
+        size_t nwords = sizeof words / sizeof *words;
+        CHECK(!vka_word_indices(words, nwords - 1), "truncated index");
+        words[24] = UINT32_MAX;
+        CHECK(!vka_word_indices(words, nwords), "possible byte overflow");
+        words[24] = 0x7fffffffu;
+        CHECK(vka_word_indices(words, nwords) == 1 && words[nwords - 2] == 8 &&
+              words[nwords - 1] == 2, "second word reuses the first index");
+        CHECK(!vka_word_indices(words, nwords), "stable after rewrite");
+    }
     {   // Dynamic c[slot] texture handles, both combined and with a separate sampler in c2.
         uint32_t w[] = {
             0x07230203, 0x10300, 0, 40, 0,

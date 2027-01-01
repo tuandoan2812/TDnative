@@ -45,6 +45,11 @@ class Inventory(unittest.TestCase):
         for no in ('Not a string in code', 'some_key', 'a log line that stays', 'env_name', 'TAG'):
             self.assertNotIn(no, got)
 
+    def test_environment_prefixes_in_arrays_are_not_labels(self):
+        src = 'String[] keys = {"TU_DEBUG=", "FD_MESA_DEBUG=", "DM_VK_DRIVER=" + path, "Mode=", "Debug mode"};'
+        self.assertEqual(self.scan(src), ['Debug mode', 'Mode='])
+        self.assertEqual(self.scan('Ui.small(c, "TU_DEBUG=");'), ['TU_DEBUG='])
+
     def test_the_tree_is_scanned(self):
         inv = U.inventory()
         self.assertTrue(any(f.endswith('MainActivity.java') for f in inv))

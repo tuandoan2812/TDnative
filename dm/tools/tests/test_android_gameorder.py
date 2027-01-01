@@ -62,7 +62,7 @@ class GameOrderSource(unittest.TestCase):
 
     def test_pad_button_opens_it(self):
         key = self.main[self.main.index('public boolean dispatchKeyEvent'):]
-        key = key[:key.index('return super.dispatchKeyEvent')]
+        key = key[:key.index('\n    }')]   # the update overlay has its own early dispatch
         self.assertIn('KEYCODE_BUTTON_Y', key)
         self.assertIn('performLongClick', key)
 

@@ -106,7 +106,7 @@ typedef struct {
     uint8_t *bgra; size_t bgra_cap;              // native-texture mode: the picture with red and blue swapped, for a BGRA8 / BGRX8 client texture (md_out_tex)
     uint8_t *lb; size_t lb_cap;                  // the picture letterboxed for a native-aspect variant (md_letterbox)
     // Vorbis: the identification and setup headers from Configure's MediaData ("csd-0", "csd-1", as with Android's MediaCodec), the decoder (opened at the first packet), channels / rate, Ogg page sequence
-    uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb;
+    uint8_t *vhdr[2]; int vhdr_n[2]; stb_vorbis *vb; int ch, rate; uint32_t ogg_seq; int64_t ogg_gran; int red_vb, aac_refused;
     int16_t *hold; size_t hold_n, hold_cap; int vb_prev;   // decoded samples (interleaved values) not handed out yet, and the last packet's blocksize, 0 at a stream's start (md_vorbis)
     // AAC (Monster Hunter Rise's movies): AudioToolbox's converter, opened at the first packet from the AudioSpecificConfig (Configure's csd-0, kept in vhdr[0]); the packet being fed
 #if PLAT_APPLE
@@ -642,7 +642,7 @@ static void md_aac_flush(mdec_t *d) {
 #else
 // one packet → at most one AAC frame of PCM16 in the slot (the size GetOutputBufferSize promised); samples the decoder gave beyond it wait in maac for the next packet
 static int md_aac(mdec_t *d, const uint8_t *p, int n, int slot) {
-    if (!d->aac) { if (d->red_vb) return 0; if (!(d->aac = maac_new(&d->rate, &d->ch, d->vhdr[0], d->vhdr_n[0]))) { d->red_vb++; return 0; } }
+    if (!d->aac) { if (d->aac_refused) return 0; if (!(d->aac = maac_new(&d->rate, &d->ch, d->vhdr[0], d->vhdr_n[0]))) { d->aac_refused = 1; return 0; } }
     if (n <= 0) return 0;
     if (d->out[slot].cap < MD_PCM_CAP) { free(d->out[slot].frm); d->out[slot].frm = malloc(MD_PCM_CAP); d->out[slot].cap = MD_PCM_CAP; }
     int max = md_aac_samples(d) * d->ch; if (max * 2 > MD_PCM_CAP) max = MD_PCM_CAP / 2;
@@ -910,6 +910,8 @@ HLE_FORCE("_ZN5movie7Decoder5StartEv", "movie decoder start: all inputs empty, n
 // clear the queues and slots; with close, the libvpx decoder is closed too (rebuilt at the next packet)
 static void md_reset(mdec_t *d, int close) {
     dm_host_lock(&d->dmu);   // wait for the packet being decoded
+    // A failed MediaCodec open applies to the packets of one stream.
+    d->aac_refused = 0;
     if (close) md_job(d, MDJ_CLOSE);
     else {
         // Flush is a source discontinuity, not just an empty output queue.

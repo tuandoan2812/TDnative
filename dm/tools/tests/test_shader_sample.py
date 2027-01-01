@@ -477,7 +477,12 @@ class Wiring(unittest.TestCase):
 
     def test_wired(self):
         host = self.text('dm/gfx/vk_android/vka_shader.c')
-        self.assertIn('sampled-keep.json', host); self.assertIn('g_kept && (LY || layer_root())', host)
+        self.assertIn('sampled-keep.json', host)
+        self.assertIn('layer_map(layer_root())', host)
+        self.assertIn('vka_shlib_select(&g_lib, &g_mod_lib, layer, g_kept, layer || layer_root()', host)
+        for entry in ('vka_shader_prewarm', 'vka_prog_shaders'):
+            body = host.split('int ' + entry + '(', 1)[1].split('\n}', 1)[0]
+            self.assertIn('shader_sources(', body)
         svc = self.text('android/app/src/ondevice/java/dev/nxnative/android/LayerService.java')
         self.assertIn('runWithDecoder(this, game, pack, "dm/gfx/tools/shader_sample.py"', svc)
         self.assertIn('"--kept"', svc); self.assertIn('"--verify"', svc)

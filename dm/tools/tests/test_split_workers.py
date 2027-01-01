@@ -110,7 +110,7 @@ class Workers(unittest.TestCase):
         with ss.Interpreters(2, None, {}, {}) as ex:
             ex.start()
             def whole(*args, **kwargs):
-                return ex.large.empty()
+                return ss.LARGE_LOCK.held > 0
             with mock.patch.object(ss, 'LARGE_FILE', 1), mock.patch.object(ss, 'scan_whole', whole):
                 self.assertEqual(ss.rescue([self.jobs[1]], [None]), [True])
             self.assertFalse(ex.large.empty())
@@ -171,9 +171,57 @@ class Workers(unittest.TestCase):
             self.compare(got)
         ours.shutdown(socket.SHUT_RDWR); t.join(10)
 
+    def test_large_reads_and_exclusive_rescue_share_capacity(self):
+        with mock.patch.object(ss, 'available_mib', return_value=8192):
+            budget = ss.scan_budget(4)
+        assert interpreters is not None
+        q = interpreters.create_queue()
+        q.put((budget, budget))
+        a, b, parent = [ss.ScanBudget(q) for _ in range(3)]
+        a.acquire(256 << 20)
+        b.acquire(300 << 20)
+        self.assertEqual(a.held + b.held, budget)
+        with mock.patch.object(ss, 'STOPPED', side_effect=[False, True]):
+            with self.assertRaises(KeyboardInterrupt): parent.acquire()
+        b.release()
+        a.release()
+        parent.acquire(6 << 30)
+        self.assertEqual(parent.held, budget)
+        parent.release()
+        self.assertEqual(q.get(), (budget, budget))
+        # The budget is from the pool's start. Memory that ran short since then keeps a second reader out, never the only one
+        q.put((budget, budget))
+        a.acquire(256 << 20)
+        for free in (1, 1024, 1024 + (budget >> 21) - 1):
+            with mock.patch.object(ss, 'available_mib', return_value=free), mock.patch.object(ss, 'STOPPED', side_effect=[False, True]):
+                with self.assertRaises(KeyboardInterrupt): b.acquire(300 << 20)
+            self.assertEqual((b.held, q.get()), (0, (budget - a.held, budget))); q.put((budget - a.held, budget))
+        with mock.patch.object(ss, 'available_mib', return_value=1024 + (budget >> 21)): b.acquire(300 << 20)
+        self.assertEqual(a.held + b.held, budget)
+        b.release()
+        a.release()
+        with mock.patch.object(ss, 'available_mib', return_value=1): a.acquire(6 << 30)
+        self.assertEqual(a.held, budget)
+        a.release()
+        for free in (None, 1024, 3072):
+            with mock.patch.object(ss, 'available_mib', return_value=free):
+                self.assertEqual(ss.scan_budget(4), 1)
+
     def test_memory_sets_the_number(self):
         for free_mb, want in ((900, 1), (2100, 2), (3100, 4), (8000, 4)):
             with mock.patch.object(ss, 'open', lambda *a: io.StringIO(f'MemTotal: 1 kB\nMemAvailable:  {free_mb << 10} kB\n')): self.assertEqual(ss.split_workers(4), want)
+
+
+class Yaz0Groups(unittest.TestCase):
+    def test_literal_groups_and_short_tail(self):
+        import yaz0
+        with mock.patch.dict(os.environ, DM_YAZ0_NATIVE='0'):
+            for n in range(1, 26):
+                raw = bytes(range(n))
+                data = b'Yaz0' + n.to_bytes(4, 'big') + bytes(8)
+                data += b''.join(b'\xff' + raw[i:i+8] for i in range(0, n, 8))
+                self.assertEqual(yaz0.decompress(data), raw)
+                with self.assertRaises(ValueError): yaz0.decompress(data[:-1])
 
 
 class Lz4(unittest.TestCase):

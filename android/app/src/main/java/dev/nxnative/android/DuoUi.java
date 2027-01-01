@@ -67,7 +67,7 @@ final class DuoUi {
 
     private static void dialog(MainActivity a, Game g, Runnable again, String version, boolean compatible) {
         File f = file(a, g.titleId), off = new File(f + ".off");
-        AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(R.string.duo_title);
+        AlertDialog.Builder b = new PadFocus.Builder(a).setTitle(R.string.duo_title);
         String message = Tx.s(R.string.duo_note, g.name);
         if (version != null) {
             message = Tx.s(R.string.duo_installed) + " · " + version + "\n\n" + message;
@@ -78,12 +78,13 @@ final class DuoUi {
                 } catch (IOException e) { toast(a, R.string.duo_error); }
                 again.run();
             });
-            b.setNegativeButton(R.string.common_remove, (d, i) -> {
+            b.setPositiveButton(R.string.common_remove, (d, i) -> {
                 if (f.delete()) off.delete(); else toast(a, R.string.duo_error);
                 again.run();
             });
         }
-        b.setMessage(message).setPositiveButton(R.string.duo_install, (d, i) -> {
+        // PadFocus starts on the negative button. A second press opens the picker and cannot remove a companion.
+        b.setMessage(message).setNegativeButton(R.string.duo_install, (d, i) -> {
             a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK);
         }).show();
@@ -104,7 +105,7 @@ final class DuoUi {
                 // Confirm the exact bytes that will be installed. Never reopen the provider URI.
                 a.runOnUiThread(() -> {
                     if (a.isFinishing() || a.isDestroyed()) return;
-                    new AlertDialog.Builder(a).setTitle(R.string.duo_title)
+                    new PadFocus.Builder(a).setTitle(R.string.duo_title)
                             .setMessage(Tx.s(R.string.duo_native, g.name, p.version))
                             .setNegativeButton(R.string.common_cancel, null)
                             .setPositiveButton(R.string.duo_install, (d, i) ->

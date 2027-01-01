@@ -1086,6 +1086,7 @@ int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
 typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; int addr_noted; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (mtl_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
 static pool_ent *g_pool; static int g_npool, g_poolcap;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;   // g_lzcv: a placement by mtl_pool_need ended
+static vkp_pending pending_pools;
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
 static _Atomic uint64_t g_lzgen = 1;   // bumped when a pool not placed yet comes (mtl_pool_add): mtl_pool_need's per-thread record of ranges with nothing left to place holds while it stands
 static int lazy_on(void) { static int v = -1; if (v < 0) { v = VKA_ENV("DM_VK_PLACE_LAZY", 1) != 0; if (!v) VLOG("DM_VK_PLACE_LAZY=0: every memory pool is placed when it is made"); } return v; }
@@ -1152,7 +1153,7 @@ void mtl_pool_add(const void *mem, uint64_t size) {
     pthread_mutex_lock(&g_pmu);
     pool_inflight--;
     g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL};
-    if (lazy) { atomic_fetch_add(&g_nlazy, 1); g_lazy_bytes += size; atomic_fetch_add(&g_lzgen, 1); }
+    if (lazy) { vkp_track_pool(&pending_pools, g_pool[g_npool - 1].gmap, (uintptr_t)mem, size, part_gran(), 1); atomic_fetch_add(&g_nlazy, 1); g_lazy_bytes += size; atomic_fetch_add(&g_lzgen, 1); }
     static int nlog; int first = nlog++ < 8;
     pthread_mutex_unlock(&g_pmu);
     if (lazy) {
@@ -1184,8 +1185,7 @@ static int parts_placed(const pool_ent *p, uintptr_t a, uintptr_t e) {
 }
 static void parts_mark(pool_ent *p, uintptr_t lo, uintptr_t hi) {   // caller holds g_pmu
     if (!p->gmap || hi <= lo) return;
-    uint64_t g = part_gran();
-    for (uint64_t k = (lo - p->mem) / g; k <= (hi - 1 - p->mem) / g; k++) p->gmap[k >> 6] |= 1ull << (k & 63);
+    vkp_mark(&pending_pools, p->gmap, p->mem, p->size, part_gran(), lo, hi);
 }
 // Joining parts. A range the GPU is given across a part placed earlier and one placed now lies in two segments (two VkDeviceMemory, two VkBuffers, device addresses
 // that do not follow on), and lookups that need it in one piece fail: an index buffer or indirect arguments skip the draw, a storage buffer is cut at the first
@@ -1271,7 +1271,10 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
     if (!atomic_load_explicit(&g_nlazy, memory_order_relaxed)) return;
     uintptr_t a = (uintptr_t)addr, e = a + (len ? len : 1);
     if (e < a) e = UINTPTR_MAX;
-    if (vka_addr(a, e - a, NULL, NULL, NULL)) return;   // placed already (the common case: one lookup, cached per thread)
+    // Placed already (the common case: one lookup, cached per thread). The
+    // segment can belong to a different pool: let cover retain it for every
+    // overlapping pool not placed there yet, before its owner retires.
+    if (!vkp_possible(&pending_pools, a, e - a) && vka_addr(a, e - a, NULL, NULL, NULL)) return;
     negent *ng = &t_neg[(uint64_t)(a >> 12) * 0x9E3779B97F4A7C15ull >> 54];
     uint64_t gen = atomic_load_explicit(&g_lzgen, memory_order_acquire);
     if (vkp_neg_hit(ng->gen, ng->a, ng->e, ng->join, gen, a, e, join)) return;   // a record left by mtl_pool_place does not answer a joining ask
@@ -1319,7 +1322,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         uint32_t nparts = 0, nspan = 0;
         for (int i = 0; i < g_npool; i++) if (g_pool[i].id == pe.id) {
             pool_ent *p = &g_pool[i]; p->segs = l;
-            if (whole && (placed || !pe.part)) { g_lazy_bytes -= pe.size - (pe.pbytes < pe.size ? pe.pbytes : pe.size); p->lazy = 0; atomic_fetch_sub(&g_nlazy, 1); }
+            if (whole && (placed || !pe.part)) { g_lazy_bytes -= pe.size - (pe.pbytes < pe.size ? pe.pbytes : pe.size); p->lazy = 0; vkp_track_pool(&pending_pools, p->gmap, p->mem, p->size, part_gran(), 0); atomic_fetch_sub(&g_nlazy, 1); }
             else {   // a part, or a whole placement of a pool placed by parts that failed: it stays not wholly placed, what was placed counted
                 uint64_t m = mine < pe.size - p->pbytes ? mine : pe.size - p->pbytes; p->pbytes += m; g_lazy_bytes -= m; p->lazy = 1;
                 if (placed && !whole) parts_mark(p, plo, phi);
@@ -1408,7 +1411,7 @@ void mtl_pool_del(const void *mem) {
     for (int i = 0; i < g_npool; i++) if (g_pool[i].mem == (uintptr_t)mem) {
         if (g_pool[i].lazy == 2) { pthread_cond_wait(&g_lzcv, &g_pmu); i = -1; continue; }   // being placed (mtl_pool_need): its segments are given back below once it is
         e = g_pool[i]; g_pool[i] = g_pool[--g_npool];
-        if (e.lazy == 1) { atomic_fetch_sub(&g_nlazy, 1); g_lazy_bytes -= e.size - (e.pbytes < e.size ? e.pbytes : e.size); }   // (a pool placed by parts: its parts are in segs)
+        if (e.lazy == 1) { vkp_track_pool(&pending_pools, e.gmap, e.mem, e.size, part_gran(), 0); atomic_fetch_sub(&g_nlazy, 1); g_lazy_bytes -= e.size - (e.pbytes < e.size ? e.pbytes : e.size); }   // (a pool placed by parts: its parts are in segs)
         break;
     }
     pthread_mutex_unlock(&g_pmu);
@@ -1985,6 +1988,10 @@ static int fb_kinds(void) {   // bit 1 shader, bit 2 texture; 0 off
     const char *e = getenv("DM_MEM_FILEBACK"), *k = getenv("DM_MEM_FILEBACK_KINDS");
     int on = e && *e ? atoi(e) > 0 : DM_GAME_MEM_FILEBACK; v = 0;   // (default on: the shader kind; game.tsv mem_fileback off turns the default off)
     if (!on && !(e && *e)) VLOG("file-backed pools off (game profile mem_fileback off; DM_MEM_FILEBACK=1 turns them on)");
+    if (on && !vkfb_supported(sysconf(_SC_PAGESIZE))) {
+        VLOG("file-backed pools require 4 KiB host pages, retaining anonymous storage");
+        return v;
+    }
     if (on) { const char *ks = k && *k ? k : "shader"; v = (strstr(ks, "shader") ? 1 : 0) | (strstr(ks, "texture") ? 2 : 0);
               if ((v & 1) && !nvn_shader_pools_deferred()) { v &= ~1; VLOG("file-backed pools: shader kind off: DM_VK_PLACE_SHADER_POOLS=1 places shader-code pools for their address"); }
               if (v) VLOG("file-backed pools (DM_MEM_FILEBACK): %s%s%s (DM_MEM_FILEBACK_KINDS=%s), an unlinked file for each pool in %s", v & 1 ? "shader-code pools" : "", v == 3 ? " and " : "",

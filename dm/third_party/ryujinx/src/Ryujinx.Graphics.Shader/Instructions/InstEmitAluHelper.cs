@@ -96,6 +96,29 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static bool IsNormalNonZeroConstF32(Operand v) =>
             TryGetConstF32Bits(v, out int bits) && (bits & 0x7f800000) != 0 && (bits & 0x7fffffff) <= 0x7f800000;
 
+        // nxnative: recognize exactly the select emitted by FlushDenormal.
+        public static bool TryUnwrapFlushDenormal(Operand operand, out Operand inner)
+        {
+            if (operand.AsgOp is Operation sel &&
+                sel.Inst == Instruction.ConditionalSelect &&
+                sel.GetSource(1).Type == OperandType.Constant &&
+                sel.GetSource(1).Value == 0 &&
+                sel.GetSource(0).AsgOp is Operation lt &&
+                lt.Inst == (Instruction.FP32 | Instruction.CompareLess) &&
+                lt.GetSource(1).Type == OperandType.Constant &&
+                lt.GetSource(1).Value == 0x00800000 &&
+                lt.GetSource(0).AsgOp is Operation abs &&
+                abs.Inst == (Instruction.FP32 | Instruction.Absolute) &&
+                IsSameFloatOperand(abs.GetSource(0), sel.GetSource(2)))
+            {
+                inner = sel.GetSource(2);
+                return true;
+            }
+
+            inner = null;
+            return false;
+        }
+
         // Android only folds direct operands. Distinct temporaries may have different modifiers.
         private static bool IsSameFloatOperand(Operand a, Operand b)
         {

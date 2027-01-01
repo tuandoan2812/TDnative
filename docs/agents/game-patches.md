@@ -83,11 +83,13 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `game` | UE3's GMalloc setup skipped, the host allocator in (hle_uemalloc.c) | address space | gap | judgement | 1 | [Batman: Arkham Knight](../../dm/games/0100ACD0163D0000/README.md) | UE3 inlines the allocator's constructor into the GMalloc setup and has its own vtable layout (25 slots, 32-bit sizes), so the Unreal 4/5 discovery does not apply |
 | `build` → `game` | unused 272-byte slot pool: 4,194,304 → 65,536 slots | address space | gap | judgement | 1 | [Mario + Rabbids® Sparks of Hope](../../dm/games/0100317013770000/README.md) | Sparks of Hope's own init (Kingdom Battle has none) |
 | `build` → `game` | Z-A's local Mystery Gift login completion | runtime | gap | checked: original words and completion branch in Z-A 2.0.2; gameplay verification open | 1 | [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) | the game's own request runs a publisher login before BCAT and the state and success branch are fixed for this build |
+| `build` → `engine` | Pokémon Sword and Shield interned path lifetime | race | blocked: only Sword 1.3.2 verified so far; Shield, Sword 1.0.0 and other Game Freak titles remain unchecked | checked: Sword 1.3.2 on Mac, including the path vtables, shared reference count, final release and both removal paths | 2 | [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md); [Pokémon Sword](../../dm/games/0100ABF008968000/README.md) | The file loader can acquire a path whose last owner has already started destruction. Treat an expired entry as a miss and preserve any replacement. |
 | `build` → `game` | Game Freak's frame time of present interval 2 at a fixed address (Pokémon Sword and Shield) | frame rate | blocked: one version of each game on hand | checked: Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both | 2 | [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md); [Pokémon Sword](../../dm/games/0100ABF008968000/README.md) | the game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build |
 | `build` → `host` | resource heap size +16 KB (ExpHeap create size, main+0x130514) | memory | blocked: the native NVN2 sizes of a recorded indexed draw are not established (nxnative #1580) | judgement | 1 | [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md) | the shortfall comes from the host's NVN2 command-memory accounting (nxnative #1580); a correct host representation would make the cut unnecessary for every build |
 | `build` → `host` | Run the original Unreal allocator on Android | runtime | blocked: the writer of the invalid graphics-state pointer is unknown | checked: v262144 ran at Iwatodai Station on Qualcomm and Turnip with an offline shader library | 1 | [Persona 3 Reload (Nintendo Switch 2)](../../dm/games/040091C0232EE000/README.md) | the Android profile can reserve the native allocator pools |
 | `build` → `engine` | Criterion's 60 fps mode, frame ticks and game step at fixed addresses | frame rate | blocked: one game on that engine here | judgement | 1 | [Need For Speed™ Hot Pursuit Remastered](../../dm/games/010029B0118E8000/README.md) | the studio's engine, which its other games ship |
 | `build` → `engine` | DRAGON BALL FighterZ window, camera and UI picture-shape callback in main 1.33 | rendering | blocked: one build on hand; the sink and CalculateProjectionMatrixGivenView are plain Unreal Engine 4 code a function fingerprint could find in other Unreal Engine 4 games | judgement | 1 | [DRAGON BALL FighterZ](../../dm/games/0100A250097F0000/README.md) | the callback writes the width r.SetRes's sink just parsed and the view info's aspect fields at fixed offsets, and its two gates sit at fixed addresses of this build; the UI part keys on Slate's vertex shaders, not on the build |
+| `build` → `engine` | KIDS read-ahead heap reserve | memory | blocked: other KTGL builds need their allocator vtables and direct-read fallback verified | checked: Age of Calamity 1.4.1 on nxnative and synthetic allocator tests | 1 | [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md) | leave room for texture staging on the heap shared with asynchronous file reads |
 | `build` → `engine` | Next Level Games' frame limiter target at a fixed address | frame rate | blocked: one game on that engine here | judgement | 1 | [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md) | the studio's engine, which its other games ship |
 | `build` → `engine` | RE Engine's frame limit at a fixed pointer | frame rate | blocked: one RE Engine game here | judgement | 1 | [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) | engine code other RE Engine games ship |
 | `build` → `engine` | ThreadedStreamBuffer load-acquires | race | blocked: no game files of those games on the drive to compare | judgement | 1 | [Pokémon Mystery Dungeon: Rescue Team DX](../../dm/games/01003D200BAA2000/README.md) | the race is in Unity 2018's ThreadedStreamBuffer, engine code other Unity games of that era ship (Cuphead, AI: THE SOMNIUM FILES, Raging Loop, FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition): a function-matched rule per Unity version would cover them; here 131 sites of main 1.0.0 are listed |
@@ -168,7 +170,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Fire Emblem Fortune's Weave](#fire-emblem-fortunes-weave) | 0 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [Fire Emblem: Three Houses](#fire-emblem-three-houses) | 7 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Hades II](#hades-ii) | 0 | 0 | 1 | 0 | 0 | `game` |
-| [Hyrule Warriors: Age of Calamity](#hyrule-warriors-age-of-calamity) | 0 | 0 | 10 | 0 | 0 | `game`, `build` → `game` |
+| [Hyrule Warriors: Age of Calamity](#hyrule-warriors-age-of-calamity) | 0 | 0 | 11 | 0 | 0 | `game`, `build` → `game`, `build` → `engine` |
 | [Hyrule Warriors: Definitive Edition](#hyrule-warriors-definitive-edition) | 0 | 0 | 8 | 0 | 0 | `build` |
 | [Kirby and the Forgotten Land - Nintendo Switch 2 Edition](#kirby-and-the-forgotten-land---nintendo-switch-2-edition) | 5 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Kirby's Dream Buffet](#kirbys-dream-buffet) | 0 | 0 | 1 | 0 | 0 | `game` |
@@ -192,9 +194,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Pokémon Legends: Arceus](#pokémon-legends-arceus) | 0 | 0 | 0 | 1 | 0 | `game` |
 | [Pokémon Legends: Z-A](#pokémon-legends-z-a) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
 | [Pokémon Mystery Dungeon: Rescue Team DX](#pokémon-mystery-dungeon-rescue-team-dx) | 131 | 0 | 0 | 0 | 0 | `build` → `engine` |
-| [Pokémon Shield](#pokémon-shield) | 4 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
+| [Pokémon Shield](#pokémon-shield) | 4 | 0 | 3 | 0 | 1 | `build` → `game` ×2, `build` → `engine` |
 | [Pokémon Shining Pearl](#pokémon-shining-pearl) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
-| [Pokémon Sword](#pokémon-sword) | 0 | 0 | 0 | 0 | 1 | `build` → `game` |
+| [Pokémon Sword](#pokémon-sword) | 0 | 0 | 3 | 0 | 1 | `build` → `engine`, `build` → `game` |
 | [South Park: The Stick of Truth](#south-park-the-stick-of-truth) | 0 | 0 | 0 | 1 | 0 | `game` |
 | [Stray](#stray) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [Super Mario 3D All-Stars: Super Mario Sunshine](#super-mario-3d-all-stars-super-mario-sunshine) | 2 | 0 | 0 | 0 | 0 | `build` → `game` |
@@ -498,6 +500,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 - **`game`**, frame rate, at goal, checked: v458752 main: one function of each fingerprint, the five sites and the decoded addresses read by disassembly; nso_fnmap into those five mains (2026-11-09): 60 fps frame step: the KIDS frame task, frame-rate block and event cutscene counters (any build but 1.3.0). The game's own frame code, found by its four functions' fingerprints, the KTGL device global and the frame-rate block read from their code. No KTGL sibling shares it: the KIDS task has no exact match in Three Hopes, Taiko Risshiden V DX, Three Houses, Hyrule Warriors: Definitive Edition or Age of Imprisonment
 - **`build` → `game`**, frame rate, blocked: 1.3.0's main is on neither drive to fingerprint (v458752 is the update on them), judgement: 60 fps frame step on 1.3.0 (the same stub at its known addresses). The stub above, placed at 1.3.0's addresses: the matched rule would serve it once its functions are fingerprinted
+- **`build` → `engine`**, memory, blocked: other KTGL builds need their allocator vtables and direct-read fallback verified, checked: Age of Calamity 1.4.1 on nxnative and synthetic allocator tests: KIDS read-ahead heap reserve. Leave room for texture staging on the heap shared with asynchronous file reads
 
 - **1.3.0 `main`** `c3cf52bf…` ([patches.py:133](../../dm/games/01002B00111A2000/patches.py#L133))
   - frame step `+0x857d7c`: event cutscene's frame: stepped on every other update at a 60 fps cap (state page vsyncs per update; 30 fps frames, as on the Switch)
@@ -506,6 +509,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - frame step `+0x166dab4`: KIDS frame task: fps and the frame-rate block = the cap, vsyncs per update marked; device frame rate 59.94 / vsyncs (state page target fps; 0 = the game's 30)
   - frame step `+0x166dc60`: KIDS frame task: the frame-rate object's steps × its fps × vsyncs per update / 60 (state page target fps; 0 = as the game sets them)
 - **function-matched frame step** (`main` of builds without FRAME_STEP): 60 fps frame step: the KIDS frame task, frame-rate block and event cutscene counters: a function of 0x1078 bytes, `+0x134`, `+0x2e0` in it; nnMain, a function of 0x3a40 bytes, `+0x1e60` in it; scene update, a function of 0xb88 bytes, `+0x86c`, `+0x890` in it; frame-rate block writer, a function of 0x7c bytes,  in it
+- **anchored stub** (`main` build `e5f275b5d0889899e55de1a164eef060`) for KIDS read-ahead heap reserve checks 1 sites via KIDS async allocation, counter and direct-read fallback.
 
 ### Hyrule Warriors: Definitive Edition
 
@@ -962,6 +966,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 [Pokémon Shield](../../dm/games/01008DB008C2C000/README.md), `01008DB008C2C000`, [patches.py](../../dm/games/01008DB008C2C000/patches.py).
 
 - **`build` → `game`**, race, gap, judgement: dress-up slots: an empty slot skips the call that reads its handle. The game's own dress-up function: its four call sites can be found by the function's fingerprint in another build
+- **`build` → `engine`**, race, blocked: only Sword 1.3.2 verified so far; Shield, Sword 1.0.0 and other Game Freak titles remain unchecked, checked: Sword 1.3.2 on Mac, including the path vtables, shared reference count, final release and both removal paths: Pokémon Sword and Shield interned path lifetime. The file loader can acquire a path whose last owner has already started destruction. Treat an expired entry as a miss and preserve any replacement.
 - **`build` → `game`**, frame rate, blocked: one version of each game on hand, checked: Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both: Game Freak's frame time of present interval 2 at a fixed address (Pokémon Sword and Shield). The game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build
 
 - **1.3.2 `main`** `a1680262…` ([patches.py:10](../../dm/games/01008DB008C2C000/patches.py#L10))
@@ -970,6 +975,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0xcab224`: dress-up slot (part index) empty: skip main+0x64f970 (cbz x0 → main+0xcab244 instead of main+0xcab234)
   - cut `+0xcab274`: dress-up slot (part index + 7) empty: skip main+0x64f970 (cbz x0 → main+0xcab294 instead of main+0xcab284)
   - host [hle_fpslock.c:96](../../dm/host/hle_fpslock.c#L96): engine frame limit set to fps_target: Game Freak frame time of interval 2
+- **anchored stub** (`main` build `a16802625e7826bf83b6f9708e475b91`) for Pokémon Sword and Shield interned path lifetime checks 3 sites via path constructor, virtual retain/release and table removal under the lookup lock.
 
 ### Pokémon Shining Pearl
 
@@ -982,12 +988,14 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 ### Pokémon Sword
 
-[Pokémon Sword](../../dm/games/0100ABF008968000/README.md), `0100ABF008968000`.
+[Pokémon Sword](../../dm/games/0100ABF008968000/README.md), `0100ABF008968000`, [patches.py](../../dm/games/0100ABF008968000/patches.py).
 
+- **`build` → `engine`**, race, blocked: only Sword 1.3.2 verified so far; Shield, Sword 1.0.0 and other Game Freak titles remain unchecked, checked: Sword 1.3.2 on Mac, including the path vtables, shared reference count, final release and both removal paths: Pokémon Sword and Shield interned path lifetime. The file loader can acquire a path whose last owner has already started destruction. Treat an expired entry as a miss and preserve any replacement.
 - **`build` → `game`**, frame rate, blocked: one version of each game on hand, checked: Sword main a3b75bcd3311385a and Shield main a16802625e7826bf (1.3.2): the same offset in both: Game Freak's frame time of present interval 2 at a fixed address (Pokémon Sword and Shield). The game's own table of frame times by present interval (16666667, 33333334, 50000000 ... ns as 64-bit words), which a search for those values could find in any build
 
-- **1.3.2 `main`** `a3b75bcd…`
+- **1.3.2 `main`** `a3b75bcd…` ([patches.py](../../dm/games/0100ABF008968000/patches.py))
   - host [hle_fpslock.c:95](../../dm/host/hle_fpslock.c#L95): engine frame limit set to fps_target: Game Freak frame time of interval 2
+- **anchored stub** (`main` build `a3b75bcd3311385aeed67fbeeb79cbb7`) for Pokémon Sword and Shield interned path lifetime checks 3 sites via path constructor, virtual retain/release and table removal under the lookup lock.
 
 ### South Park: The Stick of Truth
 
@@ -1376,6 +1384,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `tex_copy_staging 93a79c77da81f7f15db021c5c7431eb4:0x32bd78` | [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) | `build` → `host`, gap | the game reuses its staging block as soon as it has recorded the copy, counting on the GPU to run it right after the submit; keeping every CPU-sourced copy's bytes would need GPU-write tracking to tell them from copies of what the GPU wrote earlier in the submission, and running each submission's copies as it is submitted would serve every game |
 | `tex_soft on` | [Mario Kart World](../../dm/games/0400C3F00006E000/README.md) | `game`, at goal | a loss of detail chosen for a game that does not fit a device otherwise |
 | `touch_panel 1920x1080` | [Mewgenics](../../dm/games/04009B802881A000/README.md) | `game`, at goal | the panel size the game's own touch code divides by (a Switch 2 game's 1920x1080) |
+| `turnip_env TU_DEBUG=syncdraw` | [Splatoon Raiders](../../dm/games/0400380020056000/README.md) | `game`, at goal | Turnip driver workaround for GPU hangs during overlapping draws. See the game note for the test route, cost and remaining uncertainty. |
 | `turnip_env TU_DEBUG=sysmem` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game`, at goal | a driver limit measured per game: Turnip picks GMEM or sysmem per pass by memory traffic alone, and Vulkan gives the host no say in it; a driver that weighed the binning pass's vertex work would make it unneeded |
 | `ue_fps_cvar Project.FrameRateLimit` | [SHIN MEGAMI TENSEI V: Vengeance](../../dm/games/010069C01AB82000/README.md) | `game`, at goal | the game's own variable, which its settings apply to t.MaxFPS; the rewriter finds it by name (ue_cvar.py) |
 | `ue_lod_scale 2` | [Orbitals](../../dm/games/040032B023CA4000/README.md) | `game`, at goal | a trade the game's own settings make on other hardware (its scalability levels): how much geometry a phone's GPU front end can take is per game and per scene |

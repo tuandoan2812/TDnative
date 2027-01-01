@@ -85,6 +85,8 @@ The v131072 full scan on the AYN Thor matched the profile and found [one shader 
 
 ## Found on this game
 
+- Checked (v131072, 2026-12-31). The [iterative flush optimizer](../../../docs/reference/shaders.md#repeated-flushes-of-the-same-floating-point-input) covers deep control flow such as compute shader `cc5f1d7b2c3b95fa`. Both translators built that shader with a 512 KiB stack limit and identical entry hashes. Banana previously lacked the recursive pass that overflowed upstream. The full Vulkan library comparison against the previous Android translator changed 872 of 1,305 pixel entries, 137 of 1,483 vertex entries and 9 of 68 compute entries. Across all variants it removed 3,508 repeated floating-point comparisons and selects. Resource reflection stayed identical. This is an opt-in shader update. Frame time remains unmeasured.
+
 - Resolved in the splitter (v131072, 2026-12-30). The [legacy input cover](../../../docs/reference/packing.md#targeted-split-repeats-the-scan-after-a-single-stage-input-cover-changes) paired 1,480 vertices with one pixel shader. Both phone scans selected four, giving 5,923 pairs including three explicit pairs. Recognizing the old table lets Prepare read 2,829 of 114,154 ZIP members without a second scan.
 
 - [A game is ended when the Linux system wakes](../../../docs/reference/services.md#a-game-is-ended-when-the-linux-system-wakes) (resolved, 2026-12-26): the game's watchdog (`vgame_sim appears dead`) ended it when an AYN Odin 3 woke from sleep.

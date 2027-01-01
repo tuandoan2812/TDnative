@@ -753,6 +753,7 @@ DM_VK_IMAGE_REUSE	developer	Diagnostics			text			both
 DM_VK_IMAGE_TEST_RAM_MB	developer	Diagnostics			text			both							
 DM_VK_IMGMEM	developer	Memory			text			both							
 DM_VK_IMG_AGE	developer	Memory			text			both							
+DM_VK_IMG_ARRAY_LINEAR	developer	Memory			text			both							
 DM_VK_IMG_DEFICIT	developer	Memory			text			both							
 DM_VK_IMG_DIAG	developer	Diagnostics			text			both							
 DM_VK_IMG_GPU_AVAIL_MB	developer	Memory			text			both							
@@ -941,6 +942,7 @@ DM_VK_SB_PEEK_AT	developer	Diagnostics			text			both
 DM_VK_SB_PEEK_FROM	developer	Diagnostics			text			both							
 DM_VK_SB_PEEK_LINES	developer	Diagnostics			text			both							
 DM_VK_SB_WATCH	developer	Diagnostics			text			both							
+DM_VK_SB_WORD_INDEX	developer	Graphics			text			both							
 DM_VK_SET_NULLS	developer	Diagnostics			text			both							
 DM_VK_SHADER_STATS	developer	Diagnostics			text			both							
 DM_VK_SHARED_SPILL_MB	developer	Graphics			text			both							
@@ -957,6 +959,7 @@ DM_VK_SPARSE_DENSE_MB	developer	Graphics			text			both
 DM_VK_SPARSE_LEVELS	developer	Graphics			text			both							
 DM_VK_SPARSE_RES	developer	Graphics			text			both							
 DM_VK_SPARSE_RES_MB	developer	Graphics			text			both							
+DM_VK_SPARSE_VIEW_BASE	developer	Graphics			text			both							
 DM_VK_SPEC_FOLD	developer	Graphics			text			both							
 DM_VK_SPEC_MAPS_PCT	developer	Graphics			text			both							
 DM_VK_SPV_DIR	internal	Diagnostics			text			both						test harness	

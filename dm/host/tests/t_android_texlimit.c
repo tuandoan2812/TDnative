@@ -174,6 +174,10 @@ static void test_supersede(void) {
 }
 
 int main(void) {
+    CHECK(vktl_layout_saves(64 * MIB, 12 * MIB), "substantial layout saving");
+    CHECK(!vktl_layout_saves(64 * MIB, 40 * MIB), "prefer tiled for modest reduction");
+    CHECK(!vktl_layout_saves(6 * MIB, MIB), "small allocations");
+    CHECK(!vktl_layout_saves(64 * MIB, 0), "invalid requirements");
     vktl_reuse ghost = {7, 42, 0};
     CHECK(!vktl_return(&ghost, 8, 43) && !vktl_return(&ghost, 7, 73), "collision and expiry");
     CHECK(vktl_return(&ghost, 7, 45) && !vktl_return(&ghost, 7, 46), "single return");

@@ -320,7 +320,12 @@ def highRateOf = { String game -> tsvRows(game, 'guest_vk').any { it.size() > 1 
 // shaders", or vk_capture.tsv / gl_capture.tsv) and it has no shader_groups row, so shader_split.py has nothing to read and the pack has no shader library (Mewgenics, Hades): "1", or empty
 def noShaderStepOf = { String game -> new File(repo, "dm/games/$game/shader_map.tsv").isFile() && shaderKeysOf(game).isEmpty() && tsvRows(game, 'shader_groups').isEmpty()
         && (tsvRows(game, 'shader_note').any { it.drop(1).join(' ').toLowerCase().contains('no nvn shaders') } || ['vk_capture.tsv', 'gl_capture.tsv'].any { new File(repo, "dm/games/$game/$it").isFile() }) ? '1' : '' }
-def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g), variantModsOf(g), fpsOwnOf(g), noShaderStepOf(g), touchMouseOf(g), highRateOf(g), profileModeOf(g)].join('\\t') }
+// Fast FP16 writes these two Mesa flag lists before the readiness probe. Carry the profile defaults it would otherwise replace.
+def fp16DefaultsOf = { String game ->
+    tsvRows(game, 'turnip_env').collectMany { it.drop(1).join(' ').tokenize() }
+        .findAll { it ==~ /(?:TU_DEBUG|FD_MESA_DEBUG)=[A-Za-z0-9_,.:+=-]+/ }.join(' ')
+}
+def nxProfiles = nxGames.collect { g -> [g, nameOf(g).replaceAll(/[\t\n\\"]/, ' '), shaderTotalOf(g), shaderInputsOf(g), buildsOf(g), reqsOf(g), statusOf(g), deltaOf(g), stampOf(g), resolutionOf(g), romfsChecksOf(g), gpuTsOf(g), windowOf(g), decoupleOf(g), drsOf(g), fpsLimitOf(g), dlssOf(g), presentOnlyOf(g), stepsOf(g), tsvRows(g, 'mesh_vegetation_cut').isEmpty() ? '' : '1', optionsOf(g), sceneOf(g), presetsOf(g), skipLayersOf(g), recommendOf(g), variantsOf(g), presetFromOf(g), linkPlayOf(g), aspectsOf(g), timeOfDayOf(g), cheatsOf(g), modsOf(g), variantModsOf(g), fpsOwnOf(g), noShaderStepOf(g), touchMouseOf(g), highRateOf(g), profileModeOf(g), fp16DefaultsOf(g)].join('\\t') }
 def lockOf = { String key -> def f = new File(repo, 'dm/gfx/tools/dmsh_chain.lock'); f.isFile() ? (f.readLines().find { it.startsWith(key + '\t') }?.split('\t')?.getAt(1) ?: 'unknown') : 'unknown' }
 
 def baseChain = defineOf('dm/gfx/nvn/dmsh_chain.h', 'DMSH_CHAIN')

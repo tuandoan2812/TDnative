@@ -52,6 +52,44 @@ static inline unsigned vka_repair_mask(const vka_shlib *lib, int sampled, const 
     }
     return mask;
 }
+// A program can use a vertex entry padded for its fragment partner.
+// Decide once for the whole program, before creating any module. The
+// caller holds the layer mapping for the lifetime of these pointers.
+typedef struct {
+    const vka_shlib *lib;
+    const dmsh_vk_entry *entry;
+} vka_stage_source;
+
+static inline unsigned vka_shlib_select(const vka_shlib *base, const vka_shlib *mods,
+        const vka_shlib *layer, int sampled, int enabled, const uint64_t *keys,
+        unsigned count, int drop, vka_stage_source *src, int *use_layer) {
+    unsigned pending = 0;
+    int prefer = sampled && enabled;
+    for (unsigned i = 0; i < count; ++i) {
+        uint64_t k = keys[i];
+        src[i] = (vka_stage_source){0};
+        if (!k) continue;
+        const dmsh_vk_entry *e = drop > 0 && (int)(k % 1000) < drop ? NULL : vka_shlib_find(base, k);
+        if (e) {
+            src[i] = (vka_stage_source){base, e};
+            if (vka_repair_mask(base, sampled, &e, 1)) pending |= 1u << i;
+        } else if ((e = vka_shlib_find(mods, k))) {
+            src[i] = (vka_stage_source){mods, e};
+        } else {
+            prefer = 1;
+        }
+    }
+    *use_layer = prefer || (pending && enabled);
+    if (*use_layer && layer) {
+        for (unsigned i = 0; i < count; ++i) {
+            const dmsh_vk_entry *e = keys[i] ? vka_shlib_find(layer, keys[i]) : NULL;
+            if (!e) continue;
+            src[i] = (vka_stage_source){layer, e};
+            pending &= ~(1u << i);
+        }
+    }
+    return pending;
+}
 // Mode 2 keeps the native path for HMMA and workgroups smaller than a subgroup.
 static inline int vka_shuffle_wanted(const dmsh_vk_entry *e, int mode, uint32_t lanes) {
     if (e->stage != DMSH_VK_STAGE_CS || !mode) return 0;

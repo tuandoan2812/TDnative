@@ -86,6 +86,8 @@ Update 1.3.0 (v327680) over the base game, with four DLC packages (one is only a
 
 ## Found on this game
 
+- **Current, Android unverified.** [Vah Medoh loading and KIDS heap headroom](../../../docs/reference/memory.md#kids-read-ahead-exhausts-the-texture-upload-heap) on 1.4.1.
+
 General host changes first needed here; each applies to every game:
 
 - **Rewriter:** byte jump tables indexed by x30 (`main+0x138216c`; capstone names x30 `lr` and x29 `fp`, mapped back): [Byte tables indexed by x30 (capstone register names)](../../../docs/reference/rewriter.md#byte-tables-indexed-by-x30-capstone-register-names).

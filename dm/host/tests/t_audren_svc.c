@@ -5,6 +5,8 @@
 #undef HLE_FORCE_BIG
 #define HLE_FORCE_BIG HLE_FORCE
 #include "../hle_sf.c"
+module_t *g_mod; int g_nmod;
+int dm_guest_as_resolve_36(uint64_t a, uint64_t n, uint64_t *out) { (void)n; *out = a; return 0; }
 #include "../hle_audren_svc.c"
 #include <math.h>
 

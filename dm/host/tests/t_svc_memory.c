@@ -812,6 +812,12 @@ int main(int argc, char **argv) {
     pthread_t threads[8]; uint64_t addresses[8];
     for (unsigned i = 0; i < 8; ++i) assert(!pthread_create(&threads[i], NULL, init_worker, &addresses[i]));
     for (unsigned i = 0; i < 8; ++i) { assert(!pthread_join(threads[i], NULL)); assert(addresses[i] == addresses[0]); }
+    uint64_t resolved, truncated = (uintptr_t)g_heap & ((1ull << 36) - 1);
+    assert(!resize(0x200000));
+    assert(dm_guest_as_resolve_36(truncated, 0x200000, &resolved) == 1 && resolved == (uintptr_t)g_heap);
+    assert(!dm_guest_as_resolve_36(truncated, 0x200001, &resolved));
+    assert(!resize(0));
+    assert(!dm_guest_as_resolve_36(truncated, 1, &resolved));
     alias = addresses[0]; stack = info(I_StackAddr); heap = info(I_HeapAddr);
     readonly_shared_memory(); transfer_memory_setup();
     readonly_shared_memory();

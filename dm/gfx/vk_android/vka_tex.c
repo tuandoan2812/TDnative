@@ -145,6 +145,13 @@ int vka_fmt_of(int nf, vka_fmt *o) {
 }
 static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    if (e.vk == VK_FORMAT_A1B5G5R5_UNORM_PACK16) {
+        VkFormatFeatureFlags need = VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        if ((feats(e.vk) & need) != need) {
+            VkFormat alt = VK_FORMAT_A1R5G5B5_UNORM_PACK16;
+            e.vk = (feats(alt) & need) == need ? alt : VK_FORMAT_UNDEFINED;
+        }
+    }
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
@@ -577,6 +584,10 @@ static uint32_t sparse_base(const void *pool, const uint8_t *mem, const nvn_texd
         if (full) r--;
     }
     if (vmin) *vmin = r < n ? r : n - 1;
+    // Both initial creation and mapping updates come through here. If
+    // another mip becomes fully resident, sparse_refresh grows the image.
+    if (d->target == NVN_TEXTURE_TARGET_2D_ARRAY && vksoft_drop_prefix(b, r, n, layers) &&
+        VKA_ENV("DM_VK_SPARSE_VIEW_BASE", 0)) return r;
     return b;
 }
 // A sparse residency image (vka_sparse.c) instead of a dense one: a sampled sparse pool texture, 2D or 2D array, single-sampled, with NVN tiled levels from base on, whose dense
@@ -631,6 +642,43 @@ static vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
         VRED("sparse texture serial %llu %ux%u format %#x: dense from level %u (levels %u-%u left out: the sparse address space is full)", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.format, b, base, b - 1); }
     return im;
 }
+// Keep the optimal image until a smaller, fully bound alternative exists.
+// Linear resources cannot share the optimal-only allocation blocks.
+static void try_array_layout(vka_img *im, VkImageCreateInfo ci, VkMemoryRequirements *current) {
+    if (V.driver_id != VK_DRIVER_ID_MESA_PANVK || im->layers < 2 || im->samples != 1 ||
+        im->d.target != NVN_TEXTURE_TARGET_2D_ARRAY || im->fl.any || im->vpool || im->is_video ||
+        ci.usage != (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        current->size < 8 * VKTL_MIB || !VKA_ENV("DM_VK_IMG_ARRAY_LINEAR", 0)) return;
+    for (uint32_t i = 0; i <= im->nvf; ++i) {
+        VkFormatProperties props;
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, i ? (VkFormat)im->vf[i - 1] : ci.format, &props);
+        VkFormatFeatureFlags needed = props.optimalTilingFeatures &
+            (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+             VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT);
+        if ((props.linearTilingFeatures & needed) != needed) return;
+    }
+    ci.tiling = VK_IMAGE_TILING_LINEAR;
+    VkImageFormatProperties caps;
+    if (vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, ci.format, ci.imageType, ci.tiling, ci.usage, ci.flags, &caps) ||
+        caps.maxArrayLayers < ci.arrayLayers || caps.maxMipLevels < ci.mipLevels || !(caps.sampleCounts & ci.samples) ||
+        caps.maxExtent.width < ci.extent.width || caps.maxExtent.height < ci.extent.height) return;
+    VkImage candidate;
+    if (vk.vkCreateImage(V.dev, &ci, NULL, &candidate)) return;
+    VkMemoryRequirements req;
+    vk.vkGetImageMemoryRequirements(V.dev, candidate, &req);
+    uint32_t type = vka_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    if (type == UINT32_MAX || !vktl_layout_saves(current->size, req.size) ||
+        vka_imem_private(candidate, type, &req, &im->m)) {
+        vk.vkDestroyImage(V.dev, candidate, NULL);
+        return;
+    }
+    vk.vkDestroyImage(V.dev, im->img, NULL);
+    im->img = candidate;
+    VLOG("array layout saved %llu bytes across %u layers", (unsigned long long)(current->size - req.size), im->layers);
+    *current = req;
+}
+
 static int img_linear_zero(vka_img *im, VkImageCreateInfo ci, const uint32_t *formats, uint32_t nformats) {
     // Start with large sparse color targets in the tested UNORM formats.
     unsigned excluded = NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY;
@@ -779,6 +827,8 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     if (r && res) { VRED_ONCE("sparse residency image of serial %llu: vkCreateImage %d: dense images instead", (unsigned long long)t->serial, r); *why = 2; free(im); return NULL; }
     if (r) { VRED("texture serial %llu %ux%ux%u format %#x (VkFormat %d) levels %u layers %u samples %u: vkCreateImage %d", (unsigned long long)t->serial, im->w, im->h, im->depth, d->format, f->vk, im->levels, im->layers, im->samples, r); free(im); return NULL; }
     VkMemoryRequirements mr; vk.vkGetImageMemoryRequirements(V.dev, im->img, &mr);
+    if (!res && !zs && compressed(f) && !(d->flags & (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_COMPRESSIBLE)))
+        try_array_layout(im, ci, &mr);
     uint32_t mt = vka_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0); if (mt == UINT32_MAX) mt = vka_mem_type(mr.memoryTypeBits, 0, 0);
     if (res) {   // no memory of its own: tiles bound as the page table maps them (vks_tile), the rest now (vks_new)
         int ok = mt != UINT32_MAX && mr.alignment && 0x10000 % mr.alignment == 0;
@@ -4005,6 +4055,14 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
     else if (v && v->set_swizzle) m = (VkComponentMapping){swz1(v->swz[0]), swz1(v->swz[1]), swz1(v->swz[2]), swz1(v->swz[3])};
     else if (e->t.set_swz) m = (VkComponentMapping){swz1(e->t.swz & 7), swz1(e->t.swz >> 3 & 7), swz1(e->t.swz >> 6 & 7), swz1(e->t.swz >> 9 & 7)};
     else { int fmt = v && v->set_format ? v->format : e->t.d.format; if (fmt == 0x37 || fmt == 0x6D || fmt == 0x6E || fmt == 0x6F || fmt == 0x70 || (fmt >= 0x71 && fmt <= 0x78) || fmt == 0x99 || fmt == 0x9B) m.a = VK_COMPONENT_SWIZZLE_ONE; }
+    if (f.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16) {
+        if (storage || e->img || (ovr && ovr != f.vk)) {
+            VRED_ONCE("RGB5A1 fallback needs a sampled color view");
+            return VK_NULL_HANDLE;
+        }
+        m = (VkComponentMapping){vkfl_rgb5a1(m.r, 0), vkfl_rgb5a1(m.g, 1),
+                                 vkfl_rgb5a1(m.b, 2), vkfl_rgb5a1(m.a, 3)};
+    }
     VkImageViewType vt = vt_want >= 0 ? (VkImageViewType)vt_want : view_type(tgt, na);
     // What the image's type lets the view be (img_create: 3D for a 3D target, 1D for the 1D targets, cube-compatible for square 2D images of whole cubes)
     int img3d = im->d.target == NVN_TEXTURE_TARGET_3D;

@@ -49,6 +49,46 @@ class Navigation(unittest.TestCase):
         for h in ('    @Override public boolean dispatchKeyEvent(', '    @Override public boolean dispatchTouchEvent('): self.assertIn('PadFocus.used(e);', body(self.main, h))
         self.assertLess(body(p, '    private static void start(').index('BUTTON_NEGATIVE'), body(p, '    private static void start(').index('BUTTON_POSITIVE'))
 
+    def test_companion_dialogs(self):
+        duo = (SRC / 'DuoUi.java').read_text(encoding='utf-8')
+        self.assertEqual(duo.count('new PadFocus.Builder(a)'), 2)
+        manage = body(duo, '    private static void dialog(')
+        confirm = body(duo, '    static void result(')
+        # PadFocus starts on the negative button. Repeated confirm must never remove or install.
+        self.assertIn('setNegativeButton(R.string.duo_install', manage)
+        self.assertIn('setNegativeButton(R.string.common_cancel', confirm)
+
+    def test_release_page_owns_focus(self):
+        page = (SRC / 'ReleasePage.java').read_text(encoding='utf-8')
+        self.assertIn('overlay.covered.setVisibility(View.INVISIBLE)', page)
+        self.assertIn('ViewGroup.FOCUS_BLOCK_DESCENDANTS', page)
+        self.assertIn('o.covered.setDescendantFocusability(o.focusability)', page)
+        self.assertIn('later.setFocusedByDefault(true)', page)
+        self.assertIn('t.setFocusable(t.getUrls().length > 0)', page)
+        close = body(page, '    static boolean back(')
+        self.assertLess(close.index('View.VISIBLE'), close.index('o.previous.requestFocus()'))
+        keys = body(self.main, '    @Override public boolean dispatchKeyEvent(')
+        self.assertLess(keys.index('ReleasePage.showing(this)'), keys.index('paneLeave()'))
+
+    def test_pause_actions(self):
+        game = (SRC / 'GameActivity.java').read_text(encoding='utf-8')
+        keys = body(game, '    @Override public boolean dispatchKeyEvent(')
+        self.assertIn('int dir = PadPanel.ofKey(k)', keys)
+        self.assertIn('dir != pauseStick || e.getRepeatCount() > 0) pauseMove(dir)', keys)
+        self.assertIn('selected.performClick()', keys)
+        self.assertIn('KEYCODE_BUTTON_START) unpause()', keys)
+        motion = body(game, '    @Override public boolean onGenericMotionEvent(')
+        self.assertLess(motion.index('panel.padMotion(e)'), motion.index('pauseMove(dir)'))
+        self.assertLess(motion.index('pauseMove(dir)'), motion.index('Native.axes('))
+
+    def test_choice_dialog_focus(self):
+        pad = (SRC / 'PadFocus.java').read_text(encoding='utf-8')
+        self.assertIn('if (!l.requestFocusFromTouch()) hold(d, l)', body(pad, '    private static void start('))
+        panel = (SRC / 'SidePanel.java').read_text(encoding='utf-8')
+        dialog = body(panel, '    private AlertDialog padDialog(')
+        self.assertIn('list.getCheckedItemPosition()', dialog)
+        self.assertLess(dialog.index('PadFocus.hold(d, list)'), dialog.index('PadFocus.hold(d, no)'))
+
     def test_action_frame_belongs_to_the_active_window(self):
         pad = (SRC / 'PadFocus.java').read_text(encoding='utf-8')
         ui = (SRC / 'Ui.java').read_text(encoding='utf-8')

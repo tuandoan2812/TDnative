@@ -246,6 +246,33 @@ class Fixture(unittest.TestCase):
         return out
 
 
+class TraceChecks(Fixture):
+    raw_only = True
+
+    def test_select_and_verify(self):
+        import check_nup_reads as trace
+        lines = [f"0\t{path}\t0\t1\t0\n" for path in
+                 ("rom:/old", "rom:/a.txt", "save:/file", "rom:/random.bin", "rom:/a.txt")]
+        names = list(trace.recent(lines, 2))
+        self.assertEqual(names, ["a.txt", "random.bin"])
+        others = set()   # the game names its RomFS mount
+        self.assertEqual(list(trace.recent(["0\tcontent:\\b\\c\t0\t1\t0\n", *lines], 2, "content", others)), ["b/c"])
+        self.assertEqual(others, {"rom", "save"})
+        with self.assertRaisesRegex(ValueError, "row 2"):
+            list(trace.recent([lines[0], "0\trom:/a.txt\t0\tx\t0\n"], 2))
+        path = self.root / "damaged.nup"
+        shutil.copyfile(self.nup, path)
+        image = nup.Nup(str(path))
+        key = image.node("base/romfs/a.txt")
+        size, offset, *_ = image.record(key)
+        with path.open("r+b") as stream:
+            stream.seek(offset)
+            stream.write(b"!")
+        self.assertEqual(list(trace.check(image, "base", names + ["missing", "zero"], size)),
+                         [("a.txt", "hash mismatch"), ("random.bin", "over budget"),
+                          ("missing", "missing"), ("zero", "ok")])
+
+
 class Read(Fixture):
     def test_packages_and_codecs(self):
         n = nup.open_nup(self.nup)

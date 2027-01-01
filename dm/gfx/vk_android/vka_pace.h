@@ -9,6 +9,16 @@
 #include <stdio.h>
 #include <string.h>
 
+// Single pending log record. The frame owner formats its own counters.
+// The sensor thread takes a private copy before touching sysfs.
+typedef struct { char text[768]; } vkpace_line;
+static inline int vkpace_take(vkpace_line *slot, vkpace_line *copy) {
+    if (!slot->text[0]) return 0;
+    *copy = *slot;
+    slot->text[0] = 0;
+    return 1;
+}
+
 enum { VKP_MAXITV = 6, VKP_N = 1024 };
 typedef struct {
     uint64_t t0;                    // window start (ns, 0 = not started)

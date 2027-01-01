@@ -55,6 +55,7 @@ final class Profile {
     boolean profileMode;   // An explicit op_mode can be required for touch input.
     boolean highRate;   // game.tsv guest_vk high_rate (build.gradle highRateOf): a Vulkan game whose frame limit may go above 60; its list adds 120 and 90 (paceCaps)
     boolean timeOfDay;   // game.tsv time_of_day 1: a day/night cycle that follows the user clock; the Game tab gets the Time of day row (TimeOfDay)
+    private String fp16Defaults = "";
     boolean linkPlay;   // game.tsv link_play 1: offer the opt-in phone-to-PC join settings (LinkPlay); absent means no row.
     String cameraAspects = "";   // game.tsv aspect rows (build.gradle aspectsOf): "21:9,4:3", ',' between them; picture shapes the host's own 3D camera patch follows, with no module variant (Game settings › Aspect ratio)
     String variants = "";   // game.tsv variant rows (build.gradle variantsOf): "<name>=<label>", ',' between them; a native 4:3 mod is "43=4:3" (Game settings › Aspect ratio)
@@ -1048,10 +1049,24 @@ final class Profile {
             p.noShaderStep = c.length > 34 && c[34].equals("1");
             p.touchMouse = c.length > 35 && c[35].equals("1");
             p.profileMode = c.length > 37 && c[37].equals("1");
+            if (c.length > 38) p.fp16Defaults = c[38];
             p.highRate = c.length > 36 && c[36].equals("1");
             out.add(p);
         }
         return Collections.unmodifiableList(out);
+    }
+
+    // Compose only launcher defaults. Explicit environment lines follow these in both readiness and launch.
+    static void addFp16Env(List<String> env, Profile profile) {
+        String[] defaults = profile == null ? new String[0] : profile.fp16Defaults.split(" ");
+        for (String key : new String[]{"TU_DEBUG=", "FD_MESA_DEBUG="}) {
+            String flags = "";
+            for (String word : defaults) {
+                if (word.startsWith(key)) { flags = word.substring(key.length()); break; }
+            }
+            if (!Arrays.asList(flags.split(",")).contains("fp16")) flags = flags.isEmpty() ? "fp16" : flags + ",fp16";
+            env.add(key + flags);
+        }
     }
 
     /** The rates above 60 a high_rate game's frame limit list adds (Prefs.paceCaps), fastest first */

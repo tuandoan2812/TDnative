@@ -1959,7 +1959,7 @@ static void pw_note_cs(vka_shader *cs, uint64_t umask, uint64_t smask) {
 }
 static int pw_native_key(pwrec *r, const uint8_t **kb, vka_gkey *input) {
     if (r->kind != VKA_PW_GFX || vkpr_compatible(r, *kb, !V.vin_dyn, V.memu)) return 1;
-    if (!vkpr_convert_input(r, *kb, !V.vin_dyn, V.vin_dyn || vka_shader_no_attributes(r->key[0]), input)) return 0;
+    if (!vkpr_convert_input(r, *kb, !V.vin_dyn, V.vin_dyn || vka_shader_no_attributes(r->key), input)) return 0;
     *kb = (const uint8_t *)input;
     return 1;
 }

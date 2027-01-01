@@ -1272,6 +1272,9 @@ static VkClearColorValue color_value(const vka_fmt *f, const float rgba[4]) {
         else if (f->kind == 2) v.int32[i] = (int32_t)rgba[i];
         else v.float32[i] = f->srgb && i < 3 ? srgb_enc(rgba[i]) : rgba[i];
     }
+    if (f->vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16) {
+        v.float32[0] = rgba[2]; v.float32[2] = rgba[0];
+    }
     return v;
 }
 static void level_size(const vka_img *im, uint32_t lv, uint32_t *w, uint32_t *h) { *w = im->w >> lv ? im->w >> lv : 1; *h = im->h >> lv ? im->h >> lv : 1; }
@@ -1461,7 +1464,12 @@ static void clear_tex(const p_clear_tex *c) {
     if (l0 >= all) return; if (l0 + nl > all) nl = all - l0;
     uint32_t w, h; level_size(im, lv, &w, &h);
     VkClearValue val;
-    if (c->is_uint) for (int i = 0; i < 4; i++) val.color.uint32[i] = c->c.u[i]; else val.color = color_value(&f, c->c.f);
+    if (c->is_uint) {
+        for (unsigned i = 0; i < 4; i++) {
+            unsigned channel = f.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16 ? vkfl_rgb5a1(0, i) - 3 : i;
+            val.color.uint32[i] = c->c.u[channel];
+        }
+    } else val.color = color_value(&f, c->c.f);
     if (c->r.xoffset == 0 && c->r.yoffset == 0 && (uint32_t)c->r.width >= w && (uint32_t)c->r.height >= h && f.vk == im->f.vk && (!is3d || (!l0 && nl == all))) {
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, lv, 1, is3d ? 0 : l0, is3d ? 1 : nl}; vk.vkCmdClearColorImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &val.color, 1, &rg);
         vka_tex_cleared(im, VK_IMAGE_ASPECT_COLOR_BIT, lv, l0, nl);
@@ -1865,6 +1873,9 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!c->src || !c->dst) return;
     vka_img *s = vka_tex_get(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);
     if (!s || !d) return;
+    if ((s->f.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16) != (d->f.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16)) {
+        VRED_ONCE("RGB5A1 fallback cannot convert a copy to a different format"); return;
+    }
     if (!vka_tex_own(d, g_cb)) return;
     unsigned sl = c->has_sv && c->sv.set_levels ? c->sv.base_level : 0, dl = c->has_dv && c->dv.set_levels ? c->dv.base_level : 0;
     unsigned sz0 = c->has_sv && c->sv.set_layers ? c->sv.min_layer : 0, dz0 = c->has_dv && c->dv.set_layers ? c->dv.min_layer : 0;
@@ -1961,6 +1972,9 @@ static void dlss_eval(const p_dlss *o) {
     vka_fmt cf, of;
     if (!vka_fmt_of(ct->d.format, &cf)) cf = s->f;
     if (!vka_fmt_of(ot->d.format, &of)) of = d->f;
+    if (cf.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16 || of.vk == VK_FORMAT_A1R5G5B5_UNORM_PACK16) {
+        VRED_ONCE("RGB5A1 fallback cannot supply an upscaler attachment"); return;
+    }
     const VkFormat sfmt = cf.vk == s->f.vk ? cf.view : VK_FORMAT_UNDEFINED;   // the texture's view format over its image (a format of its own: the image's view)
     const int in_srgb = sfmt != VK_FORMAT_UNDEFINED ? cf.srgb : s->f.srgb, enc = of.vk == d->f.vk ? of.srgb : d->f.srgb;
     {   // once per change: what the game hands DLSS (NGX's feature flags: 1 IsHDR, 2 MVLowRes, 4 MVJittered, 8 DepthInverted, 0x20 DoSharpening, 0x40 AutoExposure), with

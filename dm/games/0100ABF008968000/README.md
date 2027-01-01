@@ -61,3 +61,7 @@ General host changes first needed here; each applies to every game:
 ## Fast Prepare
 
 The [upstream scan](https://github.com/igawa6/peanuts-native/commit/6048f94936d6aedd75cb45c371678d23822c8927) lists [all 8,440 shader sources](shader_files.tsv). This adds 4,229 files beyond the first occurrences recorded in the shader map. These files can contribute pairs of previously seen keys. Local Android timings remain unverified.
+
+## Interned path lifetime
+
+**Current, Android unverified.** [nxnative's Sword 1.3.2 investigation](https://github.com/seedds/nxnative/commit/c4a7586f2) traced a Route 5 capture crash to an interned file path that was retained after its final release. The 1.3.2 matcher verifies the constructor, retain and release methods, lock and removal paths together. A lookup encountering a zero count allocates a fresh path. Destruction leaves any replacement intact. The structural and instruction tests use synthetic functions.

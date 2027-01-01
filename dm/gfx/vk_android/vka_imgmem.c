@@ -35,7 +35,7 @@ static int sharable(VkImage img, uint32_t type, const VkMemoryRequirements *mr) 
     vk.vkGetImageMemoryRequirements2(V.dev, &ri, &r2);
     return !dr.prefersDedicatedAllocation && !dr.requiresDedicatedAllocation;
 }
-static VkResult dedicated(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {   // as before: one allocation for the image
+VkResult vka_imem_private(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {   // as before: one allocation for the image
     VkMemoryDedicatedAllocateInfo dai = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, .image = img};
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &dai, .allocationSize = mr->size, .memoryTypeIndex = type};
     VkResult r;
@@ -66,14 +66,14 @@ static int pack_image(uint32_t type, uint32_t n, uint32_t al, const VkMemoryRequ
 // VK_SUCCESS, or the Vulkan error with nothing allocated
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {
     memset(m, 0, sizeof *m);
-    if (!sharable(img, type, mr)) return dedicated(img, type, mr, m);
+    if (!sharable(img, type, mr)) return vka_imem_private(img, type, mr, m);
     uint32_t n = (uint32_t)((mr->size + UNIT - 1) / UNIT), al = mr->alignment > UNIT ? (uint32_t)(mr->alignment / UNIT) : 1;
-    if (al & (al - 1)) return dedicated(img, type, mr, m);   // (Vulkan alignments are powers of two)
+    if (al & (al - 1)) return vka_imem_private(img, type, mr, m);   // (Vulkan alignments are powers of two)
     pthread_mutex_lock(&g_imu);
     int got = 0;
     got = pack_image(type, n, al, mr, m);
     pthread_mutex_unlock(&g_imu);
-    if (!got && mr->size >= VKA_IMEM_MAX) return dedicated(img, type, mr, m);
+    if (!got && mr->size >= VKA_IMEM_MAX) return vka_imem_private(img, type, mr, m);
     if (!got) {   // a new block, allocated without the lock; another thread may have added one meanwhile, which is tried first
         iblock *nb = calloc(1, sizeof *nb);
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = BLOCK, .memoryTypeIndex = type};
@@ -85,7 +85,7 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
         if (!ok) S.fail++;
         pthread_mutex_unlock(&g_imu);
         if (nb) { if (nb->dm) vk.vkFreeMemory(V.dev, nb->dm, NULL); vke_fini(&nb->free); free(nb); }   // not needed (another thread's block had room) or not allocated
-        if (!got) return dedicated(img, type, mr, m);   // the block could not be allocated: this image as before
+        if (!got) return vka_imem_private(img, type, mr, m);   // the block could not be allocated: this image as before
     }
     VkResult r;
     if ((r = vk.vkBindImageMemory(V.dev, img, m->dm, m->off))) { vka_imem_free(m); return r; }

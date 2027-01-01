@@ -12,6 +12,11 @@
 #include <string.h>
 
 #define VKTL_MIB (1ull << 20)
+
+// Compare the two real allocations before changing a texture's layout.
+static inline int vktl_layout_saves(uint64_t optimal, uint64_t linear) {
+    return linear && linear <= optimal / 2 && optimal - linear >= 8 * VKTL_MIB;
+}
 enum { VKTL_KEEP_FRAMES = 2,      // an image used in the current or the previous frame stays
        VKTL_WS_FRAMES = 8,        // an image used in this frame or the VKTL_WS_FRAMES before it is the scene's working set: the pressure policy never takes it back
        VKTL_GPU_FRAMES = 120 };   // an image whose content is only the GPU's (rendered, not uploaded): kept whatever its age, unless the system is stalling hard on memory; then it goes after this many unused frames and after every image that can be uploaded again

@@ -31,14 +31,32 @@ import java.util.List;
 final class ReleasePage {
     private ReleasePage() {}
 
-    private static WeakReference<View> open = new WeakReference<>(null);
+    private static final class Overlay extends FrameLayout {
+        final ViewGroup covered;
+        final View previous;
+        final int focusability;
+
+        Overlay(Activity a, ViewGroup covered) {
+            super(a);
+            this.covered = covered;
+            previous = covered.findFocus();
+            focusability = covered.getDescendantFocusability();
+        }
+    }
+
+    private static WeakReference<Overlay> open = new WeakReference<>(null);
+
+    static boolean showing(Activity a) {
+        Overlay o = open.get();
+        return o != null && o.getParent() == a.findViewById(android.R.id.content);
+    }
 
     /** Shows the page for u; onUpdate runs when Update is tapped (after the page is closed). Does nothing while a page is open */
     static void show(Activity a, UpdateCheck.Update u, String have, Runnable onUpdate) {
         if (open.get() != null && open.get().isAttachedToWindow()) return;
         ViewGroup host = a.findViewById(android.R.id.content);
-        if (host == null) return;
-        FrameLayout overlay = new FrameLayout(a);
+        if (host == null || !(host.getChildAt(0) instanceof ViewGroup)) return;
+        Overlay overlay = new Overlay(a, (ViewGroup) host.getChildAt(0));
         overlay.setFocusable(false);
         overlay.setClickable(true);   // the page under it gets no touches
         overlay.setBackgroundColor(Ui.col(a, R.color.bn_bg));
@@ -49,7 +67,7 @@ final class ReleasePage {
         FrameLayout pageFrame = new FrameLayout(a);
         root.addView(pageFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         LinearLayout content = Ui.page(a, pageFrame, 640, true);
-        Runnable close = () -> host.removeView(overlay);
+        Runnable close = () -> back(a);
 
         content.addView(Ui.header(a, Ui.back(a, v -> close.run()), Tx.s(R.string.settings_update_available), Tx.s(R.string.settings_banana_native_version, u.label()), null));
         LinearLayout head = Ui.add(content, Ui.card(a), 8);
@@ -71,7 +89,9 @@ final class ReleasePage {
         root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 1)));
         LinearLayout bar = Ui.row(a);
         bar.setBackgroundColor(Ui.col(a, R.color.bn_bg));
-        bar.addView(Ui.button(a, Tx.s(R.string.settings_later), Ui.Kind.TONAL, v -> close.run()), Ui.weight());
+        View later = Ui.button(a, Tx.s(R.string.settings_later), Ui.Kind.TONAL, v -> close.run());
+        later.setFocusedByDefault(true);
+        bar.addView(later, Ui.weight());
         View gap = new View(a);
         bar.addView(gap, new LinearLayout.LayoutParams(Ui.dp(a, 12), 1));
         bar.addView(Ui.button(a, Tx.s(R.string.settings_update), Ui.Kind.PRIMARY, v -> { close.run(); onUpdate.run(); }), Ui.weight());
@@ -85,16 +105,25 @@ final class ReleasePage {
         });
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // An opaque view blocks touches but Android still searches the covered page for focus.
+        // Home also posts focus requests when the game list finishes loading.
+        overlay.covered.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        overlay.covered.setVisibility(View.INVISIBLE);
         host.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         open = new WeakReference<>(overlay);
         overlay.requestApplyInsets();
+        if (!overlay.isInTouchMode()) later.requestFocus();
     }
 
     /** Closes the page when it is open (MainActivity.onBackPressed): true if there was one */
     static boolean back(Activity a) {
-        View o = open.get();
-        if (o == null || !o.isAttachedToWindow() || !(o.getParent() instanceof ViewGroup)) return false;
+        if (!showing(a)) return false;
+        Overlay o = open.get();
+        open.clear();
+        o.covered.setDescendantFocusability(o.focusability);
+        o.covered.setVisibility(View.VISIBLE);
         ((ViewGroup) o.getParent()).removeView(o);
+        if (!o.covered.isInTouchMode() && o.previous != null && o.previous.isShown()) o.previous.requestFocus();
         return true;
     }
 
@@ -117,7 +146,7 @@ final class ReleasePage {
         TextView t = Ui.text(a, s, 14, R.color.bn_text, 400);
         t.setLineSpacing(Ui.dp(a, 2), 1f);
         t.setMovementMethod(LinkMovementMethod.getInstance());   // links open in the browser
-        t.setFocusable(false);
+        t.setFocusable(t.getUrls().length > 0);
         Ui.add(card, t, 12);
     }
 

@@ -8,6 +8,13 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 int main(void) {
+    vkpace_line slot = {0}, copy;
+    CHECK(!vkpace_take(&slot, &copy), "no pending record");
+    strcpy(slot.text, "frame 42");
+    CHECK(vkpace_take(&slot, &copy), "take frame");
+    strcpy(slot.text, "frame 77");
+    CHECK(!strcmp(copy.text, "frame 42"), "worker owns a stable record");
+    CHECK(vkpace_take(&slot, &copy) && !strcmp(copy.text, "frame 77"), "next frame");
     // intervals: 16.7 ms is 1, 33.3 ms 2, 50 ms 3; a period off the 60 Hz grid by a little rounds; none, too short or too long is 0
     CHECK(vkpace_interval(1 / 60.0) == 1 && vkpace_interval(2 / 60.0) == 2 && vkpace_interval(0.05) == 3, "1/2/3");
     CHECK(vkpace_interval(0.0172) == 1 && vkpace_interval(0.0345) == 2, "rounds to the nearest vsync");

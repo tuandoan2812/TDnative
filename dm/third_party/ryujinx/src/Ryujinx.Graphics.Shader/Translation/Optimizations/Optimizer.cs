@@ -82,6 +82,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             do
             {
                 modified = false;
+                int flushCount = 0;
 
                 for (int blkIndex = 0; blkIndex < blocks.Length; blkIndex++)
                 {
@@ -119,7 +120,12 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                         if (DestIsLocalVar(operation))
                         {
-                            if (operation.Inst == Instruction.Copy)
+                            if (operation.Inst == Instruction.ConditionalSelect && operation.Dest != null &&
+                                InstEmitAluHelper.TryUnwrapFlushDenormal(operation.Dest, out _))
+                            {
+                                flushCount++;
+                            }
+                            else if (operation.Inst == Instruction.Copy)
                             {
                                 PropagateCopy(operation);
 
@@ -149,8 +155,85 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         modified = true;
                     }
                 }
+
+                // Reuse requires SSA and a dominator tree. Ray tracing builds both before hit-context lowering.
+                if (flushCount > 1 && blocks[0].ImmediateDominator != null)
+                {
+                    modified |= ReuseDominatingFlushes(blocks);
+                }
             }
             while (modified);
+        }
+
+        // nxnative: a flush-to-zero select on the same SSA input can reuse a dominating result.
+        // Carry the active path length on the heap so deep shader graphs do not exhaust the thread stack.
+        private static bool ReuseDominatingFlushes(BasicBlock[] blocks)
+        {
+            Dictionary<BasicBlock, List<BasicBlock>> children = new();
+            foreach (BasicBlock block in blocks)
+            {
+                BasicBlock parent = block.ImmediateDominator;
+                if (parent == null || parent == block)
+                {
+                    continue;
+                }
+
+                if (!children.TryGetValue(parent, out List<BasicBlock> list))
+                {
+                    children[parent] = list = [];
+                }
+                list.Add(block);
+            }
+
+            bool modified = false;
+            Dictionary<(Operand Local, int Cbuf), Operand> active = new();
+            Stack<(Operand Local, int Cbuf)> path = new();
+            Stack<(BasicBlock Block, int Inherited)> pending = new();
+            pending.Push((blocks[0], 0));
+
+            while (pending.Count != 0)
+            {
+                var (block, inherited) = pending.Pop();
+                // Discard the previous sibling's definitions before processing this subtree.
+                while (path.Count > inherited)
+                {
+                    active.Remove(path.Pop());
+                }
+
+                foreach (INode node in block.Operations)
+                {
+                    if (node is not Operation op || op.Inst != Instruction.ConditionalSelect ||
+                        op.Dest?.Type != OperandType.LocalVariable ||
+                        !InstEmitAluHelper.TryUnwrapFlushDenormal(op.Dest, out Operand inner) ||
+                        inner.Type is not (OperandType.LocalVariable or OperandType.ConstantBuffer))
+                    {
+                        continue;
+                    }
+
+                    // Local identity distinguishes SSA definitions. Constant-buffer Value packs slot and offset.
+                    (Operand, int) key = inner.Type == OperandType.LocalVariable ? (inner, 0) : (null, inner.Value);
+                    if (active.TryGetValue(key, out Operand existing))
+                    {
+                        op.TurnIntoCopy(existing);
+                        modified = true;
+                    }
+                    else
+                    {
+                        active.Add(key, op.Dest);
+                        path.Push(key);
+                    }
+                }
+
+                if (children.TryGetValue(block, out List<BasicBlock> descendants))
+                {
+                    foreach (BasicBlock child in descendants)
+                    {
+                        pending.Push((child, path.Count));
+                    }
+                }
+            }
+
+            return modified;
         }
 
         private static void PropagateCopy(Operation copyOp)

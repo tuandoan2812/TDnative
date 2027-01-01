@@ -485,3 +485,10 @@ CPU video exposes two indices while keeping 16 decoded slots. Other modes expose
 - **Cause:** Dispatching decoding to a worker still leaves setup and logging on a guest stack as small as 4 KiB.
 - **Fix:** Route the external movie hooks through HLE_FORCE_BIG.
 - **Found on:** The Binding of Isaac ending movies upstream.
+
+### AAC stays silent after an Android decoder refusal
+
+- **Symptom:** A movie has no sound even after playback restarts.
+- **Cause:** A failed decoder open suppressed attempts for the entire object lifetime.
+- **Fix:** Track refusal independently of diagnostics. Flush, Reset and Stop end the stream under the decoder lock, allowing a new open on the next stream.
+- **Found on:** [Asterwake Android playback tests](https://github.com/Link-248/asterwake/commit/0ab48154a). The local reset regression runs in `t_movie_avc`.

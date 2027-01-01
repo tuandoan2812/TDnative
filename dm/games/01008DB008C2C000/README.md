@@ -28,3 +28,7 @@ The same keys as Sword's profile, for the same reasons ([Sword, What it needs](.
 ## Fast Prepare
 
 The [upstream scan](https://github.com/igawa6/peanuts-native/commit/6048f94936d6aedd75cb45c371678d23822c8927) lists [all 8,440 shader sources](shader_files.tsv). This adds 4,229 files beyond the first occurrences recorded in the shader map. These files can contribute pairs of previously seen keys. Local Android timings remain unverified.
+
+## Interned path lifetime
+
+**Current, unverified on Shield.** The registered 1.3.2 build checks [Sword's path lifetime rule](../0100ABF008968000/README.md#interned-path-lifetime). All three sites must match before rewriting.

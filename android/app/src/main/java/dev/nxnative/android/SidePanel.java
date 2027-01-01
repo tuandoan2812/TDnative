@@ -459,8 +459,7 @@ final class SidePanel extends FrameLayout {
     boolean padMotion(MotionEvent e) {
         if (e.getAction() != MotionEvent.ACTION_MOVE) return true;
         padUse();
-        int d = PadPanel.stick(e.getAxisValue(MotionEvent.AXIS_HAT_X), e.getAxisValue(MotionEvent.AXIS_HAT_Y), stickHeld);
-        if (d == PadPanel.NONE) d = PadPanel.stick(e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y), stickHeld);
+        int d = PadFocus.direction(e, stickHeld);
         if (d != stickHeld) {
             if (stickHeld != PadPanel.NONE) release(stickHeld);
             stickHeld = d;
@@ -625,7 +624,13 @@ final class SidePanel extends FrameLayout {
             return true;
         });
         Button no = d.getButton(AlertDialog.BUTTON_NEGATIVE);
-        if (no != null && !touchNav()) PadFocus.hold(d, no);
+        if (!touchNav()) {
+            android.widget.ListView list = d.getListView();
+            if (list != null) {
+                PadFocus.hold(d, list);
+                list.setSelection(Math.max(0, list.getCheckedItemPosition()));
+            } else if (no != null) PadFocus.hold(d, no);
+        }
         return d;
     }
 

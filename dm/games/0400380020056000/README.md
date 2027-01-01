@@ -1,6 +1,6 @@
 # Splatoon Raiders (`0400380020056000`)
 
-A Switch 2 game: update v65536 over the base game, SDK 21.4.4 built for the Switch 2 (`Ounce`), NVN2 API 231.39. Nintendo EPD's engine (sead / agl / gsys, Phive, Havok), modules `main`, `subsdk0` and `sdk`. **Plays on the Mac** (M4 Pro): the opening, character creation, the first level's beach, inking, grates and the first Salmonids, about 4.5 minutes in the last session with no crash (upstream nxnative's measurements; the Mac facts below are upstream's). No IPA has been built. **Not yet run on Android** ([Android](#android)).
+A Switch 2 game: update v65536 over the base game, SDK 21.4.4 built for the Switch 2 (`Ounce`), NVN2 API 231.39. Nintendo EPD's engine (sead / agl / gsys, Phive, Havok), modules `main`, `subsdk0` and `sdk`. **Plays on the Mac** (M4 Pro): the opening, character creation, the first level's beach, inking, grates and the first Salmonids, about 4.5 minutes in the last session with no crash (upstream nxnative's measurements; the Mac facts below are upstream's). No IPA has been built. The opening has been tested on [Android](#android).
 
 ## What it needs
 
@@ -37,7 +37,15 @@ A Switch 2 game: update v65536 over the base game, SDK 21.4.4 built for the Swit
 
 Game resolution (launcher, 2026-11-10): the profile's `graphics_scale` rows map Phone 1440p to console scale 1 (2560x1440, the size the AYN Thor measured in console mode), Phone 1080p to handheld scale 0 (1920x1080) and Phone 720p to handheld scale 2 (1280x720); Original sets nothing (the game's own, console). Phone 540p and 480p take the smallest row, 1280x720 (the launcher gives a size without a row the largest row that fits in it, else the smallest; `Profile.resolutionEnv`). Open: a phone run of each choice. Live from the in-game panel (2026-11-10, by disassembly): the game turns on the graphics scale change notification in `nnMain` (`main+0xfd8c84`), and its notification handler (the framework Ocarina of Time has) takes message 300 to `oe::GetCurrentGraphicsScale` (`main+0x3e91528`), so the panel's Resolution row changes the size while the game runs ([Graphics scale changes while the game runs](../../../docs/reference/services.md#graphics-scale-changes-while-the-game-runs-message-300); phone check open).
 
-Not yet run on Android. The profile, its tables and this note come from upstream nxnative (bd979ced); what the Android path needs of upstream's fixes:
+**Turnip GPU hangs (workaround, driver cause open, 2026-12-30).** On an AYN Thor (Adreno 740), v65536, handheld 1280×720 with SGSR1, Turnip v27.0.0-R4 stalled in the plane and the following scene. The kernel reported GPU hangs in the game process. One run had four 331–333 ms waits despite all 481 distinct graphics requests being ready at first use. Full memory barriers, static vertex input and forcing either GMEM or system memory still reproduced the hang.
+
+The GPU snapshots showed several fragment programs in flight during the main colour/depth pass. A command capture matched all 81 draw counts of the pass at frame 2812. Three shader bases matched `b341b9e5902e9697`, `5668dc7972d31c7a` and `3b7b5d482be531bd`. The snapshots did not establish which instruction stalled.
+
+The profile sets `TU_DEBUG=syncdraw` through [`turnip_env`](../README.md#keys) to make Turnip wait for idle between draws. All draws still run. Fast FP16 shader math keeps both flags (`TU_DEBUG=syncdraw,fp16`). An explicit `TU_DEBUG` value takes precedence. Remove the workaround once the driver runs these scenes reliably with overlapping draws.
+
+**Check.** The investigation build also included experimental shader fixes and a larger prewarm table. With those changes alone the hangs recurred. Two runs with `syncdraw` set externally and two using the profile (cold and warm) reached frame 5700 without a recovery attributed to Raiders. In the first run the kernel attributed a recovery to the Android launcher. Neither profile run had a device recovery. The longest main-thread fence waits in frames 1801–5700 were 22.35 ms cold and 21.76 ms warm. Median five-second frame rates over the same section of the opening (windows ending in frames 2100–5700) fell from 38.4–38.7 fps in two clean control runs to 36.4–36.9 fps. A separate 200 ms startup event wait persisted on the cold run. The system driver reached frame 5922 without a recovery.
+
+The profile, its tables and this note come from upstream nxnative (bd979ced). The Android path uses the following upstream fixes.
 
 | Upstream entry | Upstream commit | On Android |
 |---|---|---|
@@ -80,6 +88,7 @@ The work folder's `run/drive.sh <name> <secs> "<sec> <control line>"…` boots i
 
 ## Found on this game
 
+- [Fast FP16 drops Turnip profile flags](../../../docs/reference/rendering.md#fast-fp16-drops-turnip-profile-flags) (resolved).
 - [Full barriers around replay writes on Android](../../../docs/reference/rendering.md#full-barriers-around-replay-writes-on-android).
 
 - [Absent vertex attributes lose W on the Vulkan replay (Android)](../../../docs/reference/rendering.md#absent-vertex-attributes-lose-w-on-the-vulkan-replay-android): the Slosher's airborne ink, invisible while its depth pass read zero opacity ([Rendering](#rendering)); fixed in code, phone check open.

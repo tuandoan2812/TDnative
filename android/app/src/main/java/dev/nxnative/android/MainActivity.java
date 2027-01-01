@@ -193,6 +193,11 @@ public final class MainActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
         PadFocus.used(e);
         int k = e.getKeyCode();
+        if (ReleasePage.showing(this)) {
+            if (!PadFocus.isBack(k)) return super.dispatchKeyEvent(e);
+            if (e.getAction() == KeyEvent.ACTION_UP) ReleasePage.back(this);
+            return true;
+        }
         if (PadFocus.isBack(k) && (settingsPage || usersPage || settingsGame != null || advancedOpen)) {
             if (e.getAction() == KeyEvent.ACTION_UP && !paneLeave()) onBackPressed();
             return true;

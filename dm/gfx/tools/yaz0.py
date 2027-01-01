@@ -31,6 +31,12 @@ def decompress(s, label='Yaz0'):
     try:
         while len(out) < n:
             h = s[si]; si += 1
+            # A complete literal group has no length or distance fields.
+            # Leave a short final group to the bytewise end checks below.
+            if h == 255 and si + 8 <= len(s) and len(out) + 8 <= n:
+                out.extend(s[si:si + 8])
+                si += 8
+                continue
             for _ in range(8):
                 if h & 0x80:
                     out.append(s[si]); si += 1

@@ -1,4 +1,4 @@
-"""Translate Maxwell .FMZ instruction forms and verify the zero-factor path in SPIR-V."""
+"""Translate Maxwell .FMZ and .FTZ instructions and verify their zero handling in SPIR-V."""
 import json
 import os
 from pathlib import Path
@@ -79,7 +79,7 @@ def opcodes(spv):
         offset += word >> 16
 
 
-def translate(test, binary, **options):
+def translate(test, binary, *, small_stack=False, **options):
     with tempfile.TemporaryDirectory(prefix='dmsh-spv-') as temporary:
         work = Path(temporary)
         code_file = work / 'k.bin'
@@ -89,7 +89,17 @@ def translate(test, binary, **options):
         job.update(options)
         jobs = work / 'jobs.json'
         jobs.write_text(json.dumps([job]), encoding='utf-8')
-        result = subprocess.run([os.environ['DMSH_TEST_XLATE'], str(jobs), temporary], capture_output=True, text=True)
+        setup = None
+        if small_stack and os.name == 'posix':
+            import resource
+
+            def setup():
+                soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+                limit = min(soft, 524288) if soft > 0 else 524288
+                resource.setrlimit(resource.RLIMIT_STACK, (limit, hard))
+
+        result = subprocess.run([os.environ['DMSH_TEST_XLATE'], str(jobs), temporary],
+                                capture_output=True, text=True, preexec_fn=setup)
         test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         output = work / 'k.spv'
         test.assertTrue(output.is_file(), result.stdout + result.stderr)
@@ -118,3 +128,57 @@ class MaxwellMultiplyFmz(unittest.TestCase):
                 ftz = self.instructions(form(*args, mode=FTZ))
                 self.assertEqual(fmz.count(180) - ftz.count(180), expected)  # OpFOrdEqual
                 self.assertGreater(fmz.count(169), ftz.count(169))  # OpSelect
+
+
+# Adapted from nxnative 0fc1272d5 (seedds and Sam1285, MIT). Count OpFOrdLessThan
+# directly in SPIR-V. Only the FTZ comparisons against FLT_MIN use this opcode here.
+def compare(a, pred=1, ftz=True):
+    return op(0x5bb, 52, a=a, b=RZ) | 0xd << 48 | int(ftz) << 47 | PT << 39 | pred << 3 | PT
+
+
+def select(a):
+    return op(0x5ca, 52, rd=3, a=a, b=3) | 1 << 39
+
+
+def branch(index, target, pred=PT):
+    # A scheduler word precedes each group of three Maxwell instructions.
+    displacement = 8 * (target + target // 3 - index - index // 3 - 1)
+    return 0xe24 << 52 | (displacement & 0xffffff) << 20 | pred << 16 | 0xf
+
+
+@unittest.skipUnless(os.environ.get('DMSH_TEST_XLATE'), 'set DMSH_TEST_XLATE to the offline translator')
+class MaxwellFlushReuse(unittest.TestCase):
+    def flushes(self, body, small_stack=False):
+        binary = code(s2r_tid(1), s2r_tid(2), s2r_tid(3), *body, sts(3, 8), EXIT)
+        return list(opcodes(translate(self, binary, small_stack=small_stack))).count(184)
+
+    def test_siblings_keep_separate_flushes(self):
+        body = [compare(2, 0, False), branch(4, 8, 0),
+                compare(1), select(1), branch(7, 10),
+                compare(1), select(2)]
+        self.assertEqual(self.flushes(body), 2)
+
+    def test_reassigned_input_is_a_new_value(self):
+        add = op(0x5c10, 48, rd=1, a=1, b=2)
+        body = [compare(1), select(1), sts(3, 16), add, compare(1), select(2)]
+        self.assertEqual(self.flushes(body), 2)
+
+    def test_constant_buffer_slot_and_offset(self):
+        def compare_buffer(slot, word):
+            return op(0x4bb, 52, a=RZ) | slot << 34 | word << 20 | 0xd << 48 | 1 << 47 | PT << 39 | 1 << 3 | PT
+
+        for slot, word, expected in ((3, 4, 1), (3, 5, 2), (4, 4, 2)):
+            with self.subTest(slot=slot, word=word):
+                body = [compare_buffer(3, 4), select(1), sts(3, 16), compare_buffer(slot, word), select(2)]
+                self.assertEqual(self.flushes(body), expected)
+
+    def test_deep_dominator_chain(self):
+        add = op(0x5c10, 48, rd=2, a=2, b=1)
+        for depth in (64, 6000):
+            with self.subTest(depth=depth):
+                body = [compare(1), select(1)]
+                for _ in range(depth):
+                    index = 3 + len(body)
+                    body.extend([add, compare(2, 0, False), branch(index + 2, index + 4, 0), sts(3, 16)])
+                body.extend([compare(1), select(1)])
+                self.assertEqual(self.flushes(body, small_stack=True), 1)

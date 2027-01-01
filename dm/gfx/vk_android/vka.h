@@ -344,6 +344,7 @@ int vka_fmt_of(int nvn_format, vka_fmt *f);         // 0 = no Vulkan format (log
 // Zero-shared memory is freed with its last image.
 enum { VKA_ZSHARE_OPTIMAL = 1, VKA_ZSHARE_LINEAR };
 typedef struct { VkDeviceMemory dm; uint64_t off, size; void *blk; uint32_t units; int z; } vka_imem;
+VkResult vka_imem_private(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m);
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m);   // allocated and bound, or the error with nothing allocated
 VkResult vka_imem_bind_zero(VkImage img, uint32_t type, const VkMemoryRequirements *mr, const void *key, uint32_t klen, vka_imem *m, int *fresh);   // bound to the zeroed allocation of its key (vka_zshare.h)
 VkResult vka_imem_bind_linear_zero(VkImage img, vka_imem *m, uint64_t *fresh_bytes);
@@ -639,10 +640,10 @@ uint64_t vka_shader_lib_id(void);        // the library played, as a hash of its
 uint64_t vka_shader_content(uint64_t key);           // key's entry in the game's library as a hash of its bytes (vka_shlib_entry_hash), 0 = not there (the cache stamp, vka_pckeep.h)
 vka_pck_ent *vka_shader_made(size_t *n);             // the game library's shaders this run made, with their entry hashes (malloc'd; the cache stamp)
 unsigned vka_shader_lib_differs(void);   // what the loaded library's modules do otherwise than this host's ABI (vka_abi_compat.h VKA_ABI_*; 0 = nothing, or none loaded yet)
-int vka_shader_no_attributes(uint64_t key);
+int vka_shader_no_attributes(const uint64_t keys[5]);   // the program's vertex shader (keys[0]), as a draw selects it, reads no vertex attributes
 int vka_shader_lib_stage(uint64_t key);     // -1 when absent
-int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library
-int vka_shader_absent(uint64_t key);        // no shader of key can be made this run (a library is there and lacks it): a prewarm record of an earlier version
+int vka_shader_lib_has(uint64_t key);       // key is an entry of the game's library, a mod's, a sibling program's or the run-time layer's
+int vka_shader_absent(uint64_t key);        // no shader of key can be made this run (a library is there, and neither it nor the run-time layer has key): a prewarm record of an earlier version
 int vka_shader_memu_key(uint64_t key);      // key is no library entry but a task / mesh shader's compute form or vertex shader (vka_memu.h VKA_MEMU_KEY_*: a run through compute)
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (vka_memu.c), malloc'd
 int vka_ndsr_candidate(const vka_shader *s);

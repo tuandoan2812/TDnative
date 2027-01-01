@@ -11,6 +11,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -150,6 +151,17 @@ final class PadFocus {
         }
     }
 
+    /** The paused screen explicitly focuses buttons even when Android keeps touch mode. */
+    static void pauseAction(View button) {
+        button.setForeground(new FocusFrame(button, frame(button.getContext(), button)));
+    }
+
+    static int direction(MotionEvent e, int held) {
+        if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return PadPanel.NONE;
+        int hat = PadPanel.stick(e.getAxisValue(MotionEvent.AXIS_HAT_X), e.getAxisValue(MotionEvent.AXIS_HAT_Y), held);
+        return hat != PadPanel.NONE ? hat : PadPanel.stick(e.getAxisValue(MotionEvent.AXIS_X), e.getAxisValue(MotionEvent.AXIS_Y), held);
+    }
+
     static void action(View button) {
         button.setDefaultFocusHighlightEnabled(false);
         button.setForeground(new ActionFrame(button));
@@ -235,7 +247,7 @@ final class PadFocus {
         ListView l = a == null ? null : a.getListView();
         if (l != null && l.isShown()) {
             if (l.getCheckedItemPosition() >= 0) l.setSelection(l.getCheckedItemPosition());
-            l.requestFocusFromTouch();
+            if (!l.requestFocusFromTouch()) hold(d, l);
             return;
         }
         View[] buttons = a == null ? new View[0] : new View[] {a.getButton(AlertDialog.BUTTON_NEGATIVE), a.getButton(AlertDialog.BUTTON_POSITIVE), a.getButton(AlertDialog.BUTTON_NEUTRAL)};

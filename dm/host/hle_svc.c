@@ -312,6 +312,13 @@ static uint64_t stack_try_place(uint64_t sb, uint64_t se, uint64_t sz, uint64_t 
     }
     return stack_find_gap(spans, n, sb, se, sz, align, off, guard, top_down);
 }
+void dm_guest_regions(uint64_t *as, uint64_t *as_n, uint64_t *stack, uint64_t *stack_n) {
+    mem_init();
+    if (as) *as = (uint64_t)(uintptr_t)g_as;
+    if (as_n) *as_n = g_reserve;
+    if (stack) *stack = (uint64_t)(uintptr_t)g_stack;
+    if (stack_n) *stack_n = g_stack_cap;
+}
 int dm_stack_region_matches(uint64_t start, uint64_t end) {
     mem_init();
     uint64_t sb = (uintptr_t)g_stack;
@@ -619,6 +626,55 @@ static int transfer_source_backed(uintptr_t address, size_t size) {
     int backed = map_source_backed(address, size) && !map_source_busy(address, size);
     pthread_mutex_unlock(&g_map_lock);
     return backed;
+}
+
+static int guest_as_range_backed_locked(uint64_t cand, uint64_t len) {
+    if (memory_contains((uintptr_t)g_heap, g_heap_cur, cand, len)) return 1;
+    int k = map_find(cand, len);
+    if (k && memory_contains(g_map[k - 1].base, g_map[k - 1].size, cand, len)) return 1;
+    if (memory_contains((uintptr_t)g_alias, g_alias_cap, cand, len) && !alias_unmapped(cand - (uintptr_t)g_alias, len)) return 1;
+    return 0;
+}
+
+// SDK 0 (36-bit process layout) omits address bits 36+ from HIPC buffer descriptors. Search every h<<36 slot
+// overlapping [g_as, g_as + g_reserve) for backed guest memory (live heap, mapped stack/shared memory, or mapped
+// alias pages). Returns 1 (*out = resolved) when a single backed candidate matches, 0 (*out = a36) when none does,
+// or -1 (*out = 0) when multiple backed candidates share the same low 36 bits (ambiguous).
+int dm_guest_as_resolve_36(uint64_t a36, uint64_t size, uint64_t *out) {
+    if (out) *out = a36;
+    if (!g_as || !g_reserve || !a36 || (a36 >> 36)) return 0;
+    uint64_t as_lo = (uintptr_t)g_as, as_hi = as_lo + g_reserve;
+    uint64_t h_lo = as_lo >> 36, h_hi = (as_hi - 1) >> 36;
+    uint64_t check_len = size ? size : 1;
+    int any_in_as = 0;
+    for (uint64_t h = h_lo; h <= h_hi; h++) {
+        uint64_t cand = a36 | (h << 36);
+        if (memory_contains(as_lo, g_reserve, cand, check_len)) { any_in_as = 1; break; }
+    }
+    if (!any_in_as) return 0;
+    uint64_t found = 0, second = 0;
+    pthread_mutex_lock(&g_map_lock);
+    for (uint64_t h = h_lo; h <= h_hi; h++) {
+        uint64_t cand = a36 | (h << 36);
+        if (!memory_contains(as_lo, g_reserve, cand, check_len)) continue;
+        if (!guest_as_range_backed_locked(cand, check_len)) continue;
+        if (!found) found = cand;
+        else { second = cand; break; }
+    }
+    pthread_mutex_unlock(&g_map_lock);
+    if (second) {
+        static _Atomic int nred;
+        if (atomic_fetch_add(&nred, 1) < 8)
+            LOG("[RED] [mem] SDK 0 36-bit IPC address %#llx (+%#llx) is ambiguous between backed guest ranges %#llx and %#llx",
+                (unsigned long long)a36, (unsigned long long)size, (unsigned long long)found, (unsigned long long)second);
+        if (out) *out = 0;
+        return -1;
+    }
+    if (found) {
+        if (out) *out = found;
+        return 1;
+    }
+    return 0;
 }
 
 int hle_map_transfer_memory(hle_transfer_mapping *mapping, uint32_t handle, uint64_t size, uint32_t owner_perm) {

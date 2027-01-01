@@ -7,6 +7,10 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 int main(void) {
+    CHECK(vksoft_drop_prefix(0, 3, 8, 68), "partly mapped finer layers");
+    CHECK(!vksoft_drop_prefix(0, 8, 8, 68), "no complete suffix");
+    CHECK(!vksoft_drop_prefix(0, 0, 8, 68), "newly complete finest mip");
+    CHECK(!vksoft_drop_prefix(1, 2, 8, 1), "single layer");
     // candidates: a packaged 2048x1024 BC7 texture with 12 levels
     const vksoft_tex bc = {2048, 1024, 12, 1, 4, 1, 1, 1, 0, 0};
     CHECK(vksoft_candidate(&bc), "a packaged 2048x1024 BC7 texture with 12 levels is a candidate");

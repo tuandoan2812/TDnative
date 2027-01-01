@@ -101,6 +101,44 @@ static void test_restore(void) {
     free(src); free(dst); free(tmp);
 }
 int main(void) {
+    static vkp_pending pending;
+    const uint64_t edge = 1ull << VKP_SHIFT, alias = edge * VKP_BUCKETS;
+    vkp_track(&pending, edge - 1, 2, 1);
+    vkp_track(&pending, edge, 1, 1);
+    CHECK(vkp_possible(&pending, 0, edge), "request ends inside a lazy pool");
+    CHECK(!vkp_possible(&pending, 2 * edge, 1), "disjoint page");
+    vkp_track(&pending, edge - 1, 2, 0);
+    CHECK(vkp_possible(&pending, edge, 1), "nested owner survives retirement");
+    vkp_track(&pending, alias + edge, 0, 1);
+    vkp_track(&pending, edge, 1, 0);
+    CHECK(vkp_possible(&pending, alias + edge, 1), "address collision keeps other pool");
+    vkp_track(&pending, alias + edge, 0, 0);
+    CHECK(!vkp_possible(&pending, edge, 1), "all owners gone");
+    CHECK(vkp_possible(&pending, 0, UINT64_MAX), "large ranges use exact scan");
+    {   // placed by parts: only the granules still to place are counted. The pool starts inside a bucket and its last granule is short
+        const uint64_t g = 16 * edge, base = 64 * edge + 4096, size = 3 * g + 5 * edge;
+        uint64_t map[1] = {0};
+        vkp_track_pool(&pending, map, base, size, g, 1);
+        CHECK(vkp_possible(&pending, base + g + 4 * edge, 4096), "nothing placed yet");
+        vkp_mark(&pending, map, base, size, g, base + g, base + 2 * g);
+        vkp_mark(&pending, map, base, size, g, base + g, base + 2 * g);   // (a second ask of the same part)
+        CHECK(!vkp_possible(&pending, base + g + 4 * edge, 4096), "inside the placed part");
+        CHECK(vkp_possible(&pending, base + 2 * g - 4096, 8192), "across its end");
+        CHECK(vkp_possible(&pending, base, 4096) && vkp_possible(&pending, base + size - 1, 1), "the other parts still count");
+        vkp_track(&pending, base + g, 2 * edge, 1);
+        CHECK(vkp_possible(&pending, base + g + edge, 4096), "another lazy pool over the placed part");
+        vkp_track(&pending, base + g, 2 * edge, 0);
+        vkp_mark(&pending, map, base, size, g, base + 3 * g, base + size);
+        CHECK(!vkp_possible(&pending, base + size - 4096, 4096), "the short last part");
+        vkp_track_pool(&pending, map, base, size, g, 0);
+        unsigned left = 0;
+        for (unsigned i = 0; i < VKP_BUCKETS; i++) left += atomic_load(&pending.count[i]);
+        CHECK(!left, "every count given back (%u)", left);
+        vkp_track_pool(&pending, NULL, base, size, g, 1);
+        CHECK(vkp_possible(&pending, base + g + 4 * edge, 4096), "no map: the whole pool");
+        vkp_track_pool(&pending, NULL, base, size, g, 0);
+        CHECK(!vkp_possible(&pending, base + g + 4 * edge, 4096), "no map: given back");
+    }
     test_restore();
     CHECK(vkp_mask(0, 1, 4096) == 1 && vkp_mask(4096, 4097, 16384) == 15, "host page rounding");
     CHECK(vkp_mask(131071, 131073, 4096) == 0x80000000u && vkp_mask(131072, 131073, 4096) == 1, "boundary");

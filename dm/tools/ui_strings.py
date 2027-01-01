@@ -173,6 +173,9 @@ def scan(path):
                 while src[i] != '"': i += 2 if src[i] == '\\' else 1
             i += 1
         for lm in LIT_RE.finditer(src[start:i]):
+            # Environment arrays also contain assignment prefixes such as TU_DEBUG= followed by a value.
+            if re.fullmatch(r'[A-Z][A-Z0-9]*_[A-Z0-9_]+=', lm.group(1)):
+                continue
             if is_text(lm.group(1)):
                 found.append((src.count('\n', 0, start + lm.start()) + 1, lm.group(1)))
     found += sentences(path)

@@ -7,6 +7,13 @@
 #define VKA_FMTLIST_H
 #include <stdint.h>
 
+// RGB5A1 guest bits fit A1R5G5B5 if the red and blue selectors trade places.
+// VkComponentSwizzle values 0..6 are identity, zero, one, R, G, B, A.
+static inline unsigned vkfl_rgb5a1(unsigned selector, unsigned output) {
+    unsigned lane = selector ? selector : 3 + output;
+    return lane == 3 ? 5 : lane == 5 ? 3 : lane;
+}
+
 enum { VKFL_MAX = 4 };   // learned formats one image takes at most (vka_tex.c VL_PER_IMAGE)
 typedef struct {
     int any;                 // DM_VK_UBWC=0: MUTABLE_FORMAT without a list, views of any format

@@ -352,7 +352,7 @@ def validate_stub(rule):
         required = {'name', 'build_id', 'locate', 'stub', 'reviewed', 'anchor', 'others'}
         if set(rule) != required or not all(callable(rule[k]) for k in ('locate', 'stub')):
             raise ValueError('incomplete image locator or stub')
-        if not rule['reviewed'] or not rule['others'] or len(set(rule['others'])) != len(rule['others']):
+        if not rule['reviewed'] or not isinstance(rule['others'], (tuple, list)) or len(set(rule['others'])) != len(rule['others']):
             raise ValueError('expected reviewed sites and unique companion names')
         if len(rule['build_id']) != 32 or any(c not in '0123456789abcdef' for c in rule['build_id']):
             raise ValueError('expected a registered main build ID')

@@ -153,3 +153,27 @@ BINDING = [
      'why': 'the stub above, placed at 1.3.0\'s addresses: the matched rule would serve it once its functions are fingerprinted',
      'blocked': "1.3.0's main is on neither drive to fingerprint (v458752 is the update on them)"},
 ]
+
+from engine_patches import _locate_ktgl_kids_read_ahead, ktgl_kids_read_ahead_reserve
+from nso_match import MatchError
+
+def kids_allocation(module):
+    start, call = _locate_ktgl_kids_read_ahead(module)
+    if call != kids_site:
+        raise MatchError('unexpected KIDS allocation call or register')
+    return start, call, {}
+
+kids_site = {'call_off': 0x26c, 'alloc_reg': 8}
+MATCH_STUBS = {'main': [{
+    'name': 'KIDS read-ahead heap reserve',
+    'build_id': 'e5f275b5d0889899e55de1a164eef060',
+    'anchor': 'KIDS async allocation, counter and direct-read fallback',
+    'locate': kids_allocation, 'others': (),
+    'stub': ktgl_kids_read_ahead_reserve, 'reviewed': [kids_site],
+}]}
+BINDING.append({
+    'what': 'KIDS read-ahead heap reserve', 'now': 'build', 'goal': 'engine', 'purpose': 'memory',
+    'checked': 'Age of Calamity 1.4.1 on nxnative and synthetic allocator tests',
+    'blocked': 'other KTGL builds need their allocator vtables and direct-read fallback verified',
+    'why': 'leave room for texture staging on the heap shared with asynchronous file reads',
+})

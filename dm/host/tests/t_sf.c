@@ -5,6 +5,9 @@
 #undef HLE_FORCE
 #define HLE_FORCE(mangled, why, ret, cname, ...) static ret cname(__VA_ARGS__)
 #include "../hle_sf.c"
+static int matches;
+static module_t test_mods[2]; module_t *g_mod = test_mods; int g_nmod;
+int dm_guest_as_resolve_36(uint64_t a, uint64_t n, uint64_t *out) { (void)n; *out = a | (1ull << 36); return matches; }
 #include "../hle_irs.c"
 
 static int checks, fails, events;
@@ -205,7 +208,40 @@ static void test_shared_session(void) {
     CHECK(session.closes == 1, "closing the last handle destroys the service once");
 }
 
+static int major_version = -1;
+int dm_sdk_major(void) { return major_version; }
 int main(void) {
+    uint64_t ptr;
+    matches = 1;
+    CHECK(!sf_desc_addr(42, 0, 0, 8, &ptr) && ptr == 42, "unknown SDK retains address");
+    major_version = 0;
+    CHECK(!sf_desc_addr(42, 0, 0, 8, &ptr) && ptr == (1ull << 36) + 42, "SDK 0 unique");
+    // Modules and host stacks lie above bit 36 on Android, on their own 64 GiB windows, and a module may cross from one to the next
+    const uint64_t base = (0x7aull << 36) + 0xfffff0000ull;
+    g_nmod = 1; test_mods[0].base = (uint8_t *)(uintptr_t)base; test_mods[0].key_page_off = 0x30000;
+    CHECK(sf_desc_addr(0xffff1000u, 15, 0, 8, &ptr) < 0, "a module and guest memory with the same low bits");
+    matches = 0;
+    CHECK(!sf_desc_addr(0xffff1000u, 15, 0, 8, &ptr) && ptr == base + 0x1000, "a buffer in a module's data");
+    CHECK(!sf_desc_addr(0x10000u, 0, 0, 0x10000, &ptr) && ptr == base + 0x20000, "a module over a 64 GiB boundary, up to its end");
+    CHECK(!sf_desc_addr(0x10000u, 0, 0, 0x10001, &ptr) && ptr == 0x10000, "a buffer longer than the module is not in it");
+    test_mods[0].ro_off = 0x2000; matches = 1;
+    CHECK(!sf_desc_addr(0xffff1000u, 15, 0, 8, &ptr) && ptr == ((1ull << 36) | 0xfffff1000ull), "a module's code holds no buffer: the guest memory with the same low bits");
+    test_mods[0].ro_off = 0; matches = 0;
+    test_mods[0].nro = 1;
+    CHECK(!sf_desc_addr(0xffff1000u, 15, 0, 8, &ptr) && ptr == 0xfffff1000ull, "an NRO the game has not loaded holds no buffer");
+    atomic_store(&test_mods[0].loaded, 1);
+    CHECK(!sf_desc_addr(0xffff1000u, 15, 0, 8, &ptr) && ptr == base + 0x1000, "a loaded NRO does");
+    g_nmod = 0;
+    uint64_t local = 0, at = (uint64_t)(uintptr_t)&local;
+    CHECK(!sf_desc_addr((uint32_t)at, (uint32_t)(at >> 32) & 15, 0, sizeof local, &ptr) && ptr == at, "a buffer on the calling thread's stack");
+    g_nmod = 1; test_mods[0].base = (uint8_t *)(uintptr_t)((at & ~0xfffull) ^ (3ull << 36));
+    CHECK(sf_desc_addr((uint32_t)at, (uint32_t)(at >> 32) & 15, 0, sizeof local, &ptr) < 0, "a module and the stack with the same low bits");
+    g_nmod = 0;
+    CHECK(!sf_desc_addr(42, 0, 0, 8, &ptr) && ptr == 42, "no mapping retains address");
+    matches = -1;
+    CHECK(sf_desc_addr(42, 0, 0, 8, &ptr) < 0, "multiple mappings");
+    CHECK(!sf_desc_addr(42, 0, 2, 8, &ptr) && ptr == (2ull << 36) + 42, "explicit high bits");
+    matches = 0; major_version = -1;
     test_shared_session();
     uint32_t m[0x40], h = 0;
     CHECK(h_sf_Connect(&h, "olsc:u") == RES_OK && h, "olsc:u is served");

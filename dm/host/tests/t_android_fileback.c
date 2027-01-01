@@ -70,6 +70,8 @@ static void test_fragmentation(void) {
 }
 
 int main(void) {
+    CHECK(vkfb_supported(4096), "4 KiB pagemap");
+    CHECK(!vkfb_supported(16384) && !vkfb_supported(-1) && !vkfb_supported(0), "incompatible pagemap");
     test_fragmentation();
     const char *dir = getenv("TMPDIR"); if (!dir || !*dir) dir = "/tmp";
     struct sigaction sa = {0}; sa.sa_sigaction = on_segv; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, NULL);

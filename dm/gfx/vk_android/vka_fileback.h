@@ -40,6 +40,8 @@
 #endif
 
 enum { VKFB_PG = 4096 };
+// Pagemap entries and fixed mappings both use the kernel page granule.
+static inline int vkfb_supported(long page_size) { return page_size == VKFB_PG; }
 typedef struct { uintptr_t lo, hi; } vkfb_run;   // a readable run of the range
 
 // An unlinked file in dir: O_TMPFILE, else a named one unlinked at once. -1 with *err set when neither works

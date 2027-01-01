@@ -8,6 +8,12 @@ static int fails;
 enum { RGBA8 = 37, RGBA8_SRGB = 43, R32_UINT = 98, R32_SFLOAT = 100, B10G11R11 = 122, E5B9G9R9 = 123 };   // VkFormat values
 
 int main(void) {
+    for (unsigned word = 0; word <= 65535; word++) {
+        unsigned guest[] = {0, 0, 1, word & 31, word >> 5 & 31, word >> 10 & 31, word >> 15};
+        unsigned host[] = {0, 0, 1, guest[5], guest[4], guest[3], guest[6]};
+        for (unsigned dest = 0; dest < 4; dest++) for (unsigned sel = 0; sel <= 6; sel++)
+            CHECK(host[vkfl_rgb5a1(sel, dest)] == guest[sel ? sel : dest + 3], "RGB5A1 %x selector %u", word, sel);
+    }
     // an image without a list: views in its own format only
     vkfl none = {0}; uint32_t e[2 + VKFL_MAX];
     CHECK(vkfl_has(&none, RGBA8, RGBA8) && !vkfl_has(&none, RGBA8, R32_UINT) && !vkfl_has(&none, RGBA8, 0), "no list: its own format only");

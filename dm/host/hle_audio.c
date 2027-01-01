@@ -358,7 +358,7 @@ static uint32_t aa_feed_target(int on, int host_out, int low_latency, int32_t bu
     if (on < 0 ? host_out || !slow : !on) return 0;
     return (b < FEED_MIN_BURST && !low_latency ? FEED_MIXER : b) + RATE / 200;
 }
-struct aa_out { AAudioStream *s; aout *a; int rate, ch, xruns, trace_pcm, previous; pcm_stats pcm; int16_t block[4096]; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost;
+struct aa_out { AAudioStream *s; aout *a; int rate, ch, xruns, trace_pcm, previous; pcm_stats pcm; int16_t block[4096]; nx_rs rs; int16_t *scratch; uint32_t scratch_frames; _Atomic int lost, error; int use_mixer;
                 int16_t *ring; uint32_t target; _Atomic uint32_t rh, rt; pthread_t ft; _Atomic int frun; int fon; };   // the ring, in frames of 48 kHz at the device's channels
 static void *aa_feeder(void *p) {
     struct aa_out *o = p; aout *a = o->a; int16_t tmp[FEED_CHUNK * FEED_MAXCH];
@@ -472,19 +472,33 @@ static aaudio_data_callback_result_t aa_render(AAudioStream *s, void *ctx, void 
 }
 static void aa_error(AAudioStream *s, void *ctx, aaudio_result_t err) {
     (void)s;
-    if (err == AAUDIO_ERROR_DISCONNECTED || err == AAUDIO_ERROR_TIMEOUT || err < 0)
-        atomic_store(&((struct aa_out *)ctx)->lost, 1);
+    if (err == AAUDIO_ERROR_DISCONNECTED || err == AAUDIO_ERROR_TIMEOUT || err < 0) {
+        struct aa_out *out = ctx;
+        atomic_store(&out->error, err);
+        atomic_store(&out->lost, 1);
+    }
 }   // no stream call here: the next start reopens
 static void aa_close(struct aa_out *o) {
     if (o->s) { AAudioStream_close(o->s); o->s = NULL; }
     free(o->scratch); o->scratch = NULL; o->scratch_frames = 0;
     aa_feed_stop(o); free(o->ring); o->ring = NULL;
 }
+// Called only by the active playback watchdog. Route changes keep the
+// requested latency. A stalled output can switch independently of the others.
+static int aa_change_mode(struct aa_out *out, int mode, int lost) {
+    if (out->use_mixer || mode != AAUDIO_PERFORMANCE_MODE_LOW_LATENCY) return 0;
+    int error = atomic_load(&out->error);
+    if (error != AAUDIO_ERROR_TIMEOUT && (error || lost)) return 0;
+    out->use_mixer = 1;
+    atomic_store(&out->lost, 1);  // force a new builder even if stop succeeds
+    return 1;
+}
+
 static aaudio_result_t aa_try(struct aa_out *o, int rate) {
     AAudioStreamBuilder *b = NULL; aaudio_result_t r = AAudio_createStreamBuilder(&b);
     if (r != AAUDIO_OK) return r;
     AAudioStreamBuilder_setDirection(b, AAUDIO_DIRECTION_OUTPUT);
-    AAudioStreamBuilder_setPerformanceMode(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setPerformanceMode(b, o->use_mixer ? AAUDIO_PERFORMANCE_MODE_NONE : AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);   // several outputs at once (a game's middleware and the audio renderer)
     AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_I16);
     AAudioStreamBuilder_setChannelCount(b, o->ch);
@@ -499,7 +513,7 @@ static aaudio_result_t aa_try(struct aa_out *o, int rate) {
     return r;
 }
 static aaudio_result_t aa_open(struct aa_out *o) {
-    aa_close(o); atomic_store(&o->lost, 0);
+    aa_close(o); atomic_store(&o->error, 0); atomic_store(&o->lost, 0);
     aaudio_result_t r = aa_try(o, RATE);
     if (r != AAUDIO_OK) { aaudio_result_t r0 = r; r = aa_try(o, 0); if (r == AAUDIO_OK) LOG("[RED] audio #%d: no 48 kHz stream (%s): resampling to the device's rate", o->a->id, AAudio_convertResultToText(r0)); }
     if (r != AAUDIO_OK) { LOG("[RED] audio #%d: AAudio cannot open an output stream (%s)", o->a->id, AAudio_convertResultToText(r)); atomic_store(&o->lost, 1); return r; }
@@ -625,6 +639,8 @@ static uint64_t wd_stall_ns(void) {
     }
     return ns;
 }
+// The watchdog itself did not run for the stall time: the whole process stood still and its callbacks with it, which says nothing about the stream
+static int wd_late(uint64_t last, uint64_t now) { return last && now > last && now - last > wd_stall_ns(); }
 typedef struct { audio_stats stats; int id, ch, xruns; } audio_report;
 // Both consumers hold g_aos_lock. A local copy owns every log argument, so a slow log cannot hold up registry changes or retain a closed output.
 static int stats_take(aout *a, audio_report *r) {
@@ -665,11 +681,11 @@ static void stats_drain(void) {
     for (int i = 0; i < n; i++) stats_log(&reports[i]);
 }
 static void *au_watchdog(void *p) {
-    (void)p;
+    (void)p; uint64_t last = 0;
     for (;;) {
         usleep((dm_guest_suspended() ? 10 : 1) * WD_TICK_MS * 1000);   // suspended (dm_guest_suspend): every 0.5 s, the outputs stand still
         pthread_mutex_lock(&g_aos_lock);
-        uint64_t t = now_ns();
+        uint64_t t = now_ns(); int late = wd_late(last, t); last = t;
         for (int i = 0; i < AOMAX; i++) {
             aout *a = g_aos[i]; if (!a || !a->au) continue;
             uint64_t n = atomic_load_explicit(&a->cb_n, memory_order_relaxed);
@@ -677,13 +693,21 @@ static void *au_watchdog(void *p) {
 #if PLAT_ANDROID
             if (a->au && atomic_load(&((struct aa_out *)a->au)->lost)) lost = 1;
 #endif
+            if (late && !lost) { a->wd_n = n; a->wd_t = t; }
             if (a->backend != BK_AU || g_suspended) {
                 if (g_suspended) { a->wd_n = n; a->wd_t = t; }
             } else if (lost || (n == a->wd_n && t - a->wd_t > wd_stall_ns())) {
+                int changed = 0;
+#if PLAT_ANDROID
+                struct aa_out *out = a->au;
+                if (out->s && AAudioStream_getState(out->s) != AAUDIO_STREAM_STATE_DISCONNECTED)
+                    changed = aa_change_mode(out, AAudioStream_getPerformanceMode(out->s), lost);
+                if (changed) LOG("audio #%d: retrying this output with the Android mixer", a->id);
+#endif
                 LOG("[RED] audio #%d: the device has not called back for %.0f ms while playing%s: the silent sink stands in, retrying the AudioUnit",
                     a->id, (t - a->wd_t) / 1e6, lost ? " (stream lost/error)" : "");
                 au_stop(a->au); a->backend = BK_NONE; null_start(a);
-                a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = t + (uint64_t)a->retry_ms * 1000000;
+                a->stalled = 1; a->retry_ms = a->retry_ms ? (a->retry_ms < 8000 ? a->retry_ms * 2 : 8000) : 1000; a->retry_at = changed ? t : t + (uint64_t)a->retry_ms * 1000000;
             } else if (n != a->wd_n) {
                 a->retry_ms = 0;
                 a->wd_n = n; a->wd_t = t;

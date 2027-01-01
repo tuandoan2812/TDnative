@@ -217,6 +217,16 @@ public final class LauncherJvmTest {
         // The DLSS stand-in's Upscaler row (build.gradle dlssOf, the 17th column, after fps_limit): only with "1"
         check(!l.get(0).dlss && !lim.dlss && Profile.parse("04007EF01F8AE000\tF\t0\tx\t\t\t\t\t\t\t\t\t\t\t\t\t1").get(0).dlss
                 && !Profile.parse("04007EF01F8AE000\tF\t0\tx\t\t\t\t\t\t\t\t\t\t\t\t1\t").get(0).dlss, "dlss column");
+        String fp16Row = "0400FFFF00000001\tM\t0\tx" + "\t".repeat(35);
+        List<String> fp16 = new java.util.ArrayList<>();
+        Profile.addFp16Env(fp16, Profile.parse(fp16Row + "TU_DEBUG=syncdraw").get(0));
+        check(fp16.equals(List.of("TU_DEBUG=syncdraw,fp16", "FD_MESA_DEBUG=fp16")), "Fast FP16 keeps draw serialization");
+        fp16.clear();
+        Profile.addFp16Env(fp16, Profile.parse(fp16Row + "FD_MESA_DEBUG=nobin TU_DEBUG=sysmem,fp16").get(0));
+        check(fp16.equals(List.of("TU_DEBUG=sysmem,fp16", "FD_MESA_DEBUG=nobin,fp16")), "preserve both lists without duplicate flags");
+        fp16.clear();
+        Profile.addFp16Env(fp16, l.get(0));
+        check(fp16.equals(List.of("TU_DEBUG=fp16", "FD_MESA_DEBUG=fp16")), "Fast FP16 without profile defaults");
         // guest_vk high_rate (build.gradle highRateOf, the 37th column): only with "1"; its frame limit list adds 120 and 90 where the display's fastest mode reaches them
         check(Profile.parse("0400FFFF00000001\tM\t0\tx" + "\t".repeat(33) + "1").get(0).highRate && !Profile.parse("0400FFFF00000001\tM\t0\tx" + "\t".repeat(32) + "1\t").get(0).highRate
                 && !l.get(0).highRate, "high_rate column");

@@ -120,6 +120,9 @@ int svc_nro_deactivate(module_t *m);   // mark inactive under the memory map loc
 void dm_device_share(const void *p, uint64_t size, int share);   // guest memory a device maps (share 1) or no longer maps (0): Horizon's DeviceShared attribute, which refuses unmapping it (hle_svc.c)
 void *module_sym(module_t *m, const char *name);
 int dm_sdk_modules(module_t **out, int max);   // modules holding Nintendo's SDK: sdk first, then subsdk0, subsdk1, ... (loader.c)
+void dm_guest_regions(uint64_t *, uint64_t *, uint64_t *, uint64_t *);
+int dm_guest_as_contains(uintptr_t);
+int dm_guest_as_resolve_36(uint64_t, uint64_t, uint64_t *);
 int dm_sdk_major(void);   // SDK major version from the SDK modules' version string (loader.c); -1 = unknown
 int dm_sdk_ounce(void);   // 1 when an SDK module was built for the Switch 2 (its spec string "spec: Ounce", loader.c)
 int dm_sdk_nvn1_minor(void);   // the minor version from older NVN's own nvnDeviceGetInteger switch, or -1 if its layout is unrecognized

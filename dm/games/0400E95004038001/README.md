@@ -32,8 +32,13 @@ Game settings › **Aspect ratio** (`game.tsv` `aspect` rows: `21:9`, `4:3`, `10
 - Shader split (`shader_map.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_pairs.tsv`, `shader_files.tsv`): 22,561 shaders (compute 33, geometry 3, pixel 16,330, vertex 6,195; sources: 22,555 RomFS/add-on, 6 `main`), 33 compute answers, 16,955 variation pairs.
 - `window_table` candidate at `main+0xc346b4` (`2560x1440,3840x2160,3072x1728,2560x1440,1920x1080,1536x864,1280x720`, same 7-entry shape as XC3 S2E; not yet enabled until verified on device).
 
+## Found on this game
+
+- [A same-core handoff waits without a timer per handoff](../../../docs/reference/threads.md#a-same-core-handoff-waits-without-a-timer-per-handoff): `WorkerThread0` (priority 43) shares core 0 with the main thread (priority 44), which hands it work about 3,360 times a second. In the Argentum Bazaar (about 2,600 draws; AYN Odin 3, Snapdragon 8 Elite, Adreno 830, Android 15, Turnip Gen8 V41, 1080p) each handoff cost about 90 µs with the 50 µs polls: about 30 % of the main thread's time went into them and the game ran at about 51 fps, with 9.6 ms of GPU work a frame. Woken by the block, it runs at 60 fps, with the same GPU time and core clock.
+
 ## Open
 
 - Daytime Argentum Bazaar shows a sharp bright rectangle that fades at dusk (`17:43`–`18:18`) and disappears at night (`19:44`). Verified independent of `xc2_wide.c` (`16:9` vs `22:9`), `DM_VK_DLSS` (FSR 3.1 vs bilinear), Turnip vs Qualcomm, `DM_VK_NDSR=4` vs `1`, compute (`stage 5`), and geometry (`stage 2`); exact fragment shader key bisect remains.
+- **Open, Qualcomm's driver:** on 512.800.72 (AYN Odin 3, Adreno 830) much of the scenery at Goldmouth Return Port is flat dark blue or missing, the ground included, while the characters and the interface look right. No `[RED]` line names it, and the cause is not known. No such fault was seen in the runs on Turnip on the same phone.
 - Verify `languages` fallback, `xfb_gs` / `tiled_wb_target`, `readiness.tsv` caps (`library_caps.py`), `window_table` (`main+0xc346b4`), cutscenes, and Torna (`aoc1.ard`).
 - Note: `DM_ROMFS_PROGRAM_0 is unset` appears once at boot (harmless `fs::MountRom(chk, program index 0)` check).

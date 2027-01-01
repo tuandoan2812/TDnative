@@ -14,6 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Only drop a prefix when the entire sampled suffix is resident.
+// A fallback view of the last incomplete level is insufficient evidence.
+static inline int vksoft_drop_prefix(uint32_t first, uint32_t complete, uint32_t levels, uint32_t layers) {
+    return layers > 1 && first < complete && complete < levels;
+}
+
 typedef struct {
     uint32_t w, h, levels, samples, block_w;
     int has_layout, has_mem, is_2d, sparse_pool, linear;   // is_2d: target 2D or 2D array

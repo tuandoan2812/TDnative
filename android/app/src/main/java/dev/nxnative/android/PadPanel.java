@@ -92,6 +92,13 @@ final class PadPanel {
     /** A held direction moves again after this many ms: the n-th repeat (0: the first, after the press) */
     static long repeatDelay(int n) { return n == 0 ? 400 : 90; }
 
+    /** Pause starts on Resume, with Settings and Stop following it in reading order. */
+    static int pauseIndex(int current, int count, int dir, boolean rtl) {
+        if (dir != LEFT && dir != RIGHT) return current;
+        int step = (dir == RIGHT) != rtl ? 1 : -1;
+        return Math.max(0, Math.min(count - 1, Math.max(0, current) + step));
+    }
+
     /** A radio group's next choice from cur by delta (-1, +1), over the ones that can be chosen; cur when there is none */
     static int step(boolean[] can, int cur, int delta) {
         for (int i = cur + delta; i >= 0 && i < can.length; i += delta) if (can[i]) return i;

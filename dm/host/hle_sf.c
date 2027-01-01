@@ -190,7 +190,41 @@ HLE_FORCE("_ZN2nn2sf4hipc6client18DuplicateSessionExEPNS_3svc6HandleES4_j", "con
 // A request on a host session. The message (Atmosphère / libnx): HIPC header {u16 type, X / A / B / W descriptor counts; data word count, special header flag}, the special header (process ID,
 // copied and moved handles) and the descriptors, then the data words, whose CMIF part starts 16-byte aligned to the buffer. X descriptors are 2 words {index:6, address 36..41:6, address
 // 32..35:4, size:16; address low}, A / B / W 3 words {size low; address low; mode:2, address 36..57:22, size 32..35:4, address 32..35:4}
-static uint64_t sf_desc_addr(uint32_t lo, uint32_t mid4, uint32_t hi) { return lo | (uint64_t)mid4 << 32 | (uint64_t)hi << 36; }
+// The address in [lo, lo + len) whose low 36 bits are a's and with size bytes of the region from it on; 0 when none
+static uint64_t sf_low36_in(uint64_t lo, uint64_t len, uint64_t a, uint64_t size) {
+    uint64_t off = (a - lo) & ((UINT64_C(1) << 36) - 1);
+    return off < len && size <= len - off ? lo + off : 0;
+}
+// SDK 0 writes only the low 36 bits of a buffer's address. The buffer is in backed guest memory, in a loaded module (its constants and data; no buffer is in its code) or on the calling thread's stack, each of which Android
+// maps above bit 36: the one of them with these low bits is the address. More than one: the request fails rather than read or write memory that is not the game's buffer.
+// None: the address stays as the SDK wrote it
+static int sf_desc_addr(uint32_t lo, uint32_t mid4, uint32_t hi, uint64_t size, uint64_t *out) {
+    uint64_t a = lo | (uint64_t)mid4 << 32 | (uint64_t)hi << 36;
+    *out = a;
+    if (!a || hi || dm_sdk_major() != 0) return 0;
+    uint64_t found = 0, c = 0, top = 0, len = 0, other = 0;
+    int guest = dm_guest_as_resolve_36(a, size, &c);
+    if (guest < 0) return -1;
+    if (guest) found = c;
+    for (int i = 0; i < g_nmod && !other; i++) {
+        const module_t *m = &g_mod[i];
+        if (m->nro && !atomic_load(&m->loaded)) continue;
+        if ((c = sf_low36_in((uint64_t)(uintptr_t)m->base + m->ro_off, m->key_page_off - m->ro_off, a, size))) { if (found) other = c; else found = c; }
+    }
+    if (!other) {
+        plat_thread_stack(&top, &len);
+        // A game thread's own stack is guest memory or a module's data, found above: the same address is no second one
+        if ((c = sf_low36_in(top - len, len, a, size)) && c != found) { if (found) other = c; else found = c; }
+    }
+    if (other) {
+        static _Atomic int nred;
+        if (atomic_fetch_add(&nred, 1) < 8)
+            LOG("[RED] sf: SDK 0's 36-bit buffer address %#llx (+%#llx) is ambiguous between %#llx and %#llx", (unsigned long long)a, (unsigned long long)size, (unsigned long long)found, (unsigned long long)other);
+        return -1;
+    }
+    if (found) *out = found;
+    return 0;
+}
 HLE_FORCE("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a request on a session (svcSendSyncRequest) → answered by the host for its sessions", Result, h_sf_Send,
           uint32_t h, uint32_t *m, uint64_t size) {
     pthread_mutex_lock(&g_sf_mu);
@@ -220,10 +254,15 @@ HLE_FORCE("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a request 
         for (unsigned k = 0; k < (sh >> 5 & 15); k++, p++) if (q.nmove < 4) q.move[q.nmove++] = *p;
     }
     if ((uint64_t)(p - m + 2 * nx + 3 * (na + nb + nw)) * 4 > size) { ret = 0xe401u; goto out; }
-    for (unsigned k = 0; k < nx; k++, p += 2)
-        if (q.nx < 4) { q.x[q.nx].p = (uint8_t *)(uintptr_t)sf_desc_addr(p[1], p[0] >> 12 & 15, p[0] >> 6 & 63); q.x[q.nx++].size = p[0] >> 16; }
+    for (unsigned k = 0; k < nx; k++, p += 2) {
+        uint64_t addr, n = p[0] >> 16;
+        if (sf_desc_addr(p[1], p[0] >> 12 & 15, p[0] >> 6 & 63, n, &addr)) { ret = 0xe401u; goto out; }
+        if (q.nx < 4) { q.x[q.nx].p = (uint8_t *)(uintptr_t)addr; q.x[q.nx++].size = n; }
+    }
     for (unsigned k = 0; k < na + nb + nw; k++, p += 3) {
-        uint8_t *a = (uint8_t *)(uintptr_t)sf_desc_addr(p[1], p[2] >> 28, p[2] >> 2 & 0x3fffff); uint64_t n = p[0] | (uint64_t)(p[2] >> 24 & 15) << 32;
+        uint64_t addr, n = p[0] | (uint64_t)(p[2] >> 24 & 15) << 32;
+        if (sf_desc_addr(p[1], p[2] >> 28, p[2] >> 2 & 0x3fffff, n, &addr)) { ret = 0xe401u; goto out; }
+        uint8_t *a = (uint8_t *)(uintptr_t)addr;
         if (k < na) { if (q.na < 4) { q.a[q.na].p = a; q.a[q.na++].size = n; } }
         else if (k < na + nb) { if (q.nb < 4) { q.b[q.nb].p = a; q.b[q.nb++].size = n; } }
     }

@@ -4395,7 +4395,7 @@ UNITY_NVN2_HEADER = '<37i'
 COMMON, TREES = None, {}   # Unity common strings and borrowed type trees (given when the pool starts)
 ZDICTS, _ZD = {}, {}       # zstd dictionaries by ID (given when the pool starts) and their digested form in this process
 
-LARGE_FILE = int(os.environ.get('DM_SPLIT_LARGE', 256 << 20))   # bytes: a file read whole at least this large is read by one pool worker at a time (scan_file_in)
+LARGE_FILE = int(os.environ.get('DM_SPLIT_LARGE', 256 << 20))   # bytes: threshold for mapping and sharing the large-file scan budget
 LARGE_LOCK = None   # the pool's lock for such files; None in this process (InProcess runs one job at a time)
 
 def _pool_init(common, trees, zdicts={}, large_lock=None):
@@ -5789,7 +5789,7 @@ def scan_file_in(args):
     if head[:8] == DBX:   # DrinkBox's shader container (shaders.dat.nx): one whole-file format, blocks self-checking
         with open(path, 'rb') as f: found += dbx_shaders(f.read(), '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
-    # a file read whole: one of LARGE_FILE bytes or more is read by one worker at a time (LARGE_LOCK). Orbitals Deluxe Edition has a 6.4 GB IoStore container and
+    # Bound simultaneous whole-file scans. Orbitals Deluxe Edition has a 6.4 GB IoStore container and
     # 0.1 to 0.9 GB videos; with every worker holding one, its full scan ran a 32 GB PC out of memory. Their shader markers occur in them by chance, so they are read
     if head[:4] == FALCOM_PKA:
         falcom_pka_shaders(path, rel, falcom_pka_index(path, '/' + rel), found)
@@ -5807,11 +5807,16 @@ def scan_file_in(args):
                     if entries is not None:
                         falcom_pkg_shaders(d, entries, '/' + rel, found)
                         return rel, uniq_keys(found), var_pairs(found), trees
-    large = head[:4] != ZSTD_MAGIC and LARGE_LOCK is not None and os.path.getsize(path) >= LARGE_FILE
-    if large: LARGE_LOCK.acquire()
+    lock = LARGE_LOCK
+    if lock is None or head[:4] == ZSTD_MAGIC or (size := os.path.getsize(path)) < LARGE_FILE:
+        return scan_whole(path, rel, head, found, trees, job=args)
+    if isinstance(lock, ScanBudget):
+        # A compressed file's length does not bound its decoded contents.
+        lock.acquire(None if head.startswith((b'UnityFS\0', b'\x1f\x8b\x08')) else size)
+    else:
+        lock.acquire()
     try: return scan_whole(path, rel, head, found, trees, job=args)
-    finally:
-        if large: LARGE_LOCK.release()
+    finally: lock.release()
 
 def copy_zstd(stream, spool, path, limit):
     while block := stream.read(1 << 20):
@@ -6080,9 +6085,10 @@ class Interpreters:
         try:
             from concurrent import interpreters as ci
             self.jobs, self.results, self.large, self.stop = (ci.create_queue() for _ in range(4))
-            self.large.put(1)
+            budget = scan_budget(self.n)
+            self.large.put((budget, budget))
             # rescue() can be reading a whole file while workers scan the next batch.
-            _pool_init(*self.init, Token(self.large))
+            _pool_init(*self.init, ScanBudget(self.large))
             global _OODLE_TURN
             _OODLE_TURN = os.pipe(); os.write(_OODLE_TURN[1], b'x')
             env, argv, path = json.dumps(dict(os.environ)), json.dumps(sys.argv), json.dumps([os.path.dirname(os.path.abspath(__file__)), *sys.path])
@@ -6159,17 +6165,41 @@ def rescue(todo, results):
 
 PROGRESS = [0.0]   # when the last progress line was printed (time.monotonic)
 
-class Token:
-    """A lock shared by the worker interpreters: a queue that holds one item while it is free"""
-    def __init__(self, q): self.q = q
-    def acquire(self):
-        from concurrent.interpreters import QueueEmpty
+def scan_budget(workers):
+    """Bytes of concurrent large reads, after reserving the ordinary worker footprints."""
+    free = available_mib()
+    spare = 0 if free is None else free - 1024 - workers * 512
+    # Leave most spare RAM for decoded data and the publisher. A single
+    # oversized file can still run exclusively, even with no memory estimate.
+    if spare <= 0: return 1
+    return max(1, min(1024, spare // 4)) << 20
+
+
+class ScanBudget:
+    """The queue holds (remaining, total) bytes. Take an entire reservation atomically."""
+    def __init__(self, q):
+        self.q = q
+        self.held = 0
+
+    def acquire(self, size=None):
         while True:
-            try: self.q.get_nowait(); return
-            except QueueEmpty:
-                if STOPPED and STOPPED(): raise KeyboardInterrupt from None
-                time.sleep(0.01)
-    def release(self): self.q.put(1)
+            if STOPPED and STOPPED(): raise KeyboardInterrupt
+            free, total = self.q.get()
+            # At most two readers including a parent retry. A smaller budget
+            # than one file gives that file exclusive access.
+            need = total if size is None else min(total, max(size, total // 2))
+            # The budget is from the pool's start, and other apps and the scan's own results use memory since: beside another reader, look again
+            if need <= free and (free == total or (now := available_mib()) is None or now >= 1024 + (need >> 20)):
+                self.held = need
+                self.q.put((free - need, total))
+                return
+            self.q.put((free, total))
+            time.sleep(0.01)
+
+    def release(self):
+        free, total = self.q.get()
+        self.q.put((free + self.held, total))
+        self.held = 0
 
 def worker_lz4():
     """python-lz4 for a worker interpreter, which cannot load its modules (they do not support sub-interpreters): lz4.block.decompress and LZ4BlockError, all the readers
@@ -6207,7 +6237,7 @@ def serve(init, jobs, results, large, stop, turn):
     global STOPPED, AT, _OODLE_TURN
     from concurrent.interpreters import QueueEmpty
     STOPPED, AT, _OODLE_TURN = (lambda: not stop.empty()), (0, 0), turn
-    _pool_init(*pickle.loads(init), Token(large))
+    _pool_init(*pickle.loads(init), ScanBudget(large))
     try: worker_lz4()
     except Exception: pass
     out = sys.stdout = sys.stderr = Lines(results)
@@ -6228,11 +6258,16 @@ def serve(init, jobs, results, large, stop, turn):
         except KeyboardInterrupt: pass   # the parent stopped: it raised its own
         finally: retire_archives()
 
+def available_mib():
+    try:
+        with open('/proc/meminfo') as f: return next(int(ln.split()[1]) >> 10 for ln in f if ln.startswith('MemAvailable:'))
+    except (OSError, StopIteration, ValueError, IndexError): return None
+
+
 def split_workers(J):
     """The worker interpreters of an Android split: J, fewer when memory is short (each holds the tools, the archive's index and the file in hand)"""
-    try:
-        with open('/proc/meminfo') as f: free = next(int(ln.split()[1]) >> 10 for ln in f if ln.startswith('MemAvailable'))
-    except (OSError, StopIteration, ValueError): return J
+    free = available_mib()
+    if free is None: return J
     return max(1, min(J, (free - 1024) // 512))
 
 def pool(J, common, trees, zdicts):

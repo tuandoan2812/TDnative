@@ -681,7 +681,54 @@ static void test_stage_capacity(void) {
     CHECK(vka_stage_fits(&e, bs), "sampler pool entries also bypass the walker");
 }
 
+static void test_program_sources(void) {
+    dmsh_vk_header header = {.abi = "0123456789ab", .entry_count = 2};
+    dmsh_vk_entry prepared[] = {{.key = 1, .vin_mask = 1}, {.key = 2, .bind_count = 1}};
+    dmsh_vk_bind bind = {.kind = DMSH_VK_KIND_TEX, .count = 1};
+    vka_shlib base = {.h = &header, .ent = prepared, .bind = &bind};
+    dmsh_vk_header runtime = {.entry_count = 3};
+    dmsh_vk_entry translated[] = {{.key = 1}, {.key = 2}, {.key = 3}};
+    vka_shlib layer = {.h = &runtime, .ent = translated}, mods = {0};
+    uint64_t keys[] = {1, 0, 3};
+    vka_stage_source src[3];
+    int prefer;
+    unsigned pending = vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(!pending && prefer && src[0].entry == translated && !src[1].entry && src[2].lib == &layer,
+          "a layer-only fragment selects its padded vertex across empty slots");
+    runtime.entry_count = 1;
+    layer.ent = translated + 2;
+    vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(src[0].entry == prepared && src[2].lib == &layer, "a partial layer keeps the available vertex");
+    runtime.entry_count = 3;
+    layer.ent = translated;
+    dmsh_vk_header mod_header = {.entry_count = 1};
+    mods = (vka_shlib){.h = &mod_header, .ent = translated + 2};
+    vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(!prefer && src[0].lib == &base && src[2].lib == &mods, "mod coverage completes a prepared program");
+    vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 2, src, &prefer);
+    CHECK(prefer && src[0].lib == &layer, "a simulated missing vertex follows the live request path");
+    keys[2] = 2;
+    vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(!prefer && src[0].entry->vin_mask && src[2].lib == &base, "complete program ignores layer overrides");
+    vka_shlib_select(&base, &mods, &layer, 1, 1, keys, 3, 0, src, &prefer);
+    CHECK(prefer && !src[0].entry->vin_mask && src[2].lib == &layer, "sampled programs use verified replacements");
+    bind.count = 8192;
+    base.by_abi = 1;
+    runtime.entry_count = 1;
+    pending = vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(prefer && pending == 4 && src[0].lib == &layer, "oversized fragment waits for its own replacement");
+    runtime.entry_count = 3;
+    pending = vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 3, 0, src, &prefer);
+    CHECK(prefer && !pending && src[2].lib == &layer, "published repair clears the pending bit");
+    pending = vka_shlib_select(&base, &mods, NULL, 0, 0, keys, 3, 0, src, &prefer);
+    CHECK(!prefer && pending == 4, "disabled layer cannot satisfy a repair");
+    header.entry_count = 0;
+    pending = vka_shlib_select(&base, &mods, &layer, 0, 1, keys, 1, 0, src, &prefer);
+    CHECK(prefer && !pending && src[0].lib == &layer, "single-stage lookup with an empty prepared library");
+}
+
 int main(void) {
+    test_program_sources();
     test_shuffle_variant();
     test_stage_capacity();
     test_copied_uniform();

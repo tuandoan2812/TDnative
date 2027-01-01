@@ -172,7 +172,8 @@ void vka_perf_frame(double period_s) {
     pthread_mutex_unlock(&g_mu);
 }
 // ---------- The pace line (vka_pace.h) ----------
-// DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): every that many ms, on the replay thread at a present, one line with what decides a dynamic interval's frame rate:
+// DM_VK_PACE_LOG=<ms> (live; default 5000, 0 off): every that many ms, counted on the replay thread at a present, one line with what decides a dynamic interval's frame rate
+// (written by the vk-pace thread once it has read the clocks and the thermal status, so it can follow the same window's pace cost line):
 //   [vk] pace up to frame F (5.0 s): interval 2 60 %, 3 40 %; 24.1 fps; GPU busy p50/p90 31.2/40.3 ms, recording start to GPU end p50/p90 48.0/60.1 ms; replay recording
 //   32.0 ms a frame (its CPU 21.0), 21000 draws; GPU clock floor KGSL 100 % (0); ADPF span against 16.7 ms; window 30 fps, panel 30.00 Hz; thermal 3, headroom nan; CPU MHz 2745/3628 3129/4608; GPU MHz 680/680
 // The game's controller (DKB main+0x204a18) steps up only once its measure of a frame (start to GPU end, about the span here) fits the faster interval, so the line tells
@@ -252,6 +253,44 @@ static void pace_cost(uint64_t f, double nf, uint64_t draws, double rec_ms) {
                  (qh[0] - qh0[0] + qh[1] - qh0[1]) / 1e6 / nf, (qh[0] - qh0[0]) / 1e6 / nf, (qh[1] - qh0[1]) / 1e6 / nf, (qh[2] - qh0[2]) / 1e6 / nf, rs, es, ep[0] ? ep : "none", dp[0] ? dp : "no draws timed");
     rtid = rt; etid = et; if (rok) r0 = r1; if (eok) e0 = e1; b0 = bg; p0 = pr; c0 = cm; sl0 = sl; jn0 = jn; ji0 = ji; ce0 = ce; cu0 = cu; cs0 = cs; ql0 = ql; qc0 = qc; qn0 = qn; for (int i = 0; i < 4; i++) qh0[i] = qh[i];
 }
+// Like the other telemetry workers this one lives for the game process.
+// A delayed read can coalesce log windows but cannot queue up frames.
+static pthread_mutex_t sensor_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sensor_ready = PTHREAD_COND_INITIALIZER;
+static vkpace_line pending_line;
+static void *pace_sensors(void *unused) {
+    (void)unused; pthread_setname_np(pthread_self(), "vk-pace");
+    for (;;) {
+        vkpace_line line;
+        pthread_mutex_lock(&sensor_lock);
+        while (!vkpace_take(&pending_line, &line)) pthread_cond_wait(&sensor_ready, &sensor_lock);
+        pthread_mutex_unlock(&sensor_lock);
+        char cpus[160], gpus[48];
+        pace_cpu(cpus, sizeof cpus);
+        pace_gpu(gpus, sizeof gpus);
+        float head;
+        int th = pace_thermal(&head);
+        VLOG("%s; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s", line.text, th, (double)head, cpus, gpus);
+    }
+    return NULL;
+}
+static void pace_publish(const vkpace_line *line) {
+    static int started;
+    if (!started) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, pace_sensors, NULL)) {
+            VLOG("%s", line->text);
+            return;
+        }
+        pthread_detach(thread);
+        started = 1;
+    }
+    pthread_mutex_lock(&sensor_lock);
+    pending_line = *line;
+    pthread_cond_signal(&sensor_ready);
+    pthread_mutex_unlock(&sensor_lock);
+}
+
 static void pace_tick(double period_s) {
     static vkpace P; static uint64_t sampled;
     int ms = VKA_ENV("DM_VK_PACE_LOG", 5000); if (ms <= 0) return;
@@ -263,17 +302,18 @@ static void pace_tick(double period_s) {
     if (f > 10 && f - 10 > sampled) sampled = f - 10;
     if (now - P.t0 < (uint64_t)ms * 1000000ull) return;
     double s = (now - P.t0) / 1e9, nf = f > P.f0 ? (double)(f - P.f0) : 0;
-    char itv[96], cpus[160], gpus[48]; vkpace_intervals(&P, itv, sizeof itv); pace_cpu(cpus, sizeof cpus); pace_gpu(gpus, sizeof gpus);
+    char itv[96]; vkpace_intervals(&P, itv, sizeof itv);
     int fl = -1, flr = 0; const char *fk = vka_floor_state(&fl, &flr); int wfps = 0; double hz = 0; vka_present_rates(&wfps, &hz);
-    float head; int th = pace_thermal(&head);
+    vkpace_line line = {0};
     int pct = H.report2 && H.wd_create && H.wd_gpu && VKA_ENV("DM_VK_ADPF_GPU", 1) ? span_pct() : 0;
     pthread_mutex_lock(&g_mu); int have = g_state > 0 && g_s; int64_t tg = g_target; pthread_mutex_unlock(&g_mu);   // (other threads join the session under g_mu)
     char adpf[64]; if (!have) snprintf(adpf, sizeof adpf, "no session"); else if (pct) snprintf(adpf, sizeof adpf, "span against %.1f ms", tg / 1e6); else snprintf(adpf, sizeof adpf, "present period against %.1f ms", tg / 1e6);
     char flb[48]; if (fl < 0) snprintf(flb, sizeof flb, "%s", fk); else snprintf(flb, sizeof flb, "%s %d %% (%d)", fk, fl, flr);
-    VLOG("pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
-         "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz; thermal %d, headroom %.2f; CPU MHz %s; GPU MHz %s",
+    snprintf(line.text, sizeof line.text, "pace up to frame %llu (%.1f s): interval %s; %.1f fps; GPU busy p50/p90 %.1f/%.1f ms, recording start to GPU end p50/p90 %.1f/%.1f ms; replay recording %.1f ms a frame (its CPU %.1f), %.0f draws; "
+         "GPU clock floor %s; ADPF %s; window %d fps, panel %.2f Hz",
          (unsigned long long)f, s, itv, nf / s, vkpace_pct(P.gpu_us, P.ng, 50), vkpace_pct(P.gpu_us, P.ng, 90), vkpace_pct(P.span_us, P.ns, 50), vkpace_pct(P.span_us, P.ns, 90),
-         nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz, th, (double)head, cpus, gpus);
+         nf ? (rec - P.rec0) / 1e6 / nf : 0.0, nf ? (cpu - P.cpu0) / 1e6 / nf : 0.0, nf ? (draws - P.draws0) / nf : 0.0, flb, adpf, wfps, hz);
+    pace_publish(&line);
     pace_cost(f, nf, draws - P.draws0, nf ? (rec - P.rec0) / 1e6 / nf : 0.0);
     { void vka_kgsl_perf(uint64_t, double); vka_kgsl_perf(f, nf); }   // DM_VK_KGSL_PERF: the GPU's performance counters a frame over the same window (vka_dev.c)
     vkpace_reset(&P, now, f, draws, rec, cpu);

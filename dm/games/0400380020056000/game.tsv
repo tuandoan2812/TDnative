@@ -44,6 +44,9 @@ shader_groups	/Shader/=shader /Effect/=effect /UI/=layout
 shader_note	Splatoon Raiders shaders
 
 # ---- Graphics ----
+# Turnip workaround on the Thor (see Android in README.md). The GPU hangs with several fragment programs in flight in
+# the main colour/depth pass, even with full memory barriers. Serialize draws in the driver. The hardware cause is open.
+turnip_env	TU_DEBUG=syncdraw
 # agl wraps its clears in render conditions on Donkey Kong Bananza; the same library here, to be confirmed on this game
 render_cond	on
 gpu_timestamps	segment

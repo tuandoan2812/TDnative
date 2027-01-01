@@ -805,6 +805,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 ## Translation
 
+### Repeated flushes of the same floating-point input
+
+- **Symptom:** A shader repeatedly tests the same input against the smallest normal float and selects zero for a subnormal value. A recursive optimizer can exhaust the thread stack on deeply nested control flow.
+- **Cause:** Each flush-to-zero operation emits its own absolute value, comparison and select. A result from one branch is unsafe to reuse on a sibling branch that can run without it.
+- **Fix:** After copy propagation, walk the dominator tree with an explicit stack. Reuse an earlier select only on the current path for the same SSA definition or constant-buffer slot and offset. Skip functions without SSA. Preserve the comparison and its treatment of NaN and signed zero on the first use.
+- **Check:** The Maxwell tests in `dm/gfx/tests/test_dmsh_maxwell_fmz.py` count SPIR-V comparisons on sibling branches, after reassignment and down a 6,000-block chain.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md#found-on-this-game). [nxnative's stack overflow report](https://github.com/seedds/nxnative/commit/0fc1272d5b86ac3f9b20435ff89409d1c62df60b) concerned its earlier recursive optimizer.
+
 ### else-if chains in the SPIR-V back end
 
 - **Symptom:** with `XLATE_DEBUG=0`, a shader with an `if / else if / else` (or `if / else if`) chain loses its `else if` and trailing `else` branches: the `ElseIf` and `Else` blocks are unreachable in the SPIR-V (still accepted by `spirv-val`) and SPIRV-Cross drops them. A loop whose exit is in such a branch never ends and the GPU is reset.
@@ -1868,7 +1876,7 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 - **Symptom:** A menu shows floating controls on black. The log reports `more than 512 descriptors; skipped` even though the installed translator supports [uniform-buffer handle arrays](#arrays-of-8192-handles-in-a-uniform-buffer-android).
 - **Cause:** Playback can use an older library with a compatible file format. An entry with thousands of draw descriptors passed the key lookup, so the host never requested a replacement. The launcher also deleted pending requests for keys it found in that library.
-- **Fix:** When Shaders while playing is enabled, `vka_prog_shaders` asks the layer to rebuild programs whose old stages exceed the descriptor limit. The walker and the capacity check count scalar bindings and array elements together and exclude the separate pool set. `LayerGuard.dropCovered` preserves requests for oversized entries and their paired stages. The launcher and packer schedule those stages and their mates as missing even when sampling restamped the library. Prewarm keeps the pipeline record while the repair is pending. Later runs map the layer before opening the pipeline cache, so prewarm and the cache stamp use the repaired entry.
+- **Fix:** When Shaders while playing is enabled, `vka_prog_shaders` asks the layer to rebuild programs whose old stages exceed the descriptor limit. The walker and the capacity check count scalar bindings and array elements together and exclude the separate pool set. `LayerGuard.dropCovered` preserves requests for oversized entries and their paired stages. The launcher and packer schedule those stages and their mates as missing even when sampling restamped the library. Prewarm keeps the pipeline record while the repair is pending. Later runs map the layer before opening the pipeline cache, so prewarm and the cache stamp use the repaired entry. This also applies when a current prepared library lacks a stage. History filtering checks the runtime layer before discarding a key. Prewarm and live draws select all stages against one pinned layer generation. A missing fragment can therefore bring in its matching padded vertex, while a complete program covered by the prepared and mod libraries keeps its original shaders. The synthetic pairs in `t_android_shlib` exercise both cases.
 - **Found on:** [Kirby Air Riders](../../dm/games/040077201BE50000/README.md#found-on-this-game).
 
 ### Arrays of 8,192 handles in a uniform buffer (Android)

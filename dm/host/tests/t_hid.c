@@ -133,6 +133,12 @@ static void t_npads(void) {
     CHECK(buttons_of(0, STYLE_FULLKEY) == (DM_BTN_X | DM_BTN_A) && lx_of(0) == -200, "keyboard and player 1's controller are ORed, the stick deflected more wins");
     dm_input_set(0, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); buttons_of(0, STYLE_FULLKEY);
 
+    NpadState recent[16];
+    uint64_t before_taps = dm_input_samples();
+    dm_pad_set(DM_BTN_A, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    dm_pad_set(DM_BTN_B, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    CHECK(dm_input_samples() == before_taps, "publishing input is not a guest poll");
+    CHECK(states(recent, 16, 0, STYLE_FULLKEY) == 16 && recent[0].buttons == (DM_BTN_A | DM_BTN_B) && !buttons_of(0, STYLE_FULLKEY), "taps between two reads show in the next one only");
     // Two controllers: player 2 on No2 with its own input, the style event of No2 signalled
     static uint8_t ev1[0x40];
     h_hid_BindStyleEv(&(uint32_t){1}, ev1, 0);
@@ -179,11 +185,15 @@ static void t_npads(void) {
     CHECK(info[0] == 4, "the applet reports four players");
 
     // Player 2 goes away: No2 disconnected, its input released
+    dm_pad_set_player(1, DM_BTN_X, 0, 0, 0, 0);
     dm_pad_players(0x1);
     CHECK(h_hid_GetStyle(&(uint32_t){1}) == 0 && atomic_load(&g_pad_btn[1]) == 0, "a disconnected player's npad and input are cleared");
 
     // Handheld mode: player 1 on Handheld, player 2 on No2 (No1 stays empty)
-    g_mode = 0; dm_pad_players(0x3); dm_pad_set_player(1, DM_BTN_L, 0, 0, 0, 0);
+    g_mode = 0; dm_pad_players(0x3);
+    states(recent, 16, 1, STYLE_FULLKEY);
+    for (int i = 0; i < 16; i++) CHECK(!recent[i].buttons, "replacement pad has clean history");
+    dm_pad_set_player(1, DM_BTN_L, 0, 0, 0, 0);
     CHECK(dm_player_npad(0) == NPAD_HANDHELD && dm_player_npad(1) == 1, "handheld: player 1 on Handheld, player 2 on No2");
     CHECK(h_hid_GetStyle(&(uint32_t){NPAD_HANDHELD}) == STYLE_HANDHELD && h_hid_GetStyle(&(uint32_t){0}) == 0 && h_hid_GetStyle(&(uint32_t){1}) == STYLE_FULLKEY, "handheld styles");
     CHECK(buttons_of(NPAD_HANDHELD, STYLE_HANDHELD) == DM_BTN_Y && buttons_of(1, STYLE_FULLKEY) == DM_BTN_L, "handheld: each player its own input");
@@ -1370,12 +1380,89 @@ static void t_nmouse_cfg(void) {
     CHECK(!g_nm.keep && !g_nm.hold && g_nm.win == NM_DTAP_NS && !dm_mouse_active(), "back to the defaults, off");
 }
 
+// The controller history between reads: every stored sample keeps its number, whatever other controllers the game polls, and entry 0 keeps a short tap
+static int presses_after(const NpadState *s, int n, int64_t seen, uint64_t button, int was) {   // a game that takes the entries newer than the last number it saw, oldest first
+    int k = 0;
+    for (int i = n - 1; i >= 0; i--) if (s[i].sampling > seen) { int now = (s[i].buttons & button) != 0; k += now && !was; was = now; }
+    return k;
+}
+static void t_button_history(void) {
+    const uint32_t one = 0, two = 1;
+    NpadState s[24], prior;
+    g_mode = 1; dm_pad_players(0x3); ids((uint32_t[]){0, 1}, 2); h_hid_SetStyles(STYLE_FULLKEY);
+    dm_input_set(0, 0, 0, 0, 0); script_set(0, 0, 0, 0, 0); dm_pad_set_player(1, 0, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    buttons_of(0, STYLE_FULLKEY); buttons_of(0, STYLE_FULLKEY); buttons_of(1, STYLE_FULLKEY);
+
+    // Odyssey's frame: every controller slot polled, 16 entries each. One press, held: one press in the numbers the game has not seen, frame after frame
+    int presses = 0, was = 0; int64_t seen = 0;
+    states(s, 16, one, STYLE_FULLKEY); seen = s[0].sampling;
+    for (int f = 0; f < 6; f++) {
+        if (f == 1) dm_pad_set(DM_BTN_A, 0, 0, 0, 0);
+        if (f == 3) dm_pad_set(0, 0, 0, 0, 0);
+        for (uint32_t id = 1; id < 16; id++) states(s, 16, id, STYLE_FULLKEY);
+        states(s, 16, one, STYLE_FULLKEY);
+        presses += presses_after(s, 16, seen, DM_BTN_A, was); was = (s[0].buttons & DM_BTN_A) != 0; seen = s[0].sampling;
+        for (int i = 0; i < 16; i++) CHECK(s[i].attributes && s[i].sampling == s[0].sampling - i, "a full window of consecutive numbers");
+    }
+    CHECK(presses == 1, "one press is one press after every slot was polled");
+
+    // A window that overlaps the last one: the samples delivered before keep their numbers and content
+    dm_pad_set(DM_BTN_A, 0, 0, 25000, 0); states(&prior, 1, one, STYLE_FULLKEY);
+    dm_pad_set(0, 0, 0, 23000, 0); dm_pad_set(DM_BTN_A, 0, 0, 21000, 0);
+    states(s, 16, one, STYLE_FULLKEY);
+    CHECK((s[0].buttons & DM_BTN_A) && !(s[1].buttons & DM_BTN_A) && (s[2].buttons & DM_BTN_A), "a release and press between reads");
+    CHECK(s[0].rx == 21000 && s[1].rx == 23000 && s[2].rx == 25000 && s[2].sampling == prior.sampling, "each edge has its own stick, the sample before is unchanged");
+    dm_pad_set(0, 0, 0, 0, 0); states(&prior, 1, one, STYLE_FULLKEY);
+
+    // A tap between two reads shows in entry 0 of a whole-history read, once; games may take only the newest entry
+    dm_pad_set(DM_BTN_B, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    states(s, 16, one, STYLE_FULLKEY);
+    CHECK(s[0].buttons == DM_BTN_B && presses_after(s, 16, prior.sampling, DM_BTN_B, 0) == 1, "a tap is in the newest entry, once");
+    prior = s[0]; states(s, 16, one, STYLE_FULLKEY);
+    CHECK(!s[0].buttons && s[1].buttons == DM_BTN_B && s[1].sampling == prior.sampling && !s[2].buttons, "its release comes with the next read");
+    dm_pad_set(DM_BTN_B, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); dm_pad_set(DM_BTN_B, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    prior = s[0]; states(s, 16, one, STYLE_FULLKEY);
+    CHECK(s[0].buttons == DM_BTN_B && !s[1].buttons && s[2].buttons == DM_BTN_B && presses_after(s, 16, prior.sampling, DM_BTN_B, 0) == 2, "two taps of one button are two presses");
+    states(&prior, 1, one, STYLE_FULLKEY);
+    dm_pad_set(DM_BTN_X, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); dm_pad_set(DM_BTN_Y, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0);
+    states(s, 16, one, STYLE_FULLKEY);
+    CHECK(s[0].buttons == (DM_BTN_X | DM_BTN_Y) && presses_after(s, 16, prior.sampling, DM_BTN_X, 0) == 1 && presses_after(s, 16, prior.sampling, DM_BTN_Y, 0) == 1,
+          "taps of two buttons: both in the newest entry, each counted once");
+    states(&prior, 1, one, STYLE_FULLKEY);
+
+    // A burst longer than the history keeps its newest edges; a history longer than 16 entries is filled
+    for (int i = 0; i < 41; i++) dm_pad_set(i % 2 ? 0 : DM_BTN_X, 0, 0, 0, 0);
+    states(s, 24, one, STYLE_FULLKEY);
+    for (int i = 0; i < 16; i++) CHECK(s[i].buttons == (i % 2 ? 0 : DM_BTN_X), "the newest edges of a burst");
+    for (int i = 0; i < 24; i++) CHECK(s[i].attributes && s[i].sampling == s[0].sampling - i, "entries past the history are filled");
+    dm_pad_set(0, 0, 0, 0, 0); states(&prior, 1, one, STYLE_FULLKEY);
+
+    // The other player's polls and presses leave player 1's history alone; the sticks fill the window after all slots were polled
+    dm_pad_set_player(1, DM_BTN_Y, 0, 0, 0, 0); states(s, 16, two, STYLE_FULLKEY);
+    CHECK(s[0].buttons == DM_BTN_Y, "player 2 has its own history");
+    for (uint32_t id = 1; id < 16; id++) states(s, 16, id, STYLE_FULLKEY);
+    dm_pad_set(0, 0, 0, 24000, 0); states(s, 16, one, STYLE_FULLKEY);
+    for (int i = 0; i < 16; i++) CHECK(s[i].rx == 24000 && !(s[i].buttons & 0xffff), "a full stick window after polling every slot");
+    dm_pad_set(0, 0, 0, 0, 0);
+
+    // A controller that went and came back between two reads starts clean, on its own npad and merged into player 1
+    dm_pad_set_player(1, DM_BTN_B, 0, 0, 0, 0); dm_pad_players(0x1); dm_pad_players(0x3); states(s, 16, two, STYLE_FULLKEY);
+    for (int i = 0; i < 16; i++) CHECK(!s[i].buttons, "a reconnected controller has no old presses");
+    ids(&one, 1); states(&prior, 1, one, STYLE_FULLKEY);
+    dm_pad_set_player(1, DM_BTN_A, 0, 0, 0, 0); dm_pad_set_player(1, 0, 0, 0, 0, 0); states(s, 16, one, STYLE_FULLKEY);
+    CHECK(s[0].buttons == DM_BTN_A, "a tap on a merged controller is in the newest entry");
+    dm_pad_set_player(1, DM_BTN_B, 0, 0, 0, 0); dm_pad_players(0x1); dm_pad_players(0x3); states(s, 16, one, STYLE_FULLKEY);
+    for (int i = 0; i < 16; i++) CHECK(!s[i].buttons, "a reconnected merged controller has no old presses");
+    ids((uint32_t[]){0, 1}, 2);
+}
+
 int main(void) {
     t_sideways_joy();
     CHECK(setenv("DM_RUMBLE_LOG", "1", 1) == 0, "enable rumble diagnostics");
     t_slots();
     t_slots_remapper();
     t_npads();
+    t_button_history();
     t_script();
     t_vibration();
     t_rumble_log();

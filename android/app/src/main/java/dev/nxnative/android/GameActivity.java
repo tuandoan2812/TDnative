@@ -200,7 +200,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // The layout editor needs the whole screen: the panel closes, and Paused (over the controls: its first tap would continue the game) hides while it is open;
         // the game stays paused
         controls.onEditStart = () -> { panel.close(); pausedView.setVisibility(View.GONE); };
-        controls.onEditEnd = () -> { if (paused) pausedView.setVisibility(View.VISIBLE); };
+        controls.onEditEnd = () -> { if (paused) showPaused(); };
         // The panel's handle: an invisible strip along the right edge, from a sixth to a half of the way down (over the HUD rather than the controls), that opens the panel
         // on a swipe in from the edge (a tap goes nowhere: a stray touch near the edge does not open it). Under gesture navigation the system's own Back swipe from that
         // edge wins and opens the in-game menu instead (onBackPressed, SidePanel.openMenu), as Back does. The one-time hint (panelHint) says so; TalkBack reads it as a button
@@ -812,7 +812,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (Prefs.keepGpuUp(this, id)) env.add("DM_VK_ADPF_SPAN_ANY=1");   // Game settings › Keep GPU clock up (off: the ADPF reports keep the span only for the ADPF floor; on a host-DCVS Adreno with the KGSL floor it is that floor alone)
         if (!Prefs.layerBuild(this, id)) env.add("DM_VK_LAYER=0");   // Game settings › Shaders while playing off: no run-time shader layer (the game then needs a library, as before)
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
-        if (Prefs.fp16(this, id)) { env.add("TU_DEBUG=fp16"); env.add("FD_MESA_DEBUG=fp16"); }   // Game settings › Fast FP16 shader math
+        if (Prefs.fp16(this, id)) Profile.addFp16Env(env, prof);   // Game settings › Fast FP16 shader math
         env.add("DM_VK_PSO_ASYNC=" + (Prefs.psoAsync(this, id) ? 2 : 0));   // Game settings › Background pipelines (an env.txt line of the player's comes later and wins)
         int ramLevel = Prefs.ramSaverLevel(this, id);   // 0 off, 1 RAM saver, 2 Strong (the host reads DM_VK_RAM_SAVER=2 for the finest two texture levels left out, a sixth of RAM for the texture cache, one background compile at a time)
         if (ramLevel > 0) { env.add("DM_MEM_FILEBACK=1"); env.add("DM_MEM_FILEBACK_KINDS=shader,texture"); env.add("DM_VK_RAM_SAVER=" + ramLevel); }   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
@@ -1572,7 +1572,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // The host is still stopped (the screen that went sent onStop; nothing runs before onStart). It stays paused when it was (the in-game panel's Pause, or a return
         // not yet continued), and is paused when pause-on-return is on, as a return from the background is: the overlay shows whenever the host is paused, a tap continues
         // Pause-on-return only after a real trip to the background: a screen recreated while it showed (a wallpaper colour or theme change) does not pause the game
-        if (lifecycle.paused() || hostInBackground && Prefs.pauseOnReturn(this, titleId())) { paused = true; lifecycle.post(4); pausedView.setVisibility(View.VISIBLE); }
+        if (lifecycle.paused() || hostInBackground && Prefs.pauseOnReturn(this, titleId())) { paused = true; lifecycle.post(4); showPaused(); }
         ui.postDelayed(this::fpsTick, 500);
         pinStart();
         skipStart();
@@ -1934,13 +1934,45 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private boolean onScreen;   // between onStart and onStop (any start, the game's or not): the other screen (SecondScreenActivity) opens only then, and gives the focus back only while resumed (resumedNow)
     boolean onScreen() { return onScreen; }
     private View pausedView;
+    private LinearLayout pauseButtons;
+    private int pauseStick, pauseKey;
 
-    /** Paused: the game's name and what to do next over the dimmed picture. A tap beside the buttons continues, as Resume, A and Start do */
+    private void pauseMove(int dir) {
+        if (dir != PadPanel.LEFT && dir != PadPanel.RIGHT) return;
+        int current = pauseButtons.indexOfChild(pauseButtons.findFocus());
+        boolean rtl = pauseButtons.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        int index = PadPanel.pauseIndex(current, pauseButtons.getChildCount(), dir, rtl);
+        if (index == current) return;
+        View next = pauseButtons.getChildAt(index);
+        if (!next.requestFocusFromTouch()) {
+            // Some handhelds stay in touch mode for stick and hat input.
+            next.setFocusableInTouchMode(true);
+            next.requestFocus();
+        }
+    }
+
+    private void showPaused() {
+        pauseStick = pauseKey = PadPanel.NONE;
+        pausedView.setVisibility(View.VISIBLE);
+        if (!panel.isOpen() && !pausedView.isInTouchMode()) pauseButtons.getChildAt(0).requestFocus();
+    }
+
+    /** Paused: the game's name and what to do next over the dimmed picture. A selects the focused button. Start or a tap beside the buttons resumes */
     private View pausedScreen() {
-        LinearLayout v = new LinearLayout(this);
+        LinearLayout v = new LinearLayout(this) {
+            @Override public boolean dispatchTouchEvent(MotionEvent e) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    PadFocus.used(e);
+                    for (int i = 0; i < pauseButtons.getChildCount(); i++)
+                        pauseButtons.getChildAt(i).setFocusableInTouchMode(false);
+                }
+                return super.dispatchTouchEvent(e);
+            }
+        };
         v.setOrientation(LinearLayout.VERTICAL);
         v.setGravity(Gravity.CENTER);
         v.setBackgroundColor(0xB3000000);
+        v.setFocusable(false);
         v.setOnClickListener(x -> unpause());
         TextView t = Ui.text(this, Tx.s(R.string.game_paused), 28, R.color.bn_text, 800);
         t.setTextColor(Color.WHITE);
@@ -1966,12 +1998,15 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             b.addView(o, lp);
         }
         Ui.add(v, b, 20);
-        for (int k = 0; k < b.getChildCount(); k++) b.getChildAt(k).setFocusable(false);   // a controller's A and Start continue (dispatchKeyEvent) and its menu button opens the menu: no focus to take them
+        pauseButtons = b;
+        for (int i = 0; i < b.getChildCount(); i++) PadFocus.pauseAction(b.getChildAt(i));
         if (HintBar.hasPad(this)) {
             TextView h = Ui.small(this, Tx.s(R.string.game_paused_pad));
             h.setTextColor(0xFFCACACF);
             h.setGravity(Gravity.CENTER);
             Ui.add(v, h, 14);
+            for (int i = 1; i < b.getChildCount(); i++)
+                b.getChildAt(i).setOnFocusChangeListener((button, focused) -> h.setVisibility(focused ? View.INVISIBLE : View.VISIBLE));
         }
         return v;
     }
@@ -2011,6 +2046,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * while the panel takes the controller (their releases go to the panel)
      */
     private void releaseGameInput() {
+        pauseStick = pauseKey = PadPanel.NONE;   // the panel takes their releases too
         if (!input) return;
         for (Map.Entry<Integer, HashSet<Integer>> d : gameKeys.entrySet()) for (int k : d.getValue()) Native.key(d.getKey(), k, false);
         gameKeys.clear();
@@ -2026,13 +2062,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         Native.motionStop();
         if (padMotion != null) padMotion.pause();
         if (rumble != null) rumble.stopAll();
-        pausedView.setVisibility(View.VISIBLE);
+        showPaused();
     }
 
     /** The game is paused (the in-game menu offers Resume instead of Pause) */
     boolean paused() { return paused; }
 
-    /** Continues a paused game: a tap on Paused, A or Start, or the in-game menu's Resume */
+    /** Continues a paused game: a tap beside the buttons, Start or either Resume button */
     void unpause() {
         if (!paused) return;
         paused = false;
@@ -2078,7 +2114,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) immersive();   // the bars come back after a dialog, the keyboard or the notification shade
-        else combo.reset();   // a dialog or the background: the combination's keys may come up elsewhere
+        else {   // a dialog or the background can take the releases
+            combo.reset();
+            pauseStick = pauseKey = PadPanel.NONE;
+        }
         // Gamepad sticks, triggers and a DualShock's d-pad (hat axes) come as joystick motion events, which Android batches by default and hands over at the window's next
         // frame (Choreographer): up to one display refresh late (16.7 ms at 60 Hz), later when the main thread is busy then. Unbuffered, each reaches onGenericMotionEvent
         // and the host (Native.axes) as it arrives; the game reads it at its next input read. Button presses (key events) were never batched. Asked of the window's root
@@ -2134,7 +2173,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // back from the background: stays suspended (4 before 2, so the host never lets it run in between) until the tap
         if (stopped && !paused && Prefs.pauseOnReturn(this, titleId()) && !getIntent().getBooleanExtra("no_pause", false)) {
             paused = true; lifecycle.post(4);
-            if (!controls.editing()) pausedView.setVisibility(View.VISIBLE);   // the layout editor stays usable; its Done shows Paused (onEditEnd)
+            if (!controls.editing()) showPaused();   // the layout editor stays usable; its Done shows Paused (onEditEnd)
         }
         stopped = false;
         hostInBackground = false;
@@ -2395,8 +2434,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             return took || super.dispatchKeyEvent(e);
         }
         if (gamepad(e.getSource()) && panelKeys.contains(k)) { if (up) panelKeys.remove(k); return true; }
-        if (paused && gamepad(e.getSource())) {   // paused: A or Start continues; no pad key reaches the game
-            if (e.getAction() == KeyEvent.ACTION_UP && (e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_A || e.getKeyCode() == KeyEvent.KEYCODE_BUTTON_START)) unpause();
+        if (paused && gamepad(e.getSource())) {
+            PadFocus.used(e);
+            if (up && k == KeyEvent.KEYCODE_BUTTON_START) unpause();
+            else if (pausedView.isShown()) {
+                // Some controllers send both a D-pad key and a hat motion for the same press.
+                int dir = PadPanel.ofKey(k);
+                if (down && dir != PadPanel.NONE) {
+                    pauseKey = dir;
+                    if (dir != pauseStick || e.getRepeatCount() > 0) pauseMove(dir);
+                } else if (up && dir == pauseKey) pauseKey = PadPanel.NONE;
+                if (up && (k == KeyEvent.KEYCODE_BUTTON_A || k == KeyEvent.KEYCODE_DPAD_CENTER)) {
+                    View selected = pauseButtons.findFocus();
+                    if (selected == null) unpause();
+                    else selected.performClick();
+                }
+            }
             return true;
         }
         // Native.key normally consumes A before the focused Skip button can see it.
@@ -2440,6 +2493,12 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
 
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
         if (panel != null && panel.isOpen() && (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) return panel.padMotion(e);   // the panel's, never the game's
+        if (paused && pausedView.isShown() && e.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            int dir = PadFocus.direction(e, pauseStick);
+            if (dir != pauseStick && dir != pauseKey) pauseMove(dir);
+            pauseStick = dir;
+            return true;
+        }
         if (!input || panel.isOpen() || paused || (e.getSource() & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK || e.getAction() != MotionEvent.ACTION_MOVE || e.getDevice() == null)
             return super.onGenericMotionEvent(e);
         int[] have = axesOf(e.getDevice(), e.getSource());

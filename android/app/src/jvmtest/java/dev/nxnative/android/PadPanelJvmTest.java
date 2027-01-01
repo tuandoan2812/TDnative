@@ -41,6 +41,17 @@ public final class PadPanelJvmTest {
         check(c.key(PadPanel.KEY_BUTTON_A, true, 0, 0) == PadPanel.PASS, "other keys pass");
 
         // The stick: past ON points, lets go under OFF, the larger axis wins
+        for (boolean rtl : new boolean[] {false, true}) {
+            int forward = rtl ? PadPanel.LEFT : PadPanel.RIGHT, back = rtl ? PadPanel.RIGHT : PadPanel.LEFT;
+            check(PadPanel.pauseIndex(-1, 3, back, rtl) == 0, "Resume when there was no focus");
+            check(PadPanel.pauseIndex(-1, 3, forward, rtl) == 1, "Settings from the default");
+            check(PadPanel.pauseIndex(0, 3, forward, rtl) == 1, "Resume to Settings");
+            check(PadPanel.pauseIndex(1, 3, forward, rtl) == 2, "Settings to Stop");
+            check(PadPanel.pauseIndex(2, 3, forward, rtl) == 2, "stay at Stop");
+            check(PadPanel.pauseIndex(2, 3, back, rtl) == 1 && PadPanel.pauseIndex(1, 3, back, rtl) == 0, "back to Resume");
+            check(PadPanel.pauseIndex(1, 3, PadPanel.UP, rtl) == 1, "stay on the row");
+        }
+
         check(PadPanel.stick(0, 0, PadPanel.NONE) == PadPanel.NONE, "centred");
         check(PadPanel.stick(0.5f, 0, PadPanel.NONE) == PadPanel.NONE, "under ON");
         check(PadPanel.stick(0.7f, 0.1f, PadPanel.NONE) == PadPanel.RIGHT && PadPanel.stick(-0.7f, 0, PadPanel.NONE) == PadPanel.LEFT, "left / right");
