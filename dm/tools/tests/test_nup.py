@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -213,6 +214,83 @@ def program_romfs_fixture(folder):
     return path, program / 'romfs'
 
 
+def programs_fixture(folder, ids=(TID, TID + 1), name='two.nup'):
+    """A .nup with two base packages (a Switch 2 Edition beside the original game): the dump's update made a base of ids[1], the base's record of ids[0]"""
+    source = folder / 'source'
+    if not source.exists():
+        dump(source); (source / f'updates/{VER}/exefs/main.npdm').write_bytes(npdm(TID + 1))
+    original = folder / 'original.nup'
+    if not original.exists(): write_nup(source, original, '--raw')
+    n = nup.open_nup(original); toc = bytearray(n.toc)
+    for selector, tid in (('base', ids[0]), (f'update/{VER}', ids[1])):
+        o = n.o_pkg + nup.PKG.size * n.select(selector).index
+        struct.pack_into('<Q', toc, o, tid); struct.pack_into('<I', toc, o + 0x14, 0); toc[o + 0x18] = nup.BASE
+    raw = bytearray(original.read_bytes())
+    raw[nup.SB.size:nup.SB.size + len(toc)] = toc; raw[0x18:0x38] = hashlib.sha256(toc).digest()
+    path = folder / name; path.write_bytes(raw)
+    return path
+
+
+class Programs(unittest.TestCase):
+    """Several base packages: a program each (android/NUP.md "Programs"), named as an NX archive's"""
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory(); self.addCleanup(self.td.cleanup)
+        self.root = Path(self.td.name).resolve(); self.path = programs_fixture(self.root)
+
+    def test_packages_and_paths(self):
+        n = nup.open_nup(self.path)
+        self.assertEqual(n.program_indexes(), [0, 1])
+        self.assertEqual([p.selector for p in n.packages], ['base', f'addon/{DLC:016x}'])
+        self.assertEqual([(p.selector, p.title_id) for p in n.program_packages(1)], [('base', TID + 1), (f'addon/{DLC:016x}', DLC)])
+        self.assertEqual((n.default().title_id, n.select('base', 1).title_id), (TID, TID + 1))
+        for sel, v in (('base', 'base'), ('program1/base', f'updates/{VER}')):
+            self.assertEqual(romfs.Path(f'{self.path}:{sel}/romfs/a.txt').read_bytes(), (self.root / f'source/{v}/romfs/a.txt').read_bytes())
+        self.assertEqual(nup.default_romfs(f'{self.path}:program1/base'), f'{self.path}:program1/base/romfs')
+        for bad in ('program2/base/romfs', f'program1/update/{VER}/romfs', 'program1'): self.assertFalse(romfs.Path(f'{self.path}:{bad}').exists(), bad)
+        self.assertFalse(romfs.Path(f'{self.root / "original.nup"}:program1/base').exists())   # one base: one program
+
+    def test_verify_covers_every_program(self):   # the root shows program 0 and the add-ons only: a damaged file of program 1 went unseen
+        def verify(p, *a):
+            r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nup.py'), str(p), 'verify', *a], capture_output=True, text=True)
+            m = re.search(r'(\d+) files, (\d+) bad', r.stdout); self.assertIsNotNone(m, r.stdout + r.stderr)
+            return r.returncode, int(m[1]), int(m[2])
+        n = nup.open_nup(self.path); addon = f'addon/{DLC:016x}'
+        each = [verify(self.path, s) for s in ('base', 'program1/base', addon)]
+        self.assertEqual([(rc, bad) for rc, _, bad in each], [(0, 0)] * 3)
+        self.assertEqual(verify(self.path), (0, sum(c for _, c, _ in each), 0))   # every package, the shared add-on once
+        for k, sel in enumerate(('base', 'program1/base', addon)):
+            with self.subTest(sel):
+                top = n.node(sel)
+                node = next(c for c in (n.find(f'{d}/{f}' if d else f, top) for d, _, fs in n.walk(top) for f in fs) if n.file_size(c))
+                _, off, _, _, _ = n.record(node); d = bytearray(self.path.read_bytes()); d[off] ^= 0xFF
+                p = self.root / f'bad{k}.nup'; p.write_bytes(d)
+                self.assertEqual(verify(p), (1, sum(c for _, c, _ in each), 1)); self.assertEqual(verify(p, sel), (1, each[k][1], 1))
+
+    def test_nx_tool_refuses_it(self):   # several programs do not make a file an NX archive: nx.py went on to NX-only fields and raised
+        for path in (self.path, self.root / 'original.nup'):
+            for cmd in ('packages', 'verify', 'ls'):
+                with self.subTest(path.name, cmd=cmd):
+                    r = subprocess.run([sys.executable, str(REPO / 'dm/tools/nx.py'), str(path), cmd], capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 1); self.assertIn('not an NX archive', r.stderr); self.assertNotIn('Traceback', r.stderr)
+
+    def test_scan_and_program_dir(self):
+        app, vers, dlc = pack_dump.scan(self.path)
+        self.assertEqual((app, vers, list(dlc)), (TID, {}, [DLC]))
+        ver, d = pack_dump.program_dir(self.path, 1)
+        self.assertEqual((ver, named(d)), (0, f'{self.path}:program1/base'))
+        self.assertEqual(pack_dump.program_id(d / 'exefs/main.npdm'), TID + 1)
+        self.assertIsNone(pack_dump.program_dir(self.path, 2)); self.assertIsNone(pack_dump.program_dir(self.root / 'original.nup', 1))
+
+    def test_refused(self):
+        for name, ids, msg in (('same', (TID, TID), 'more than one base package of one program'), ('other', (TID, TID + 0x10001), 'more than one game'),
+                               ('none', (TID + 2, TID + 1), 'none of them of program 0')):
+            with self.subTest(name), self.assertRaisesRegex(nup.Error, msg): nup.Nup(programs_fixture(self.root, ids, f'{name}.nup'))
+
+    def test_platform_byte(self):   # the original game's record may be of either platform byte (01 Switch, 04 Switch 2)
+        n = nup.Nup(programs_fixture(self.root, (TID - (3 << 56), TID + 1), 'platform.nup'))
+        self.assertEqual(n.program_indexes(), [0, 1])
+
+
 class ProgramRomfsFixture(unittest.TestCase):
     def test_program_romfs_recovered(self):
         with tempfile.TemporaryDirectory() as root:
@@ -248,6 +326,25 @@ class Fixture(unittest.TestCase):
 
 class TraceChecks(Fixture):
     raw_only = True
+
+    def test_relocated_toc(self):
+        image = nup.open_nup(self.nup)
+        raw = bytearray(self.nup.read_bytes())
+        raw[nup.SB.size:nup.SB.size + len(image.toc)] = bytes(len(image.toc))
+        start = len(raw)
+        raw.extend(image.toc)
+        struct.pack_into('<Q', raw, 8, start)
+        struct.pack_into('<Q', raw, 0x40, len(raw))
+        path = self.root / 'tail.nup'
+        path.write_bytes(raw)
+        moved = nup.Nup(str(path))
+        key = image.node('base/romfs/a.txt')
+        self.assertEqual(moved.read(key), image.read(key))
+        struct.pack_into('<Q', raw, start + image.o_file + (key - image.nd) * nup.FILE.size + 16, (start + 15) & ~15)
+        raw[24:56] = hashlib.sha256(raw[start:]).digest()
+        path.write_bytes(raw)
+        with self.assertRaisesRegex(nup.Error, 'overlaps the TOC'):
+            nup.Nup(str(path))
 
     def test_select_and_verify(self):
         import check_nup_reads as trace
@@ -720,7 +817,7 @@ public final class BuildConfig {
             self.assertRegex(r.stdout, r'^ok \d+')
             fixtures = (('update-npdm', update_npdm_fixture), ('foreign-npdm', lambda d: update_npdm_fixture(d, True)),
                         ('bad-npdm', lambda d: update_npdm_fixture(d, malformed=True)),
-                        ('lz4b', lz4b_fixture), ('program-romfs', program_romfs_fixture))
+                        ('lz4b', lz4b_fixture), ('program-romfs', program_romfs_fixture), ('programs', lambda d: (d.mkdir() or programs_fixture(d), None)))
             for mode, fixture in fixtures:
                 path, _ = fixture(t / mode)
                 r = subprocess.run(['java', '-cp', str(t / 'classes'), 'dev.nxnative.android.NupJvmTest', mode, str(path)],

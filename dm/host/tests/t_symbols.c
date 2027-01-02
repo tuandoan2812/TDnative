@@ -198,8 +198,25 @@ int main(void) {
     entries[1] = (hle_ent){names[1], &values[1]};
     entries[2] = (hle_ent){names[1], &values[2]};
     entries[3] = (hle_ent){names[2], &values[3]};
-    for (unsigned i = 0; i < 3; i++) forces[i] = (hle_force_ent){names[i], &values[i], "test"};
+    for (unsigned i = 0; i < 3; i++) forces[i] = (hle_force_ent){names[i], &values[i], "test", NULL};
+    // A wrapper must not supply a missing symbol. Only a startup module can
+    // provide its stable target, even when other force entries share its bucket.
+    void *original = &values[4];
+    forces[1].original = &original;
     have_sections = 1; force_init();
+    assert(!original && !force_lookup(names[1]) && force_lookup(names[2]) == &values[2]);
+    reset_sections();
+    Elf64_Sym def[2] = {{0}, {.st_shndx = 1, .st_value = 4 * sizeof(int)}};
+    module_t module = {.base = (uint8_t *)values, .strtab = names[1], .symtab = def, .nsym = 2};
+    module_t *loaded[] = {&module};
+    g_loaded = loaded; g_nloaded = 1;
+    force_init();
+    assert(!original && !force_lookup(names[1]));   // local definition only
+    reset_sections();
+    def[1].st_info = 1 << 4;   // STB_GLOBAL
+    force_init();
+    assert(original == &values[4]);
+    g_loaded = NULL; g_nloaded = 0;
     for (unsigned i = 0; i < 3; i++) {
         unsigned before = wraps;
         assert(hle_implements(names[i]) && wraps == before);

@@ -7,7 +7,7 @@ pack as it does for a folder.
 
 ## The format in one paragraph
 
-Superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the
+The writer puts the superblock (0x80) at 0, then the TOC (packages, dirs, files, children, string pool; SHA-256 in the superblock), then the
 blob region. A package is `base` (kind 0), `update` (1, one per version) or `addon` (2, own title ID); each has an
 `exefs_dir` and a `romfs_dir` (0xFFFFFFFF = none). Each file is one extent, 16-byte aligned, codec 0 (raw), 1 (one zstd
 frame for the whole file), or 2 (LZ4B blocks with a seek table). Equal files may share one extent. An update package holds a
@@ -33,6 +33,26 @@ it may follow the selector, as inside that folder: `game.nup:update/458752/romfs
 the rest after it is unambiguous. Tools take these wherever they take the matching folder path. The host's `DM_ROMFS` takes
 `<file>.nup:<selector>/romfs` (also `<file>.nup:<selector>` and plain `<file>.nup`, both meaning that package's RomFS), and
 `pack.tsv` writes the full `/romfs` form.
+
+## Programs
+
+A `.nup` with one base package holds one program, whatever its title ID, and nothing above changes. A `.nup` with several base
+packages holds several programs of one game: a Switch 2 Edition whose package is a base of its own beside the original game
+(Xenoblade Chronicles: Definitive Edition 2.0.0: `0400FF500E34A001` and `0400FF500E34A000`, with the add-on both read).
+
+- **Index.** The low nibble of the package record's title ID, as in an `.nx` ([NX.md](NX.md)). An update is of the
+  program its own title ID names; add-ons belong to the game.
+- **Names.** Program 0 is named as before (`<file>.nup:base`). Program n is named `program<n>/` before the selector:
+  `game.nup:program1/base`, `game.nup:program1/base/exefs/main`, `game.nup:program1/update/65536/romfs`.
+- **Refused** when the file is opened, by every reader: bases of more than one game (the title IDs may differ only in the platform
+  byte and the index), two bases of one index, no base of index 0, an update of a program that has no base.
+- **Use.** The card is program 0's, with the edition switch when this APK has program 1's profile (`Edition.java`). Program 1
+  has its own pack: its `DM_ROMFS` is program 1's RomFS and `DM_ROMFS_PROGRAM_0` is program 0's. The phone's Prepare makes it: with
+  both profiles in the APK, for the program the edition switch selects (Play offers Prepare when that program has no pack yet); in an
+  APK that has only the edition's profile, for the card itself, which is then program 1's. On a computer:
+  `scripts/pack_android.py <file>.nup --program 1 --out <folder>`.
+- **Readers.** `Nup._programs` (`dm/tools/nup.py`), `Nup.programs` (`Nup.java`), `nup_image_open` (`dm/host/nup_image.h`). Tests: `test_nup.py`
+  `Programs`, `NupJvmTest` `programs`, `t_fs.c`.
 
 ## Host (dm/host/hle_fs.c, dm/host/nup_image.h)
 
@@ -81,7 +101,7 @@ works (`/proc/self/fd/<n>` reopened by path is not reliable on every provider). 
 - `dm/tools/nup.py`: reader. Checks a `.nup` per SPEC §6.1 (TOC SHA-256 before any TOC value is used, bounds, no overlapping
   extents but shared ones, sorted acyclic directories; unknown codec, kind, flags refused), lists packages, resolves selectors,
   and gives walk / list / stat / read and seekable streams. zstd: in memory up to 64 MiB (a read near the start decodes only that far), streamed above that, a temp file in
-  `$DM_TEMP` only when a caller needs a descriptor for mmap. CLI: `packages`, `ls`, `cat`, `verify`.
+  `$DM_TEMP` only when a caller needs a descriptor for mmap. CLI: `packages`, `ls`, `cat`, `verify` (with no name: every program's packages, the shared add-ons once).
 - `dm/tools/romfs.py` (`Path`, `open`, `os`, `mmap` for paths inside images) is the access layer: a path with `.nup:` goes to
   a NUP view, so `shader_split.py`, `romfs_image.py` and `pack_dump.py` (scan, pack_version, pack_dlc) take `.nup` paths with
   no code of their own. `<file>.nup:` with an empty selector is the container root (folders `base`, `update/<v>`,
@@ -149,7 +169,7 @@ record, an NCA no record names; the refusal says which.
 
 A `.nup` shows an icon, title and publisher on the game cards only if its package carries a meta block (the app reads it: `Nup.gameMeta`). Packs that
 lack one can be given it in place, with no unpacking: `python3 scripts/nup_meta.py <file.nup> --icon image.png [--title T] [--version V] [--publisher P]`
-(`--show` lists what a file holds). The icon is a JPEG or PNG, 256x256. The new block goes to the end of the file; only the package record, the TOC SHA-256 and
+(`--show` lists what a file holds; `--package program1/base` names the Switch 2 Edition's package in a file with [several programs](#programs)). The icon is a JPEG or PNG, 256x256. The new block goes to the end of the file; only the package record, the TOC SHA-256 and
 the superblock's file size are rewritten (a few KiB), and the records the block already had are kept. The old block stays as dead bytes, and setting what is
 already there changes nothing. An error part way restores the file; a killed run's leftover bytes are cut off by the next run. For a copy on a phone, patch the Mac's copy, then write only its head (superblock and TOC) and the
 appended tail into the phone's file (adb push, then `dd conv=notrunc`, the tail first).

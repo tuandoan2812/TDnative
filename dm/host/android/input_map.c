@@ -88,12 +88,13 @@ int nxin_pad_axes(nxin_pad *p, const int *axes, const float *v, int n) {
     for (int i = 0; i < n; i++) if (!(z && (axes[i] == AA_RX || axes[i] == AA_RY))) used |= nxin_pad_axis(p, axes[i], v[i]);
     return used;
 }
-void nxin_stick(float x, float y, float dz, int32_t *ox, int32_t *oy) {
+void nxin_stick(float x, float y, float dz, float full, int32_t *ox, int32_t *oy) {
     if (!(dz >= 0)) dz = 0; if (dz > 0.9f) dz = 0.9f;
     x = clamp1(x); y = clamp1(y);
     float m = sqrtf(x * x + y * y);
     if (m <= dz || m == 0) { *ox = *oy = 0; return; }
-    float s = (m - dz) / (1 - dz) / m; if (m * s > 1) s = 1 / m;   // rescaled radius, at most full tilt
+    if (!(full > dz && full <= 1)) full = 1;
+    float s = m >= full ? 1 / m : (m - dz) / (full - dz) / m;   // rescaled radius, at most full tilt
     *ox = (int32_t)lrintf(x * s * DM_STICK_MAX); *oy = (int32_t)lrintf(-y * s * DM_STICK_MAX);
 }
 void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
@@ -104,7 +105,7 @@ void nxin_pad_out(nxin_pad *p, float dz, uint64_t *buttons, int32_t *lx, int32_t
     if (p->hat_x < -0.5f) b |= mapped(m, SRC_LEFT, DM_BTN_LEFT); if (p->hat_x > 0.5f) b |= mapped(m, SRC_RIGHT, DM_BTN_RIGHT);
     if (p->hat_y < -0.5f) b |= mapped(m, SRC_UP, DM_BTN_UP); if (p->hat_y > 0.5f) b |= mapped(m, SRC_DOWN, DM_BTN_DOWN);
     *buttons = b;
-    nxin_stick(p->lx, p->ly, dz, lx, ly); nxin_stick(p->rx, p->ry, dz, rx, ry);
+    nxin_stick(p->lx, p->ly, dz, p->full, lx, ly); nxin_stick(p->rx, p->ry, dz, p->full, rx, ry);
 }
 
 // ---------- On-screen controls ----------
@@ -201,7 +202,7 @@ int nxin_touch_event(nxin_touch *t, int action, int id, float x, float y) {
     if (action == AM_DOWN || action == AM_POINTER_DOWN) {
         if (k >= 0 || t->np >= 16) return 0;
         nxin_pointer *p = &t->p[t->np++]; p->id = id; p->x = x; p->y = y; p->slot = -1;
-        p->ctl = t->enabled && !t->mouse ? hit(t, x, y) : -1;
+        p->ctl = t->enabled ? hit(t, x, y) : -1;
         if (p->ctl >= 0) { for (int i = 0; i < t->np - 1; i++) if (t->p[i].ctl == p->ctl) { p->ctl = -2; return 0; } drive(t, p); return 1; }   // a control has one pointer
         if (!in_game(t, x, y)) { p->ctl = -2; return 0; }
         p->ctl = -1;

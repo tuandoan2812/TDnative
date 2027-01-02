@@ -470,8 +470,8 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchControlsEnable(JNIE
     (void)env; (void)cls; if (nxhost_touch_controls_enable) nxhost_touch_controls_enable(on);
 }
 // The game's Touch input setting is Mouse (a profile with touch_mouse): every touch drives the host's emulated mouse; at start and on each change
-JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchMouse(JNIEnv *env, jclass cls, jboolean on) {
-    (void)env; (void)cls; if (nxhost_touch_mouse) nxhost_touch_mouse(on);
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchMouse(JNIEnv *env, jclass cls, jint mode) {
+    (void)env; (void)cls; if (nxhost_touch_mouse) nxhost_touch_mouse(mode);
 }
 // The game's Mouse settings (TouchControls.mouse*): keep last position, tap and hold to drag, the drag and drop window in ms; at start and on each change
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_touchMouseConfig(JNIEnv *env, jclass cls, jboolean keep, jboolean hold, jint window_ms) {

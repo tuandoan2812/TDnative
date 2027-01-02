@@ -19,6 +19,10 @@ uint32_t *vka_spv_xfb(const uint32_t *w, size_t nw, const vka_tf_layout *L, uint
 // The same for a geometry module: the copies stored before each OpEmitVertex of its entry function, an output captured whole decorated where it is (no copy); a stream
 // emit, an emit outside the entry function, or a captured location it does not write is refused. max_total: maxGeometryTotalOutputComponents (0: not checked)
 uint32_t *vka_spv_xfb_gs(const uint32_t *w, size_t nw, const vka_tf_layout *L, uint32_t max_loc, uint32_t max_total, size_t *out_nw, char *err, size_t errn);
+// Whether a draw made with feedback on is dropped: only when nothing would come of it, that is with rasterization off, no capture made, and no stage before the rasterizer
+// that writes memory (writes). Rasterizer discard and feedback stop none of a vertex shader's storage writes: Xenoblade Chronicles: Definitive Edition - Nintendo
+// Switch 2 Edition's auto exposure is such a draw (its control section declares no capture; it writes its result into a storage buffer)
+static inline int vka_tf_drops_draw(int rast_discard, int tf_on, int captured, int writes) { return rast_discard && tf_on && !captured && !writes; }
 
 // Geometry captures' staging and its copy back (vka_tf.c). The first capture since a Begin writes its staging from byte 0, later ones append from the GPU byte counters;
 // at End / Pause a compute pass (xfb/xfb_copy.comp) copies into the game's buffer only the bytes below the counter, so no byte outside what the captures wrote is
@@ -26,6 +30,11 @@ uint32_t *vka_spv_xfb_gs(const uint32_t *w, size_t nw, const vka_tf_layout *L, u
 // used it is done (stamped at that submission's commit); an idle slot is reused; all staging together stays within a budget
 #define VKA_TF_GS_BUF_MAX ((uint64_t)32 << 20)    // the most staging one bound buffer of a geometry capture takes
 #define VKA_TF_GS_BUDGET ((uint64_t)128 << 20)    // all geometry capture staging together, held and retiring: four buffers at VKA_TF_GS_BUF_MAX
+// Control buffers of geometry captures: a new one takes a slot idle for VKA_TF_GS_IDLE frames once VKA_TF_GS_REUSE are taken, and a further slot while none is. Xenoblade
+// Chronicles 3 on Switch 2 makes 31 captures a frame in a crowded scene, each effect with two control buffers and a new pair for each effect started, so 64 in 600 frames
+// were too few: 23,000 captures of 1,500 frames were refused, and the particles they move not drawn
+#define VKA_TF_GS_REUSE 64
+#define VKA_TF_GS_SLOTS 1024
 #define VKA_TF_GS_IDLE 600                        // frames without a use before a slot may be given to another control buffer
 // A run of a bound buffer (rel: its first byte in the bound range of size bytes; len: its bytes, 0 = not in placed guest RAM; off: its offset in its Vulkan buffer).
 // 0 = it can be copied back word by word; else why not: 1 a hole, 2 a misaligned offset, 3 a run that ends inside a word

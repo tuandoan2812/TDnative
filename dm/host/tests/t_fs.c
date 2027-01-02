@@ -174,6 +174,27 @@ static void nup_tests(const char *root) {
     g_nmnt = 0; setenv("DM_NUP_CACHE_MB", "0", 1);
     snprintf(spec, sizeof spec, "%s:base", np); setenv("DM_ROMFS", spec, 1);
     CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs("rom:/top.txt", got, sizeof got) && !strcmp(got, "base-top"), ":base selects the base");
+    // Several base packages: a program each (NUP.md "Programs"). The second update's record made the base of program 1 (…2001); the add-on is of both
+    {   static uint8_t pb[8192]; char pp[1100], why[400]; memcpy(pb, b, n);
+        uint8_t *rec = pb + 0x80 + 0x30, *toc = pb + 0x80; uint64_t ts; memcpy(&ts, pb + 0x10, 8);
+        uint8_t *r1 = rec + 0x40, *r2 = rec + 0x80; r1[0x18] = 3;   // (the first update: a reserved kind, never selected)
+        r2[0] = 0x01; r2[0x18] = 0; memset(r2 + 0x14, 0, 4);
+        plat_sha256(toc, (size_t)ts, pb + 0x18); snprintf(pp, sizeof pp, "%s/two.nup", root); nup_write(pp, pb, n);
+        static const struct { const char *sel, *file, *want; } P[] = {{"", "top.txt", "base-top"}, {":base/romfs", "top.txt", "base-top"}, {":program0/base", "top.txt", "base-top"},
+            {":program1/base/romfs", "v2.txt", "two"}, {":program1/addon/040074a01bf13001/romfs", "d.txt", "dlc"}, {":addon/040074a01bf13001/romfs", "d.txt", "dlc"}};
+        for (size_t i = 0; i < sizeof P / sizeof *P; i++) {
+            char f[64]; g_nmnt = 0; snprintf(spec, sizeof spec, "%s%s", pp, P[i].sel); setenv("DM_ROMFS", spec, 1); snprintf(f, sizeof f, "rom:/%s", P[i].file);
+            CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs(f, got, sizeof got) && !strcmp(got, P[i].want), "two bases: \"%s\" is that program's", P[i].sel);
+        }
+        static const char *const bad[] = {":program2/base", ":program1/update/131072", ":program1", ":program01/base"};
+        for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) { snprintf(spec, sizeof spec, "%s%s", pp, bad[i]); CHECK(!nup_image_open(spec, why, sizeof why), "two bases: \"%s\" is refused", bad[i]); }
+        snprintf(spec, sizeof spec, "%s:program1/base", np); CHECK(!nup_image_open(spec, why, sizeof why) && strstr(why, "one program"), "one base: no program 1 (%s)", why);
+        r2[0] = 0x00; plat_sha256(toc, (size_t)ts, pb + 0x18); nup_write(pp, pb, n);
+        CHECK(!nup_image_open(pp, why, sizeof why) && strstr(why, "more than one base"), "two bases of one program are refused (%s)", why);
+        r2[0] = 0x01; r2[2] ^= 1; plat_sha256(toc, (size_t)ts, pb + 0x18); nup_write(pp, pb, n);
+        CHECK(!nup_image_open(pp, why, sizeof why) && strstr(why, "more than one game"), "bases of two games are refused (%s)", why);
+        g_nmnt = 0; snprintf(spec, sizeof spec, "%s:base", np); setenv("DM_ROMFS", spec, 1); h_fs_MountRom("rom", NULL, 0);
+    }
     CHECK(read_fs("rom:/data/e", got, sizeof got) && !got[0], "an empty file reads as empty");
     CHECK(read_fs("rom:/data/z", got, sizeof got) && !memcmp(got, want, 102000), "the file sharing the zstd extent reads the same bytes");
     { nup_aux *a = g_mnt[0].img->aux; CHECK(!a->z[0].buf && !a->held, "with DM_NUP_CACHE_MB=0 nothing stays cached after close"); }
@@ -238,6 +259,19 @@ static void nup_tests(const char *root) {
     snprintf(spec, sizeof spec, "%s:patch", np); CHECK(!img_open(spec), "an unknown selector is refused");
     {   char bp[1100]; snprintf(bp, sizeof bp, "%s/bad.nup", root);
         uint8_t c[8192]; memcpy(c, b, n); c[0x80 + 0x40] ^= 1; nup_write(bp, c, n); CHECK(!img_open(bp), "a changed TOC byte fails its SHA-256");
+        uint64_t len = nup_u64(b + 16), tail = n, total = n + len;
+        CHECK(total <= sizeof c, "relocated table fits fixture");
+        memcpy(c, b, n); memcpy(c + n, b + 0x80, len); memset(c + 0x80, 0, len);
+        memcpy(c + 8, &tail, 8); memcpy(c + 0x40, &total, 8);
+        nup_write(bp, c, total);
+        romfs_img *m = img_open(bp);
+        CHECK(m && img_find(m, "v2.txt") > 0, "read the latest update with the table after file data");
+        romfs_image_close(m);
+        // File 6 belongs to the newest update. Keep its digest-protected record valid except for the offset.
+        memcpy(c + n + 0x30 + 4 * 0x40 + NUP_ND * 0x18 + 6 * 0x50 + 0x10, &tail, 8);
+        plat_sha256(c + n, len, c + 0x18);
+        nup_write(bp, c, total);
+        CHECK(!img_open(bp), "an extent inside the relocated table is refused");
         nup_write(bp, b, n - 16); CHECK(!img_open(bp), "a cut-off .nup is refused (file size)");
         memcpy(c, b, n); c[0x4C] = 1; nup_write(bp, c, n); CHECK(!img_open(bp), "unknown superblock flags are refused");
     }
@@ -341,6 +375,39 @@ static void nx_nca_tests(const char *root) {
         }
     }
     free(raw); free(z); free(zz); free(rr); g_nmnt = 0; unsetenv("DM_ROMFS");
+}
+// The Switch 1 version beside the Switch 2 one of the same number, as NXConvert writes Hollow Knight: Silksong: 010013C00E930000 is the application's ID and has a base
+// and an update, 040013C00E930000 a standalone update of version 0. The Switch 2 version is the game, its version 0 the base
+static void nx_beside_tests(const char *root) {
+    printf("NX archive: the Switch 1 version beside the Switch 2 one\n");
+    const uint64_t one = 0x010013C00E930000ull, two = 0x040013C00E930000ull;
+    const nxw_file b1[] = {{"romfs/top.txt", (const uint8_t *)"s1-base", 7, 16, 0}}, u1[] = {{"romfs/top.txt", (const uint8_t *)"s1-update", 9, 16, 0}},
+                   b2[] = {{"romfs/top.txt", (const uint8_t *)"s2-base", 7, 16, 0}}, u2[] = {{"romfs/top.txt", (const uint8_t *)"s2-update", 9, 16, 0}};
+    const nxw_prog P[] = {{one, one, 1}, {two, one, 0}}, clash[] = {{one, one, 1}, {two + 0x10000, one, 0}};
+    const nxw_snap S[] = {{one, 0, 0, 0, 0, b1, 1}, {one, 0, 1, 589824, 0, u1, 1}, {one, 1, 3, 0, 0, b2, 1}, {one, 1, 3, 65536, 0, u2, 1}};
+    char np[1100], spec[1200], got[64]; snprintf(np, sizeof np, "%s/beside.nx", root);
+    struct { int snaps; const char *sel, *want; } ok[] = {{3, "", "s2-base"}, {3, ":base/romfs", "s2-base"}, {3, ":program0/base", "s2-base"}, {4, "", "s2-update"}, {4, ":update/65536", "s2-update"}, {4, ":base", "s2-base"}};
+    for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) {
+        uint8_t *b = NULL; size_t n = nx_fixture_write(S, ok[i].snaps, P, 2, 0, &b); nup_write(np, b, n); free(b);
+        g_nmnt = 0; snprintf(spec, sizeof spec, "%s%s", np, ok[i].sel); setenv("DM_ROMFS", spec, 1);
+        CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs("rom:/top.txt", got, sizeof got) && !strcmp(got, ok[i].want), "\"%s\" is %s", ok[i].sel[0] ? ok[i].sel : "(no selector)", ok[i].want);
+    }
+    const char *bad[] = {":update/589824", ":update/0", ":program1/base"};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) { snprintf(spec, sizeof spec, "%s%s", np, bad[i]); char why[400] = ""; romfs_img *m = nup_image_open(spec, why, sizeof why); CHECK(!m, "\"%s\" is refused: %s", bad[i], why); romfs_image_close(m); }
+    {   uint8_t *b = NULL; size_t n = nx_fixture_write(S, 3, clash, 2, 0, &b); nup_write(np, b, n); free(b);
+        char why[400] = ""; romfs_img *m = nup_image_open(np, why, sizeof why); CHECK(!m && strstr(why, "ambiguous"), "two other programs of one index are refused: %s", why); romfs_image_close(m);
+    }
+    {   // Reversing the rows must still select Switch 2. A third row cannot join the pair.
+        const nxw_prog reversed[] = {{two, one, 0}, {one, one, 1}, {one, one, 1}};
+        const nxw_snap snaps[] = {{one, 0, 3, 0, 0, b2, 1}, {one, 1, 0, 0, 0, b1, 1}, {one, 2, 1, 589824, 0, u1, 1}};
+        uint8_t *b = NULL; size_t n = nx_fixture_write(snaps, 2, reversed, 2, 0, &b); nup_write(np, b, n); free(b);
+        g_nmnt = 0; setenv("DM_ROMFS", np, 1);
+        CHECK(h_fs_MountRom("rom", NULL, 0) == RES_OK && read_fs("rom:/top.txt", got, sizeof got) && !strcmp(got, "s2-base"), "Switch 2 first");
+        n = nx_fixture_write(snaps, 3, reversed, 3, 0, &b); nup_write(np, b, n); free(b);
+        char why[400] = ""; romfs_img *m = nup_image_open(np, why, sizeof why);
+        CHECK(!m && strstr(why, "ambiguous"), "duplicate Switch 1 row refused: %s", why); romfs_image_close(m);
+    }
+    g_nmnt = 0; unsetenv("DM_ROMFS");
 }
 // A Switch 2 Edition as NXConvert writes it (android/NX.md "Programs"): program 0 (ID = the application's) with a base and an update, program 1
 // (040015100B514001, marked primary) with only an update of its own, and an add-on of the application
@@ -551,7 +618,7 @@ static void nx_tests(const char *root) {
     }
     free(raw); free(z); free(big); free(copy); free(b);
     g_nmnt = 0; unsetenv("DM_ROMFS");
-    nx_s2e_tests(root);
+    nx_s2e_tests(root); nx_beside_tests(root);
     nx_nca_tests(root);
 }
 // A stand-in for the SDK's own mount table: one RAM disk, and what the host asks of it (Unmount of an SDK-owned mount, GitHub issue #1012)
@@ -641,6 +708,13 @@ int main(void) {
         if (fd >= 0) close(fd);
         CHECK(h_fs_SaveSize(&s, &j, NULL) == RES_OK && s == base[0] && j == base[1],
               "a smaller declared journal takes precedence");
+        CHECK(h_fs_SaveSizeMax(&ms, &mj) == RES_OK && !ms && !mj, "no separate maximum");
+        CHECK(save_size_nacp_max(0, &ms, &mj) == 0 && ms == s && mj == j, "extensions still limited to base");
+        int64_t max[] = {16 << 20, 2 << 20};
+        fd = open(p, O_WRONLY);
+        CHECK(fd >= 0 && pwrite(fd, max, sizeof max, 0x3148) == sizeof max, "write explicit maximum");
+        if (fd >= 0) close(fd);
+        CHECK(h_fs_SaveSizeMax(&ms, &mj) == RES_OK && ms == max[0] && mj == max[1], "explicit maximum");
         unsetenv("DM_CONTROL_NACP");
         unlink(p);
     }

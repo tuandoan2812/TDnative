@@ -491,7 +491,7 @@ final class Pack {
             File f = romfs(game);
             return f == null ? null : f.getPath();
         }
-        if (program > 0 && Nx.isNx(game.getName())) {   // a program pack of an .nx (a Switch 2 Edition's program 1): its row's RomFS, else program n's own (DumpLayout.programSpec), as a folder's
+        if (program > 0 && Nup.hasPrograms(game)) {   // a program pack of an .nx or of a .nup with several bases (a Switch 2 Edition's program 1): its row's RomFS, else program n's own (DumpLayout.programSpec), as a folder's
             String s = archiveRomfs(game, romfsRel);
             if (s != null) return s;
             String ps = DumpLayout.programSpec(game, program);

@@ -1,0 +1,121 @@
+recipe	1
+build	v2228224	main=ff1d1c05670db6021c85b624a710b963	subsdk0=6c6ceace7be94107a8bd440bc2d60704	sdk=a226048605d3597f90cb1067d141cd36
+# Measured Android pipeline requests, in descending order of observed wait.
+state	1	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.mask=15
+draw	1	d49e82786b613f58	61f853bc88eb514b	wait_us=108352
+draw	1	bc73318796601bc8	8657eb960ec9c599	wait_us=106594
+state	2	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	vin_u=64	att0.mask=15
+draw	2	83e5385e0e0d4e7a	49cf8a70c1965f40	wait_us=102869
+draw	1	c8ec1b6aa63b58be	792110d752aa809a	wait_us=100294
+draw	2	bbb847cf01313e67	a04a71715a2d877c	wait_us=99861
+draw	2	5fff80a9233115d2	440c160943adf7d3	wait_us=98599
+draw	1	8ca80ce5fce79c18	605d5586676aefde	wait_us=94798
+draw	1	f7114c72220a0fc0	c502d3e2602c8f56	wait_us=86646
+state	3	cfmt0=97	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	vin_u=64	att0.mask=15
+draw	3	26bda961cc73bc1f	c6862c5d637aa5f0	wait_us=79530
+draw	2	4e49664d916aec0b	2f56adda4c5f1919	wait_us=75918
+draw	1	f7114c72220a0fc0	7d7f1dd1c02ce548	wait_us=75204
+draw	3	107af4984e656251	98800f7d37781d98	wait_us=74922
+state	4	dfmt=124	samples=1	topo=3	gl_depth=1
+draw	4	beb93e5d7e9102a8	61f853bc88eb514b	wait_us=71928
+draw	1	044855056ed9cb41	2bc41e79b257873a	wait_us=71642
+draw	2	599835575b75a043	e1b7f198d8458a3b	wait_us=71420
+draw	1	08496c4040dcc2ea	36b2d90d50927f0b	wait_us=71171
+draw	3	3b7b922630e516c9	ed0e5a7f3a00f991	wait_us=71018
+draw	1	746df126912e0c62	5a486b06ba0d0989	wait_us=70402
+draw	1	f7114c72220a0fc0	91f6f69aa50dc5d9	wait_us=68182
+draw	1	55c51501457ab22a	674359cc3f781889	wait_us=67212
+draw	2	0dc7da63047f4d8f	f4cc64ca1d50ad6d	wait_us=67169
+draw	1	ac3d371db42b0b47	1b3e79aaa8441a86	wait_us=66245
+draw	1	c170653664513f10	4f782f0d42d3c628	wait_us=65483
+draw	1	281ab20b82a718f4	e1b7f198d8458a3b	wait_us=64935
+draw	2	9798e28d88d83569	43b2742a4a93d46d	wait_us=63485
+draw	1	f7114c72220a0fc0	49cf8a70c1965f40	wait_us=63259
+draw	2	cc6ebcf52ef48e47	90944e0ba2a87302	wait_us=62701
+draw	3	0dc7da63047f4d8f	51564fd0d4db9bfd	wait_us=62274
+state	5	cfmt0=76	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=6	att0.dsta=7	att0.mask=15
+draw	5	a55a195b30dcab09	7b4a9a0359133353	wait_us=61508
+draw	1	d896f62cc24c3617	3722f8bc99d5ed99	wait_us=61492
+state	6	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=1	att0.mask=15
+draw	6	4cb1ad0d05ff29ec	54b2d129156b3d35	wait_us=61435
+draw	3	6715d7d808343743	6c11c29f6086fb03	wait_us=61375
+draw	1	61f8dc5cd58fd31d	e5fc87c13a54dcb2	wait_us=60504
+draw	1	e80b72adf54c0212	dc036ae407771f32	wait_us=60114
+draw	1	0ec3bb7fb77b57da	8df4b72808f9c531	wait_us=59820
+draw	2	83e5385e0e0d4e7a	e133078bf28015c4	wait_us=59285
+draw	2	83e5385e0e0d4e7a	cc3a1565be9606bc	wait_us=59083
+draw	1	1a7859645cceb4e2	a1230c5e3375033f	wait_us=59036
+draw	1	f52123463bae5443	ece3ead472aba862	wait_us=58791
+draw	1	7da1b6faea350249	d60f23a425066b80	wait_us=56334
+draw	3	9f1d09bcf59a9509	9830b9020d621765	wait_us=55837
+draw	1	6d23bb1e1052c315	2aa0f68f837016a8	wait_us=55446
+draw	5	1a84d7b9aff53abf	a5bb1bfaabc276db	wait_us=55339
+draw	2	37ec66d891b199b7	0e092f5577204ec3	wait_us=53603
+draw	1	c170653664513f10	43b2742a4a93d46d	wait_us=53404
+draw	3	107af4984e656251	eb150360f83d8979	wait_us=53005
+draw	1	99250572b64f9922	94ee8e50a593022b	wait_us=52811
+draw	1	dfeee4e8637879a7	fafe97aa0470ddfe	wait_us=51989
+draw	1	163e5ff782960e48	01b1d227e9d0cbf2	wait_us=51841
+draw	2	9798e28d88d83569	5dd67f3cafb87020	wait_us=51530
+draw	3	107af4984e656251	b24681de3357a6bb	wait_us=51293
+draw	1	746df126912e0c62	995ff0875b537862	wait_us=51111
+draw	1	909f09cae224b17e	89c4d50a32b39e74	wait_us=50507
+draw	1	c170653664513f10	5dd67f3cafb87020	wait_us=49585
+draw	1	f7114c72220a0fc0	9143fe69d9f73b46	wait_us=48574
+draw	1	308c411a9c4519ae	90944e0ba2a87302	wait_us=48157
+draw	1	38d54366c061fb13	1190cbc2039068dc	wait_us=47006
+draw	1	fdbfbc6d691ba31a	9877d4484fe854ba	wait_us=45421
+draw	6	42404cbb1f494c7f	0ba41513982c2dcf	wait_us=44578
+draw	6	dfeee4e8637879a7	c9e140cc112cd500	wait_us=44133
+draw	2	006a3aa39ab45f06	0bfc96dc7dbf6f18	wait_us=44013
+draw	6	ae64a9429391cc19	b896b0f4d2aad036	wait_us=43784
+draw	1	dfeee4e8637879a7	9cc6b6fc7ecc34ac	wait_us=43646
+draw	1	9b93c42ab49c273b	523cff9237ffe1f1	wait_us=43223
+draw	1	dfeee4e8637879a7	7b981a6082f5f52c	wait_us=41744
+state	7	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	vin_u=64	att0.en=1	att0.src=6	att0.dst=7	att0.srca=1	att0.mask=15
+draw	7	534458d4f8c87435	2428cdb4bf60807c	wait_us=41441
+draw	1	dfeee4e8637879a7	9588d1ab6ca8a81e	wait_us=39728
+state	8	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	vin_u=64
+draw	8	b591b56d05602085	8c8ac126d0a22342	wait_us=38975
+state	9	cfmt0=76	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=1	att0.op=2	att0.srca=6	att0.dsta=1	att0.opa=2	att0.mask=15
+draw	9	e9de14567cdd0cda	401506d94b2af2ae	wait_us=38658
+draw	2	26bda961cc73bc1f	9b8ae1ebf859d2e4	wait_us=37908
+draw	1	bd78b36f5f32ae0b	0a579caafc182c8a	wait_us=37673
+draw	1	6f4963b1fccb56fa	c86b6b5d82342ec0	wait_us=36816
+draw	1	d233fde91d86d80b	411695315c97a64a	wait_us=36641
+draw	1	d22619a23d23acd0	292077d39f36df14	wait_us=36499
+draw	9	4449c661f66ca129	b47a7445157fa839	wait_us=35915
+draw	2	107af4984e656251	516c2f20ad76b94a	wait_us=34821
+state	10	cfmt0=83	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=6	att0.dsta=7	att0.mask=15
+draw	10	5883b456c513bcaa	e971d8fbce1cf3ed	wait_us=34166
+draw	8	50bec384c0fea556	131f0f52eb1af4d9	wait_us=34007
+state	11	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=6	att0.dsta=7	att0.mask=15
+draw	11	4d2444986a90a9b9	a7b2e565193003fa	wait_us=31984
+draw	6	a07216fd473cd921	470bc5a4379b1c91	wait_us=31866
+draw	1	6282f87e6d1ef6f2	c86b6b5d82342ec0	wait_us=31155
+draw	1	fbaee04f2a4a5cf0	0e0d89f44f90968d	wait_us=31084
+draw	1	dfeee4e8637879a7	bae3626464445657	wait_us=30743
+state	12	cfmt0=64	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=6	att0.dsta=7	att0.mask=15
+draw	12	14f5f57bfe3375d8	db32c3f964e98c00	wait_us=27748
+draw	1	485624b983aa230e	c68d5297093b79ad	wait_us=27104
+state	13	cfmt0=122	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=1	att0.srca=6	att0.dsta=1	att0.mask=15
+draw	13	ff6f235b8a2c5d82	bd24516558cfe398	wait_us=27050
+state	14	cfmt0=64	ncolor=1	samples=1	topo=3	gl_depth=1	att0.en=1	att0.src=6	att0.dst=7	att0.srca=1	att0.dsta=7	att0.mask=15
+draw	14	284b5bf023546ebe	3ff1a6a8998eb5b7	wait_us=25333
+draw	1	f74c8e9d5fa20c09	7142526815d2f2a6	wait_us=24358
+state	15	dfmt=124	samples=1	topo=3	depth_clamp=1	gl_depth=1	vin_u=64
+draw	15	7b999cdd1797608a	8c8ac126d0a22342	wait_us=23713
+draw	2	37ec66d891b199b7	9b8ae1ebf859d2e4	wait_us=23307
+draw	12	abfa922bab9cfff0	4cc3cbd6589c8e72	wait_us=23052
+draw	2	16c6cb1958004aa0	ed0e5a7f3a00f991	wait_us=22411
+draw	13	e52a821aed33de1e	505dfbfe8c86784a	wait_us=19446
+draw	2	5fff80a9233115d2	9b8ae1ebf859d2e4	wait_us=19303
+draw	5	c270ddd2743361cb	467b926ad4d0b24b	wait_us=18651
+draw	3	220aeca548839544	20fa34f19b97c87b	wait_us=18637
+draw	10	434f0dd931acac4b	bff562e08bde9ac8	wait_us=18283
+draw	1	824a2b5a93b5eac8	0a579caafc182c8a	wait_us=17988
+state	16	cfmt0=97	dfmt=126	ncolor=1	samples=1	topo=3	gl_depth=1	vin_u=64	att0.mask=1
+draw	16	d55f613f22c76541	a7444c5b158aa3d6	wait_us=17048
+draw	1	0d09d8359b82a4b0	1b3e79aaa8441a86	wait_us=17033
+draw	13	ac73d68bd0214765	8f7ee0ba12253d62	wait_us=16945
+draw	2	37ec66d891b199b7	a4f3b07c5d53bd23	wait_us=16012

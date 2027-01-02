@@ -572,6 +572,7 @@ Games read this count as a position in their own command memory and size their h
 - **Symptom:** after a few minutes of play the main thread spends whole frames in `WriteTexels` (Metroid Dread's frames stopped at about 175 s).
 - **Cause:** a game that writes a 1×1 region per call (Metroid Dread's set-pixel helper `main+0x160e80`, probably the map / minimap mask); the host decoded the whole level, patched it and encoded it again for every call.
 - **Fix:** non-3D regions are written in place by block-linear address (`write_region_bl` in `hle_nvn.c`).
+- **Region cost on Android.** Marking an entire mip dirty for a tile can turn the next upload into a whole-level transfer. The host now prepares the address range of each intersected block row. The Vulkan guest-memory read path also uses `nvn_bl_region` to gather only the requested bytes into the caller’s rows. When output overlaps texture storage, `nvn_bl_read_region` gathers every requested slice before writing any rows so later tiles survive. A full 2D level still uses the vectorized reader. The sparse pool snapshot and GPU readback paths are unchanged. `t_tex` compares both GOB orders with byte addressing and checks untouched storage and pitch padding.
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md).
 - **Check:** `t_nvn` checks 15 regions in RGBA8, BC1 and a two-layer RGBA16F array, from 1×1 to the whole level, byte for byte against the old whole-level path.
 

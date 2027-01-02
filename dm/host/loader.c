@@ -377,6 +377,15 @@ static void force_init(void) {
     g_force_hits = calloc(g_nforce + 1, sizeof *g_force_hits);
     unsigned cap = 16; while (cap < g_nforce * 2) cap <<= 1;
     g_fidx = calloc(cap, sizeof *g_fidx); g_fmask = cap - 1;
+    for (unsigned i = 0; i < g_nforce; i++) {
+        if (!g_force[i].original) continue;
+        *g_force[i].original = NULL;
+        for (int j = 0; j < g_nloaded; j++) {
+            module_t *m = g_loaded[j];
+            const Elf64_Sym *s = module_find_export(m, g_force[i].name);
+            if (s) { *g_force[i].original = m->base + s->st_value; break; }
+        }
+    }
     for (unsigned i = 0; i < g_nforce; i++)   // insertion doubles as the duplicate check (a wrong list must still fail loudly, at once)
         for (unsigned j = sym_hash(g_force[i].name) & g_fmask;; j = (j + 1) & g_fmask) {
             if (!g_fidx[j]) { g_fidx[j] = i + 1; break; }
@@ -388,6 +397,7 @@ static void *force_lookup(const char *name) {
     for (unsigned j = sym_hash(name) & g_fmask; g_fidx[j]; j = (j + 1) & g_fmask) {
         unsigned i = g_fidx[j] - 1;
         if (!strcmp(g_force[i].name, name)) {
+            if (g_force[i].original && !*g_force[i].original) return NULL;
             if (!g_force_hits[i]++ && g_flag.imports) LOG("force %s  (%s)", name, g_force[i].why);
             void *hlecount_wrap(const char *, const char *, void *); return hlecount_wrap("FORCE", name, g_force[i].fn);   // A counting stub when DM_HLECOUNT is set
         }

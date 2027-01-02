@@ -545,9 +545,9 @@ static uint32_t g_rtl_gen = UINT32_MAX, g_rtl_w, g_rtl_h, g_rtl_d; static int g_
 static int rtl_size(uint32_t w, uint32_t h) {
     uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
     if (g != g_rtl_gen) { g_rtl_gen = g; g_rtl_w = g_rtl_h = 0; char b[64]; unsigned a, c; if (vka_env_str("DM_VK_RT_LOG", b, sizeof b) && sscanf(b, "%ux%u", &a, &c) == 2) { g_rtl_w = a; g_rtl_h = c; } }
-    return g_rtl_w && w == g_rtl_w && h == g_rtl_h;
+    return vka_scan_log() || (g_rtl_w && w == g_rtl_w && h == g_rtl_h);
 }
-static int rtl_room(void) { int lim = VKA_ENV("DM_VK_RT_LOG_LINES", 400), n = atomic_load(&g_rtl_lines); while (n < lim) if (atomic_compare_exchange_weak(&g_rtl_lines, &n, n + 1)) return 1; return 0; }
+static int rtl_room(void) { if (vka_scan_log()) return 1; int lim = VKA_ENV("DM_VK_RT_LOG_LINES", 400), n = atomic_load(&g_rtl_lines); while (n < lim) if (atomic_compare_exchange_weak(&g_rtl_lines, &n, n + 1)) return 1; return 0; }
 static uint64_t key_of(const prog_t *p, int st) { vka_progsh ps; return p && vka_prog_shaders(p, &ps) && ps.sh[st] ? ps.sh[st]->key : 0; }   // DM_VK_RT_LOG
 // A draw the replay does not record into a DM_VK_RT_LOG pass: why, with the bound programs' keys (vka_exec.c for render conditions)
 void vka_rtlog_skip(const p_set_rt *rt, int has_rt, const vka_dstate *d, const char *why) {
@@ -1101,10 +1101,11 @@ void vka_rp_set_rt(const p_set_rt *rt) {
 // else the draws read was written before the pass began, behind the barrier that ended what wrote it. DM_VK_BAR_KEEP=1 takes such barriers inside the pass (live;
 // default 0 until phone-checked); the counts are in the replay statistics line either way
 int vka_rp_game_barrier(uint32_t bits) {
-    (void)bits;
     if (!R.on) return 0;
     g_bar_in++;
     if (R.swrite || !VKA_ENV("DM_VK_BAR_KEEP", 1)) return 0;
+    if (bits & (NVN_BARRIER_ORDER_PRIMITIVES_BIT | NVN_BARRIER_ORDER_FRAGMENTS_BIT | NVN_BARRIER_ORDER_FRAGMENTS_TILED_BIT))
+        vka_tex_order_reads();
     R.bar_pending = 1; g_bar_kept++;
     if (R.df) g_zs.nbk++;
     if (g_zlog_pass && zlog_room()) VLOG("zlog game barrier %#x kept inside pass %llu", bits, (unsigned long long)vka_n_rp);
@@ -1148,6 +1149,9 @@ int vka_rp_clear(const p_set_rt *rt, int has_rt, const vka_dstate *d, const vka_
         if (R.area_cut) { rp_miss_note(&R.rt); g_rpa_clearend++; }
         return 0;
     }
+    // A clear follows rasterization order, but a prior vertex shader may still
+    // be reading this colour level. Honour the intervening barrier outside the pass.
+    if (ci >= 0 && vka_tex_ordered_read(c->im, c->lv)) return 0;
     if (ci < 0) {   // a depth / stencil plane draws of the pass sampled: cleared outside, after them (a write after a sample, as draw_body's feedback rule)
         unsigned cw = ((c->asp & VK_IMAGE_ASPECT_DEPTH_BIT) ? VKDS_DEPTH : 0) | ((c->asp & VK_IMAGE_ASPECT_STENCIL_BIT) ? VKDS_STENCIL : 0);
         if (VKA_ENV("DM_VK_ZS_SPLIT", 1) ? vkds_end(0, 0, cw, 0, (unsigned)R.dread) : cw && R.dread) return 0;
@@ -2003,7 +2007,7 @@ static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t
         uint64_t mixed = (um & sm) | ((um | sm) & fm); um &= ~mixed; sm &= ~mixed;
         if (!(um | sm)) continue;
         vka_texmod_key tk = {DMSH_VK_MOD_BASE, 0, 0, 0, 0, -1, um, sm, 0, 0, 0};   // (the rewrite's check on the base module; the pipeline's own module is made in pstate_fill)
-        if (!vka_shader_tex_module(s, &tk)) continue;
+        if (!vka_shader_tex_ok(s, &tk)) continue;   // (known after its first try, without a module)
         tu[rg] |= um; ts[rg] |= sm;
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].binding >= lo && r[i].binding < lo + 64 && ((um | sm) >> (r[i].binding - lo) & 1))
             r[i].dim |= um >> (r[i].binding - lo) & 1 ? DMSH_VK_DIM_UINT : DMSH_VK_DIM_SINT;
@@ -2521,7 +2525,7 @@ static vka_shader *inst_variant_make(vka_shader *s, uint32_t binding) {
     {   // made from the library's SPIR-V (vka_spv_instance)
         VkShaderModule m = vka_shader_inst_module(s, binding, 30);
         if (m && (v = calloc(1, sizeof *v))) {
-            *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = m; v->vin = v->fout = NULL; v->gs_claim = VK_NULL_HANDLE; v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;
+            vka_shader_clone(v, s); vka_shader_pin(v, m); v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;   // (its module is never made again: pinned)
             static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 32) VLOG("instanced runs: variant of %016llx (binding %u) made", (unsigned long long)s->key, binding);
         } else if (m) vk.vkDestroyShaderModule(V.dev, m, NULL);
     }
@@ -3149,6 +3153,12 @@ static void rd_run(const vka_dstate *d) {
     } else if (g_rd_prev && !R.on && VKA_ENV("DM_VK_RD_TOUCH", 0)) rd_touch();
     g_rd_prev = rd;
 }
+// A stage before the rasterizer writes memory, by the library's record of its bindings (no walk needed) or a geometry shader's claimed writes
+static int pre_rast_writes(vka_shader *const sh[VKA_NSTAGE]) {
+    if (sh[2] && sh[2]->gs_fx > 0) return 1;
+    for (int st = 0; st < 5; st++) if (st != 1 && sh[st] && vkpp_binds_write(sh[st]->b, sh[st]->e->bind_count)) return 1;
+    return 0;
+}
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di) {
     if ((!dw && !di) || !g_cb || !draws_on() || !statics()) { g_skipped++; return; }
     if (RUN.open && RUN.fast && di && !dw && g_inst_on && inst_fast(d, rt, has_rt, sc, has_sc, di)) {   // DM_VK_INSTANCE: the run's next object, no walk
@@ -3222,10 +3232,13 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (!sh[0]) SKIP("draw with no vertex shader bound: skipped");
         if (sh[1] && (sh[1]->e->flags & DMSH_VK_F_MESH_PRIM)) SKIP("pixel shader %016llx reads per-primitive mesh outputs and is drawn with a vertex shader: skipped", (unsigned long long)sh[1]->key);
         // Transform feedback is captured where it can be (vka_tf.c): the draw then takes the vertex shader's capture variant. Where it cannot (the reason is logged once
-        // there), the draw is made as before: skipped under rasterizer discard, else drawn without capture
+        // there), the draw is made as before: skipped under rasterizer discard, else drawn without capture. A discarded draw whose shaders write memory is still made
+        // (vka_tf_drops_draw), by the library's record of the bindings: the walk that draw_writes reads comes later
         if (d->tf_on && !g_pp_side) { vka_shader *tv = vka_tf_capture(sh, d, dw, di); if (tv) { sh[vka_tf_stage()] = tv; tfc = 1; } }   // (the vertex shader's variant, or the geometry shader's: xfb_gs)
-        if (d->rast_discard && d->tf_on && !tfc) SKIP("transform feedback not captured (the reason is logged once, above): the draw is skipped");
-        if (d->tf_on && !tfc) VRED_ONCE("transform feedback not captured (the reason is logged once, above): the draw is drawn without capture");
+        int tfw = d->rast_discard && d->tf_on && !tfc && pre_rast_writes(sh);
+        if (vka_tf_drops_draw(d->rast_discard, d->tf_on, tfc, tfw)) SKIP("transform feedback not captured (the reason is logged once, above): the draw is skipped");
+        if (tfw) { static _Atomic int logged; if (!atomic_exchange(&logged, 1)) VLOG("transform feedback: vertex shader %016llx captures nothing and writes storage: drawn for its writes, with rasterizer discard", (unsigned long long)sh[0]->key); }
+        else if (d->tf_on && !tfc) VRED_ONCE("transform feedback not captured (the reason is logged once, above): the draw is drawn without capture");
     }
     // DM_VK_DRAW_SKIP_KEY=<pixel shader key>,... (diagnostic): the draws of those pixel shaders are not drawn (their pass still opens and clears), to see a pass's share of the picture
     { static char sk[1024]; static int got; if (!got) { const char *e = VKA_ENV_STR("DM_VK_DRAW_SKIP_KEY"); snprintf(sk, sizeof sk, "%s", e ? e : ""); got = 1; }
@@ -3274,6 +3287,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         ind = 0;
     }
     if (!mesh && sh[1] && skip_fs(sh[1]->key)) { g_skipped++; return; }
+    int scan_first = 0;   // the shader scan logs this draw's bindings
+    if (atomic_load_explicit(&vka_scan_on, memory_order_relaxed) && !mesh && !g_pp_side && !d->rast_discard) {   // the shader scan (vka_scan.c)
+        const tex_t *rt0 = !has_rt || !rt ? NULL : rt->n > 0 && rt->color[0] ? rt->color[0] : rt->depth;
+        int sc_ = vka_scan_draw(sh[0]->key, sh[1] ? sh[1]->key : 0, d->ds.dt && d->ds.dw, rt0 ? rt0->d.width : 0, rt0 ? rt0->d.height : 0);
+        if (sc_ == 1) { g_skipped++; return; }
+        scan_first = sc_ == 2; }
     if (bisect_drop(sh) || vka_cap_dry()) { g_skipped++; return; }   // (a dry capture: nothing more goes to the GPU, vka_capture.c)
     if (!mesh && VKA_ENV("DM_VK_SHADER_STATS", 0)) {
         int slot = ss_slot(sh[0]->key, sh[1] ? sh[1]->key : 1, sh[2] ? sh[2]->key : 0); g_ss_last = slot;
@@ -3284,6 +3303,11 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
 
     PT(1);
     // The last draw's shaders' layout (layouts live as long as the device): the layout table's lock and hash a draw
+    // Rasterizer discard: no fragments, so the pixel shader the game left bound never runs (its records are not read either: bind_sets) and is left out of the pipeline.
+    // With it, the pipeline layout, and so the pre-rasterization library, was another one for every pixel shader that happened to be bound: Xenoblade Chronicles 3's four
+    // particle vertex shaders under two capturing geometry shaders were each compiled again for each of five of them (25 builds of 250-560 ms on the frame path, Turnip on
+    // the Adreno 830). Not for a mesh pipeline: its record in the prewarm list needs a pixel shader (vka_pw_rec_ok). DM_VK_RD_NOFS=0 (live): kept, as before
+    if (!mesh && d->rast_discard && sh[1] && VKA_ENV("DM_VK_RD_NOFS", 1)) sh[1] = NULL;
     static vka_shader *lsh[VKA_NSTAGE]; static vka_layout llay; static int lok;
     vka_layout lay;
     if (lok && !memcmp(lsh, sh, sizeof lsh)) lay = llay;
@@ -3294,7 +3318,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     {   // DM_VK_BIND_LOG: a draw whose vertex or pixel shader is one of those keys logs its stages' bindings too, as a dispatch does (the first 12 draws in all)
         static _Atomic int nb; int hit = bind_log_hit(sh[0] ? sh[0]->key : 0, sh[1] ? sh[1]->key : 0);
         trace_bindings(sh, 0, hit);
-        if (hit > 0 && atomic_fetch_add(&nb, 1) < 12)
+        if (scan_first || (hit > 0 && atomic_fetch_add(&nb, 1) < 12))
             for (int st = 0; st < VKA_NSTAGE; st++) if (sh[st]) for (int i = 0; i < g_wk.n[st]; i++) { const vka_res *x = &g_wk.r[st][i]; char why[320] = "";
                 if ((x->what == VKA_R_TEX || x->what == VKA_R_IMG) && x->tid) vka_tex_id_desc(x->tid, why, sizeof why);
                 VLOG("bindings of draw %016llx stage %d: binding %u elem %u what %u desc %u dim %#x flags %#x tid %d sid %d addr %#llx size %#llx %s", (unsigned long long)sh[st]->key, st,
@@ -3601,6 +3625,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
              "alpha func %u; vp %g,%g %gx%g %g-%g sc %d,%d %ux%u;%s", g_rtl_d++, mesh ? "mesh" : "vertex", (unsigned long long)(mesh ? (sh[7] ? sh[7]->key : 0) : sh[0] ? sh[0]->key : 0),
              (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, cnt, ins, (unsigned long long)ind, DY.cull, d->poly.cull, DY.ff, d->poly.front, DY.dt, DY.dw, DY.dc, k.depth_clamp, DY.stt, DY.rd,
              k.alpha_func, DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, DY.vp.minDepth, DY.vp.maxDepth, DY.sc.offset.x, DY.sc.offset.y, DY.sc.extent.width, DY.sc.extent.height, cm);
+        if (DY.stt || d->dbnd.on) VLOG("rt log draw %u stencil (NVN values): front func %u ops %u %u %u (fail, depth fail, pass), back func %u ops %u %u %u; ref %#x %#x compare mask %#x %#x write mask %#x %#x; depth bounds %d %g-%g",
+             g_rtl_d - 1, d->ds.sf_f, d->ds.fail_f, d->ds.zfail_f, d->ds.zpass_f, d->ds.sf_b, d->ds.fail_b, d->ds.zfail_b, d->ds.zpass_b, d->st_ref[0], d->st_ref[1], d->st_vmask[0], d->st_vmask[1],
+             d->st_wmask[0], d->st_wmask[1], d->dbnd.on, d->dbnd.lo, d->dbnd.hi);
         // Attribute 0 (the position, as these volume boxes use it): format, stream, and for a direct draw of 16- or 32-bit floats the extent of the vertices of its first 256 vertices / indices
         if (!mesh && d->nattr > 0 && rtl_room()) {
             va_st a = d->attr[0]; uint32_t sd = a.stream < 16 ? d->stream[a.stream].stride : 0; uint64_t base = a.stream < 16 ? d->vbuf[a.stream].address : 0;

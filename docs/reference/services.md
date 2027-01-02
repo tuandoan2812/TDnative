@@ -348,6 +348,7 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** SIGSEGV at address 0 in `nn::fs::GetSaveDataSizeMax`, about 13 minutes into a new game.
 - **Cause:** Unreal's save system asks before its first save; the SDK's version reads the fsp-srv object the host never made.
 - **Fix:** the host implements the maximum and current size queries in `hle_fs.c` and reads the declared sizes when available. `fs::GetCacheStorageSize` and `fs::GetFreeSpaceSize` are separate queries. Also hooked: `fs::GetSaveDataSize` / `ExtendSaveData` and the one-argument `fs::MountCacheStorage`.
+- **No declared maximum:** With a valid base size alone, `GetSaveDataSizeMax` returns two zeroes. The base still limits extensions. Missing control data keeps the fallback sizes. [Order of the Sinking Star upstream](https://github.com/seedds/nxnative/commit/70f6f2b3f) checks this distinction at boot.
 - **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (`GetSaveDataSizeMax`, `GetCacheStorageSize`, `GetFreeSpaceSize`, found by the import list); [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (SDK 11: `GetSaveDataSize`, `ExtendSaveData`, `MountCacheStorage`).
 
 ### Release save mount names and resolve caller application ID
@@ -514,6 +515,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** the host has no mouse device: the Nmouse calls were stubs that report no handle ([The Joy-Con mouse pointer](#the-joy-con-mouse-pointer)).
 - **Fix:** for a profile with `touch_mouse nmouse`, the Android launcher's Touch input setting (Game settings › Controls and the in-game panel) offers Mouse beside Virtual gamepad and Off; `DM_TOUCH_MOUSE=1` forces it. In Mouse mode every touch in the picture drives one emulated standard mouse (`hle_hid.c`, `hle_nmouse.h`): touch to point (the pointer jumps to the finger, with hover), a quick tap is a left click held for the double-tap window, tap then touch again and hold (or move) drags with the left button, a double tap is two clicks, a two-finger tap is a right click. Three Mouse settings of the game (Game settings and the in-game panel, shown while Touch input is Mouse; live, `nxhost_touch_mouse_config` → `dm_mouse_config`): Mouse position, Snap to touch (default) or Keep last position (the pointer stays at a touch down and moves by the finger's movement past the slop, clamped to the range; clicks go to the pointer); Drag and drop action, Double tap then drag (default) or Tap and hold (a still finger for the window presses the left button until the lift, lifting sooner clicks at once); Drag and drop window, 100 to 500 ms by 50, 150 ms by default (it was a fixed 250 ms before). Leaving Mouse mode releases a held button on the next read before the device goes away. Without the key or the switch the Nmouse answers are unchanged. Unit test: `t_hid`.
 - **Found on:** [Mewgenics](../../dm/games/04009B802881A000/README.md) (`04009B802881A000`) on the AYN Thor: pointing with hover, clicks, carrying a cat into the house, right click on a cat.
+
+### Relative Joy-Con mouse input
+
+- **Symptom:** A game enumerates Joy-Con mice but never enters pointer mode with the standard touch mouse.
+- **Cause:** The standard mouse has type bit 3. A game looking for the right Joy-Con checks bit 2 and can write its pointer back to the centre after each read.
+- **Fix:** `touch_mouse joycon` selects one right-hand device for player one. Accumulate finger movement between reads and apply it once from the last pointer position. A pad press or stick tilt pauses enumeration until the next fresh mouse contact. Enabled virtual controls claim their own touches.
+- **Found on:** [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md#touch-mouse-resolved-on-v131072), reported in #1304.
 
 ### A touch screen of another size than 1280x720
 

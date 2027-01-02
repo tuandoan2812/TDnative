@@ -45,6 +45,8 @@ typedef struct {
     int down, rest;                    // the first finger is down; rest: other fingers stay ignored until all have lifted
     uint32_t pid; int32_t fx, fy, x0, y0; uint64_t t_down; int moved, fingers;   // fx/fy: the pointer it aims at; x0/y0: where the finger went down
     int32_t rx, ry, ox, oy;            // the finger now; the pointer at the touch down (a drag's press goes there)
+    int relative;
+    int64_t dx, dy;                // motion since the last read, independent of the game's pointer writes
     int keep, hold; uint64_t win;      // the Mouse settings (nm_cfg): keep the pointer's position, tap and hold to drag, the window in ns
     int drag;                          // the left button is held for a drag
     int pend; uint64_t t_tap; int32_t tx, ty, tfx, tfy;  // a tap's click, deferred: its lift, the pointer there, and the finger there
@@ -105,6 +107,7 @@ static int nm_tick(nm_mouse *m, uint64_t now) {
 // The mouse is going away (the launcher's Touch input left Mouse): a deferred click and an undecided touch are dropped, a held button is let go at once (not queued behind
 // a position the game may never reach). Returns 1 when a button was down
 static int nm_leave(nm_mouse *m) {
+    m->dx = m->dy = 0;
     m->pend = m->second = m->drag = 0; m->qn = 0; m->wait = 0; m->down = 0; m->rest = 0;
     int b = m->b != 0; m->b = 0; return b;
 }
@@ -113,6 +116,7 @@ static int nm_leave(nm_mouse *m) {
 // go at the pointer; when its press is still waiting in the queue (not reported yet), the press is dropped, so the game sees no click. The mouse stays. Returns 1 when it
 // queued or dropped a button change
 static int nm_cancel(nm_mouse *m) {
+    m->dx = m->dy = 0;
     int r = 0;
     m->pend = m->second = 0;
     if (m->drag) {
@@ -152,6 +156,7 @@ static int nm_feed(nm_mouse *m, const nm_finger *f, int n, uint64_t now) {
         if (nm_abs(nx - m->x0) > nm_slop(m) || nm_abs(ny - m->y0) > nm_slop(m)) m->moved = 1;
         if (!m->keep) { m->fx = nx; m->fy = ny; }
         else if (was) { m->fx = nm_clamp(m->fx + nx - m->rx, m->w); m->fy = nm_clamp(m->fy + ny - m->ry, m->h); }   // keep: the moves after the slop, from where it was left
+        if (m->relative) { m->dx += nx - m->rx; m->dy += ny - m->ry; }
         m->rx = nx; m->ry = ny;
         if (m->second && m->moved) { nm_drag(m); r = 1; }
         return r;
@@ -190,9 +195,18 @@ static int nm_read(nm_mouse *m, void *out, int n, uint64_t now) {
         if ((cx == tx && cy == ty) || ++m->wait > NM_WAIT_READS) pop = 1;
     } else if (m->down) { tx = m->fx; ty = m->fy; }
     else if (m->aim) { tx = m->ax; ty = m->ay; if (cx == tx && cy == ty) m->aim = 0; }
+    if (m->relative) {
+        // The game can recenter after each sample. A button needs no absolute target.
+        int64_t x = cx + m->dx, y = cy + m->dy;
+        tx = x < 0 ? 0 : x >= m->w ? m->w - 1 : (int32_t)x;
+        ty = y < 0 ? 0 : y >= m->h ? m->h - 1 : (int32_t)y;
+        m->dx = m->dy = 0;
+        m->wb_have = 1; m->wbx = tx; m->wby = ty;
+        pop = m->qn != 0;
+    }
     if (pop) { if (m->b != m->q[m->qh].b) m->edges++; m->b = m->q[m->qh].b; m->qh = (m->qh + 1) % NM_Q; m->qn--; m->wait = 0; }
     int32_t sx = tx, sy = ty;
-    if (m->wb_have) {
+    if (!m->relative && m->wb_have) {
         int32_t dx = tx - cx, dy = ty - cy;
         // The same non-zero step as the last applied one would be dropped: step one pixel further (the next read comes back that pixel)
         if ((dx || dy) && dx == m->ldx && dy == m->ldy) sx += dx >= 0 ? 1 : -1;

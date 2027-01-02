@@ -32,7 +32,7 @@ import java.util.Arrays;
  * hide button or the panel's handle (Back or the gamepad's Home button opens the panel), and everything comes back when the last one goes; On keeps them with a gamepad
  * too; Off never draws them, and every touch is the game's touchscreen.
  * The "Touch input" setting (Game settings and the in-game panel; only for a game whose profile reads a mouse, game.tsv touch_mouse): Virtual gamepad keeps the above;
- * Mouse draws nothing, whatever On-screen controls says, and every touch in the picture drives the host's emulated mouse (Native.touchMouse); Off draws nothing and every touch
+ * Standard Mouse hides the pad. Joy-Con Mouse keeps enabled pad controls. Each remaining touch in the picture drives the host's emulated mouse (Native.touchMouse); Off draws nothing and every touch
  * is the game's touchscreen. DM_TOUCH_MOUSE=1 in the game's environment forces Mouse (forceMouse).
  * The Mouse settings (the same games; Game settings and the in-game panel, shown there only while Touch input is Mouse): Mouse position (Snap to touch / Keep last position),
  * Drag and drop action (Double tap then drag / Tap and hold) and Drag and drop window (100..500 ms by 50, 150 by default), each the game's own, sent to the host's mouse at
@@ -52,10 +52,11 @@ final class TouchControls extends View {
     private boolean button = true;   // the show / hide button is there (toggleButton): without it the controls are never hidden by it
     private boolean clean;         // the clean picture: nothing drawn, every touch is the game's
     private int mode = MODE_AUTO;   // the "On-screen controls" setting (setMode)
-    private int touchInput = INPUT_PAD;   // the "Touch input" setting (setTouchInput): Mouse and Off draw no controls whatever mode says
+    private int touchInput = INPUT_PAD;   // the "Touch input" setting (setTouchInput): standard Mouse and Off draw no controls whatever mode says
     private boolean forcedMouse;   // DM_TOUCH_MOUSE=1 in the game's environment: Mouse whatever the setting says
     private float opacity, scale;
     private boolean haptics;
+    private final boolean relativeMouse;
     private final String game;   // the running game (Prefs.gameOf; null in the self-test): its own look (opacity, size, the tick, the log, the show / hide button), else the main screen's
 
     // The layout in pixels, as the host has it
@@ -113,6 +114,7 @@ final class TouchControls extends View {
         super(c);
         this.input = input;
         game = Prefs.gameOf(c);
+        relativeMouse = relativeMouseGame(game);
         opacity = opacity(c, game);
         scale = scale(c, game);
         haptics = haptics(c, game);
@@ -142,8 +144,13 @@ final class TouchControls extends View {
         invalidate();
     }
 
-    /** The On-screen controls mode in effect: Off while Touch input is Mouse or Off */
-    private int shownMode() { return touchInput == INPUT_PAD ? mode : MODE_OFF; }
+    /** The On-screen controls mode in effect: Off for standard Mouse and Off */
+    static boolean relativeMouseGame(String id) {
+        Profile p = id == null ? null : Profile.of(id);
+        return p != null && p.joyConMouse;
+    }
+    private boolean joyConMouse() { return relativeMouse && touchInput == INPUT_MOUSE; }
+    private int shownMode() { return touchInput == INPUT_PAD || joyConMouse() ? mode : MODE_OFF; }
 
     boolean normalVisible() { int m = shownMode(); return m == MODE_ON || m == MODE_AUTO && !gamepad; }
 
@@ -267,12 +274,12 @@ final class TouchControls extends View {
     /** Touch input (GameActivity at start, for a game that offers it; the in-game panel while it runs): the host learns Mouse or not at once, the controls follow */
     void setTouchInput(int t) {
         touchInput = forcedMouse ? INPUT_MOUSE : t;
-        if (input) Native.touchMouse(touchInput == INPUT_MOUSE);
+        if (input) Native.touchMouse(joyConMouse() ? 2 : touchInput == INPUT_MOUSE ? 1 : 0);
         Native.note("touch input: " + INPUT_NAMES[touchInput] + (forcedMouse ? " (DM_TOUCH_MOUSE=1)" : "") + " (on-screen controls " + (active() ? "shown" : "hidden") + ")");
         tell();
         apply();
     }
-    /** DM_TOUCH_MOUSE=1 in the game's environment: the host's mouse is on whatever the setting says, so the controls are not drawn either */
+    /** DM_TOUCH_MOUSE=1 in the game's environment: the host's mouse is on whatever the setting says, with the usual controls for its mouse type */
     void forceMouse() { forcedMouse = true; setTouchInput(INPUT_MOUSE); }
 
     private void apply() {
@@ -856,7 +863,7 @@ final class TouchControls extends View {
                 @Override public void onStartTrackingTouch(SeekBar b) {}
                 @Override public void onStopTrackingTouch(SeekBar b) {}
             });
-            android.view.View[] mouseRows = {pl, pg, dl, dg, wl, ws};
+            android.view.View[] mouseRows = relativeMouse ? new android.view.View[]{dl, dg, wl, ws} : new android.view.View[]{pl, pg, dl, dg, wl, ws};
             for (android.view.View v : mouseRows) box.addView(v);
             TextView ml = new TextView(ctx);   // the Auto / On / Off radios below are the on-screen controls' own
             ml.setText(Tx.s(dev.nxnative.android.R.string.common_on_screen_controls));
@@ -914,7 +921,7 @@ final class TouchControls extends View {
     private android.view.View[] padRows, mouseRows;
     private void relayoutRows() {
         if (padRows == null || mouseRows == null) return;
-        boolean pad = touchInput == INPUT_PAD, mouse = touchInput == INPUT_MOUSE;
+        boolean pad = touchInput == INPUT_PAD || joyConMouse(), mouse = touchInput == INPUT_MOUSE;
         for (android.view.View v : padRows) v.setVisibility(pad ? android.view.View.VISIBLE : android.view.View.GONE);
         for (android.view.View v : mouseRows) v.setVisibility(mouse ? android.view.View.VISIBLE : android.view.View.GONE);
     }

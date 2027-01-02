@@ -9185,3 +9185,29 @@ compute	5946ea13f4c82a71
 compute	314f36de9a9fd1c9
 draw	23	37ece8dc172aee36	def1f6dc566f7386
 draw	23	4480c83e81d7200f	4986c2098c644327
+# Measured Android pipeline requests, in descending order of observed wait.
+draw	22	235b6fe4b119ed24	6c0ca168db614693	wait_us=575259
+draw	19	1e923814aa140a75	740023fd048d1196	wait_us=394536
+draw	22	6e1a7378c12942e5	35b639da7783f9cf	wait_us=370724
+draw	19	f74351a5c53c04f0	8ab885a81a7cd6d6	wait_us=351407
+draw	19	646d43cef3093e3a	42f1e703d0dad386	wait_us=350826
+draw	19	646d43cef3093e3a	9d9b2194d1a40717	wait_us=350478
+draw	19	c1b5b565b3c496ef	fbc8bf9a11f22b1c	wait_us=313305
+draw	23	82bf97a0a334abbd	aa46b8c98eaba138	wait_us=212429
+draw	23	ab8f18a52e108c18	23847b33249e096d	wait_us=203676
+draw	23	7035e02cfc3dfa71	22c9b8c65e966635	wait_us=193889
+draw	22	d66e4fce2655d5de	843784653aa4054b	wait_us=191071
+draw	19	67213b8ef8bd2ed4	4c8a3c07542d0e97	wait_us=150988
+draw	22	69a71684bb69766e	11b33415f8bce84f	wait_us=142409
+draw	22	a9441e521626ddb2	01651aa7f49d95dd	wait_us=141820
+draw	23	5b7c8f5646be5b41	d4ccac7c3842f5c9	wait_us=123548
+draw	23	ca4967f4a40e6353	6892cacb5ebf3443	wait_us=122592
+draw	23	59ee9c026cb8d9f2	65c772cb7c69a993	wait_us=117674
+draw	20	f76546bc16deea25	f23c4cf76ff90665	wait_us=116346
+draw	22	35853558eedb7b99	74a1e968596576e0	wait_us=116045
+draw	22	b555816066197ba0	74a1e968596576e0	wait_us=115675
+draw	19	dd95f3ea2c28c337	e28ddca129e1f203	wait_us=111145
+draw	16	be31d68c4258113d	3ccce56f8ac30e46	wait_us=32294
+# Compute pipelines that took at least 16 ms on the AYN Thor, 30 December 2026 to 1 January 2027, the longest first.
+compute	48e1c15589bdc62b
+compute	4eb7c8b778a48846

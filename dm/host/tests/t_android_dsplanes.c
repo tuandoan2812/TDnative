@@ -7,6 +7,20 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 int main(void) {
+    vkfb_reads r = {0};
+    vkfb_sample(&r, 0, 3, 0, 3);
+    vkfb_sample(&r, 1, 0, 1, 2);
+    vkfb_sample(&r, 2, 4, 3, 2);
+    CHECK(!r.ordered && r.sampled == 4, "only the overlapping mip is read");
+    vkfb_order(&r);
+    vkfb_sample(&r, 8, 0, 0, 1);
+    CHECK(r.ordered == 4, "a later sample is outside the earlier barrier");
+    vkfb_order(&r);
+    CHECK(r.ordered == 260, "successive barriers keep both reads");
+    vkfb_pool(&r, 9);
+    CHECK(r.ordered == 260, "a pool read leaves previous barriers unchanged");
+    vkfb_order(&r);
+    CHECK(r.ordered == 511, "a dynamically indexed read may reach any attachment");
     enum { KEEP = 1, REPLACE = 3 };
     const unsigned keep6[6] = {KEEP, KEEP, KEEP, KEEP, KEEP, KEEP}, mask6[6] = {KEEP, KEEP, REPLACE, KEEP, KEEP, KEEP};
     CHECK(vkds_stencil_writes(1, 0xff, 0, mask6, KEEP) == VKDS_STENCIL, "a pass operation that replaces writes stencil");

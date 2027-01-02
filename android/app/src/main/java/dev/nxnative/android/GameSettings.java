@@ -605,7 +605,7 @@ final class GameSettings {
             controls.add(own.add(new Ui.Setting(a, "🖱️", Tx.s(R.string.game_touch_input), v -> touchInput(a, g, again))   // a setting of the game alone (Settings has no row), as Screen scaling
                     .value(Tx.arr(R.array.arr_touch_input)[TouchControls.touchInput(a, id)]).chevron(a), () -> TouchControls.ownTouchInput(a, id)));
         if (TouchControls.touchMouseGame(id) && TouchControls.touchInput(a, id) == TouchControls.INPUT_MOUSE) {   // the Mouse settings, only while Touch input is Mouse (also in the in-game panel)
-            controls.add(own.add(new Ui.Setting(a, "📍", Tx.s(R.string.game_mouse_position), v -> mouseChoice(a, g, TouchControls.MOUSE_POS, R.string.game_mouse_position, Tx.arr(R.array.arr_mouse_position), again))
+            if (!TouchControls.relativeMouseGame(id)) controls.add(own.add(new Ui.Setting(a, "📍", Tx.s(R.string.game_mouse_position), v -> mouseChoice(a, g, TouchControls.MOUSE_POS, R.string.game_mouse_position, Tx.arr(R.array.arr_mouse_position), again))
                     .value(Tx.arr(R.array.arr_mouse_position)[TouchControls.mouseSetting(a, id, TouchControls.MOUSE_POS)]).chevron(a), () -> TouchControls.ownMouseSetting(a, id, TouchControls.MOUSE_POS)));
             controls.add(own.add(new Ui.Setting(a, "✋", Tx.s(R.string.game_mouse_drag), v -> mouseChoice(a, g, TouchControls.MOUSE_DRAG, R.string.game_mouse_drag, Tx.arr(R.array.arr_mouse_drag), again))
                     .value(Tx.arr(R.array.arr_mouse_drag)[TouchControls.mouseSetting(a, id, TouchControls.MOUSE_DRAG)]).chevron(a), () -> TouchControls.ownMouseSetting(a, id, TouchControls.MOUSE_DRAG)));

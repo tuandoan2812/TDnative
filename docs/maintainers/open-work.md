@@ -15,7 +15,7 @@ Ask each author to rebase onto `android` after the transfer.
 
 Pokopia past the language screen (no save to test with), Mario Tennis Fever Prepare from a `.nup`, the Mario Kart World image-eviction fix (#215), the Ocarina of Time white-edge fix (#222), DualSense motion (PR 286, no hardware), Wonder Switch 2 Edition (one phone, one driver), the Mario Kart World shader update after the excuse-only manifest ([packing.md](../reference/packing.md#the-phones-shaders-step-fails-on-a-shader-that-does-not-build-on-the-mac-either)).
 
-**Wonder Switch 2 Edition:** a `.nup` holds program 0 only; the edition needs a dump folder with program 1 (`updates/<v>/program/1/`) until the NUP programs extension lands (its test `test_nsp_dump.py::Layout::test_nup_writer_reads_both` fails).
+**Wonder Switch 2 Edition:** a `.nup` with one base package holds program 0 only; the edition needs a dump folder with program 1 (`updates/<v>/program/1/`) until the NUP programs extension lands (its test `test_nsp_dump.py::Layout::test_nup_writer_reads_both` fails).
 
 ## Issues by topic
 

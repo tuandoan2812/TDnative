@@ -184,6 +184,19 @@ class Ue3OodlePackages(unittest.TestCase):
                 # A stored uncompressed block whose first byte happens to be 0x8c is not Oodle.
                 self.assertFalse(pg.ue3_oodle_package(self.pkg([(b'\x8c' + b'raw' * 5, 16)], wide=wide)))
 
+    def test_lzo_with_oodle_prefix(self):
+        block = b'\x8c' + bytes(123) + b'\x11\0\0'
+        for wide in (False, True):
+            self.assertFalse(pg.ue3_oodle_package(self.pkg([(block, 123)], block=123, wide=wide)))
+            mixed = self.pkg([(block, 123), (b'\x8c\x0aabc', 34)], block=123, wide=wide)
+            self.assertTrue(pg.ue3_oodle_package(mixed))
+
+    def test_oodle_after_stored_block(self):
+        for wide in (False, True):
+            package = self.pkg([(bytes(64), 64), (b'\x8c\x0aabc', 32)], wide=wide)
+            self.assertTrue(pg.ue3_oodle_package(package))
+            self.assertFalse(pg.ue3_oodle_package(package[:-5]))
+
     def test_rejects_non_ue3_and_truncated_headers(self):
         self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + b'\0'))
         self.assertFalse(pg.ue3_oodle_package(pg.UE3_TAG + struct.pack('<i', -7)))

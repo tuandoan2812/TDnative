@@ -11,8 +11,9 @@ import java.util.Map;
  * A game's edition: a dump folder that also holds program 1 (a Switch 2 Edition: Super Mario Bros. Wonder's 040015100B514001 beside 010015100B514000, at
  * updates/&lt;v&gt;/program/1/ in the console's layout, DumpLayout.programDir) plays either program from one card. The card keeps the application's title ID; the
  * switch (per application, the game page) picks program 1, which has its own profile and pack (Prepare on the phone, or pack_android.py --program 1),
- * while the save stays the application's, as on the console (GameActivity save_id). Program 1 is offered only when this APK has its profile. A .nup holds
- * program 0 only, so its card has no switch; an .nx's program 1 is found as its packages or folder (DumpLayout.programSpec). A dump whose game this APK
+ * while the save stays the application's, as on the console (GameActivity save_id). Program 1 is offered only when this APK has its profile. A .nup of one base
+ * package holds program 0 only, so its card has no switch; an .nx's program 1, and a .nup's that has a base package of its own, is found as its packages or
+ * folder (DumpLayout.programSpec). A dump whose game this APK
  * does not run but whose program 1 it does gets a card of program 1 itself
  * (Pack.playableIdOf), which has no switch either: there is nothing to switch to.
  */
@@ -24,7 +25,7 @@ final class Edition {
     /** Program 1's title ID in a dump folder (upper case, from its main.npdm), null when the dump has none */
     static String program1(File game) {
         File d = DumpLayout.programDir(game, 1);
-        if (d == null && Nx.isNx(game.getName())) {   // an .nx: program 1's packages, else program 0's program1/ folder (DumpLayout.programSpec)
+        if (d == null && Nup.isNup(game)) {   // an .nx: program 1's packages, else program 0's program1/ folder; a .nup with several bases: program 1's (DumpLayout.programSpec)
             String s = DumpLayout.programSpec(game, 1);
             if (s == null) return null;
             String key;

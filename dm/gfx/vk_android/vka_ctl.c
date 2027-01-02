@@ -104,6 +104,7 @@ static void apply(void) {
     }
     pthread_mutex_unlock(&g_emu);
     atomic_fetch_add(&vka_env_gen, 1);
+    for (int i = 0; i < n; i++) vka_scan_trigger(p[i].key);
     (void)pre;   // the present reads DM_VK_PRETRANSFORM through VKA_ENV and makes a new swapchain when it changed (vka_present.c)
     if (lsfg) { nxhost_framegen_set(lsfg_int("DM_LSFG", 0) != 0, lsfg_int("DM_LSFG_MULT", 2), lsfg_int("DM_LSFG_TARGET", 0), lsfg_int("DM_LSFG_FLOW", 75));
                 nxhost_framegen_quality(lsfg_int("DM_LSFG_QUALITY", 0) != 0); }
@@ -157,6 +158,7 @@ static void stats_line(uint64_t f) {
 }
 void vka_ctl_frame(uint64_t f) {   // mtl_set_frame: frame f begins
     snap(&g_rec[f % NREC], f);
+    vka_scan_frame(f);
     long c = atomic_load_explicit(&g_capture, memory_order_relaxed);
     if (c > 0) { if (!g_cap_from) { g_cap_from = f; g_cap_to = f + (uint64_t)c; VLOG("ctl: capture of frames %llu-%llu begins", (unsigned long long)f, (unsigned long long)(g_cap_to - 1)); } atomic_store(&g_capture, 0); }
     if (g_cap_from && f >= 9 && f - 9 >= g_cap_from) {   // GPU time is in 8 frames late
@@ -170,10 +172,13 @@ void vka_ctl_frame(uint64_t f) {   // mtl_set_frame: frame f begins
 // The present thread copies the window texture's crop into a host-visible buffer in the present's command buffer (vka_ctl_shot_record), waits for that submission and hands the
 // texels to a thread that writes the PNG (zlib, the NDK's)
 static pthread_mutex_t g_smu = PTHREAD_MUTEX_INITIALIZER;
-static char g_shot_path[1024]; static _Atomic int g_shot_want;
+// The requests not recorded yet, under g_smu: one for a file (the latest) and one for the shader scan, apart, so that neither takes the other's place. The recording takes
+// one request whole into g_rec_shot, and the finished copy goes where that one says, whatever was asked for meanwhile
+static int g_file_want; static char g_file_path[1024]; static uint32_t g_scan_want;   // g_scan_want: the scan's request number, 0 = none
+static _Atomic int g_shot_want;   // one of them waits: the present's check without the lock
 static VkBuffer g_sbuf; static VkDeviceMemory g_smem; static void *g_smap; static VkDeviceSize g_ssize;
 int vka_present_origin_ll(void);   // vka_present.c: the presented frame is stored bottom-up
-static struct { int on, w, h, fmt, flip; uint64_t frame; } g_rec_shot;
+static struct { int on, w, h, fmt, flip; uint64_t frame; uint32_t scan; char path[1024]; } g_rec_shot;   // present thread only; scan: the scan request it answers, 0 = the file at path
 static char g_ctl_dir[1024];
 static void ctl_dir(void) {
     if (g_ctl_dir[0]) return;
@@ -181,7 +186,18 @@ static void ctl_dir(void) {
     char *s = strrchr(g_ctl_dir, '/'); if (s) *s = 0;
 }
 void dm_gfx_shot_at(long k, const char *path) {   // the Mac's "shot <path>" too (k: frames ahead; the next frame here)
-    (void)k; pthread_mutex_lock(&g_smu); snprintf(g_shot_path, sizeof g_shot_path, "%s", path ? path : ""); pthread_mutex_unlock(&g_smu); atomic_store(&g_shot_want, 1);
+    (void)k; pthread_mutex_lock(&g_smu); snprintf(g_file_path, sizeof g_file_path, "%s", path ? path : ""); g_file_want = 1; atomic_store(&g_shot_want, 1); pthread_mutex_unlock(&g_smu);
+}
+void vka_ctl_shot_scan(uint32_t id) {   // the next frame for the shader scan: vka_scan_shot gets it with this number (not 0)
+    pthread_mutex_lock(&g_smu); g_scan_want = id; atomic_store(&g_shot_want, 1); pthread_mutex_unlock(&g_smu);
+}
+static void shot_take(void) {   // the request this present records, into g_rec_shot: a file's first, the scan's at the next present
+    pthread_mutex_lock(&g_smu);
+    g_rec_shot.scan = 0; g_rec_shot.path[0] = 0;
+    if (g_file_want) { snprintf(g_rec_shot.path, sizeof g_rec_shot.path, "%s", g_file_path); g_file_want = 0; }
+    else { g_rec_shot.scan = g_scan_want; g_scan_want = 0; }
+    atomic_store(&g_shot_want, g_scan_want != 0);
+    pthread_mutex_unlock(&g_smu);
 }
 static int shot_buf(VkDeviceSize n) {
     if (g_ssize >= n) return 1;
@@ -208,7 +224,7 @@ static int shot_bpp(VkFormat f) {
 void vka_ctl_shot_record(VkCommandBuffer cb, vka_img *im, VkFormat fmt, int cx, int cy, int cw, int ch) {   // present thread, before vkEndCommandBuffer
     g_rec_shot.on = 0;
     if (!atomic_load_explicit(&g_shot_want, memory_order_relaxed) || !im || !im->inited) return;
-    atomic_store(&g_shot_want, 0);
+    shot_take();
     if (!fmt) fmt = im->f.vk;   // the window texture's format (vka_present.c present_fmt): the copy gives the bits, read in that format
     int bpp = shot_bpp(fmt);
     if (!bpp || im->samples != 1 || im->aspect != VK_IMAGE_ASPECT_COLOR_BIT) { VLOG("ctl: screenshot: the window texture's format %d is not one the writer takes (RGBA8, BGRA8, RGB10A2, RGBA16F)", im->f.vk); return; }
@@ -280,10 +296,9 @@ void vka_ctl_shot_done(VkFence fence) {   // present thread, after the present's
         }
     }
     j->rgb = rgb; j->w = w; j->h = h; j->frame = g_rec_shot.frame;
-    pthread_mutex_lock(&g_smu);
-    if (g_shot_path[0]) snprintf(j->path, sizeof j->path, "%s", g_shot_path);
+    if (g_rec_shot.scan) { vka_scan_shot(g_rec_shot.scan, rgb, w, h); free(rgb); free(j); return; }
+    if (g_rec_shot.path[0]) snprintf(j->path, sizeof j->path, "%s", g_rec_shot.path);
     else { ctl_dir(); snprintf(j->path, sizeof j->path, "%s/ctl-shot-%llu.png", g_ctl_dir, (unsigned long long)j->frame); }
-    pthread_mutex_unlock(&g_smu);
     pthread_t th; if (pthread_create(&th, NULL, shot_main, j)) { free(rgb); free(j); return; }
     pthread_detach(th);
 }

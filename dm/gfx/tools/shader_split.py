@@ -3777,6 +3777,16 @@ def ue3_wrapped(head):
     return 0x1000 <= block_size <= 0x200000 and not (block_size & (block_size - 1)) and 0 < stored <= raw
 
 
+def ue3_compressed(blk, size, is_zlib):
+    # A package compression flag can outlive the codec. Recognize LZO1X by
+    # its end marker AND a complete decode of exactly the advertised length.
+    import forge
+    decoded = forge.probe_lzo1x(blk, size)
+    if decoded is not None:
+        return decoded
+    return zlib.decompress(blk) if is_zlib else oodle(blk, size)
+
+
 def ue3_body(d, label):
     """An Unreal Engine 3 package with its compressed chunks decoded: the summary, then chunks, each {tag, u32 block size, u32 compressed and raw size of the chunk, then per block a u32
     compressed and raw size} and the blocks (Batman: Arkham Knight: blocks of 0x20000 bytes, Oodle Mermaid, 8C 0A; a block stored whole has its two sizes equal). Zlib blocks are inflated here,
@@ -3820,9 +3830,9 @@ def ue3_body(d, label):
                 if candidate.startswith(UE3_LZ4_PACKAGE):
                     decoded = candidate
                 else:
-                    decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+                    decoded = ue3_compressed(blk, u, is_zlib)
             else:
-                decoded = zlib.decompress(blk) if is_zlib else oodle(blk, u)
+                decoded = ue3_compressed(blk, u, is_zlib)
             if i == 0 and k == 0:
                 use_lz4 = decoded.startswith(UE3_LZ4_PACKAGE)
             if len(decoded) != u: red(f'{label}: chunk at {i:#x} block {k} decoded to {len(decoded)} bytes, expected {u}')
@@ -4914,7 +4924,7 @@ def scan_blob(d, label, out, depth=0, left=None):
         if left is None: n = NEST * sum(len(member) for _, member in members); left = ([n], [n])
         for nm, member in members: scan_blob(member, label + nm, out, depth + 1, left)
         return
-    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM') or d[:8] == b'cmp\0zlib':
+    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM', b'XEFB') or d[:8] == b'cmp\0zlib':
         monolith_shaders(d, label, out)
         return
     if d[:8] == PACX4:   # LZ4 chunks: as with Yaz0, the budget counts decoded bytes
@@ -5919,8 +5929,9 @@ def scan_whole_data(path, rel, head, found, trees, d, job):
     # DRSM model streams contain several embedded XBC1 resources; DMPA model
     # packages (.wimdo) keep plain HCPS programs beside the model (18 of
     # Xenoblade DE's, the only copy of 14 shaders its Switch 2 Edition's
-    # prologue draws with).
-    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM') or d[:8] in (b'cmp\0zlib', DBX):
+    # prologue draws with). XEFB effect packs (.wiefb) are mostly one XBC1 stream,
+    # but some are stored plain, their HCPS programs beside the textures.
+    if d[:4] in (b'HCPS', b'xbc1', b'DRSM', b'DMPA', b'DMXM', b'XEFB') or d[:8] in (b'cmp\0zlib', DBX):
         scan_blob(d, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if d[:8] == VPAK or d[:4] == b'RYHP' or d[8:12] == GFX_MAGIC:

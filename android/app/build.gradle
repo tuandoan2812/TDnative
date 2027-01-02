@@ -313,7 +313,7 @@ def aspectsOf = { String game -> tsvRows(game, 'aspect').findAll { it.size() > 1
 def cheatsOf = { String game -> tsvRows(game, 'cheats').isEmpty() ? '' : '1' }
 def timeOfDayOf = { String game -> tsvRows(game, 'time_of_day').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // the Game tab's Time of day row only for profiles whose day/night cycle follows the user clock
 def modsOf = { String game -> tsvRows(game, 'mods').any { it.size() > 1 && it[1].trim() == '1' } ? '1' : '' }   // Game settings › Mods (folders of replacement files over the RomFS; Mods.java)
-def touchMouseOf = { String game -> tsvRows(game, 'touch_mouse').any { it.size() > 1 && it[1].trim() == 'nmouse' } ? '1' : '' }   // game.tsv touch_mouse nmouse: Game settings and the in-game panel offer Touch input (Virtual gamepad / Mouse / Off; TouchControls.touchInput)
+def touchMouseOf = { String game -> ['nmouse': '1', 'joycon': '2'].get(tsvRows(game, 'touch_mouse').find { it.size() > 1 }?.getAt(1)?.trim()) ?: '' }   // game.tsv touch_mouse nmouse: Game settings and the in-game panel offer Touch input (Virtual gamepad / Mouse / Off; TouchControls.touchInput)
 def profileModeOf = { String game -> tsvRows(game, 'op_mode').isEmpty() ? '' : '1' }
 def highRateOf = { String game -> tsvRows(game, 'guest_vk').any { it.size() > 1 && it[1].trim().split(/\s+/).contains('high_rate') } ? '1' : '' }   // game.tsv guest_vk high_rate: the frame limit list adds 120 and 90 where the display has them (Prefs.paceCaps)
 // Whether Prepare has no shaders step for the game (Profile.noShaderStep): its shader_map.tsv has no rows, it says it has no NVN shaders (pack_android.py no_nvn_shaders: shader_note "no NVN

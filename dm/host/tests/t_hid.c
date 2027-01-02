@@ -1031,6 +1031,40 @@ static void nm_update(nm_game *g) {
 static void nm_frames(nm_game *g, int k) { for (int i = 0; i < k; i++) { nm_update(g); motion_now += 16666667; } }
 static void nm_touch(float x, float y) { dm_touch t = {0, x, y}; dm_mouse_set(&t, 1); }
 static void nm_lift(void) { dm_mouse_set(NULL, 0); }
+static void t_joycon_mouse(void) {
+    uint64_t h = 0;
+    uint32_t type, id, st[12];
+    g_nm_mode = 0;
+    dm_mouse_mode(2);
+    h_hid_NmouseInit(NULL, 0, 1920, 1080);
+    CHECK(!h_hid_NmouseHandles(&h, 0, 0) && !h_hid_NmouseHandles(&h, 1, 1), "capacity and player");
+    CHECK(h_hid_NmouseHandles(&h, 1, 0) == 1 && h == NM_JC_HANDLE, "right handle");
+    CHECK(!h_hid_NmouseStd(&h) && h_hid_NmouseTypes(&type, h) && type == 4, "only right mouse");
+    CHECK(h_hid_NmouseNpad(&id, h) && id == 0 && h_hid_NmouseEnable(h, 1), "player one");
+    nm_touch(0.25f, 0.25f);
+    CHECK(h_hid_NmouseState(st, h) && st[4] == 960 && st[5] == 540 && st[11] == 2, "contact never moves the pointer");
+    for (int i = 0; i < 2; i++) {
+        h_hid_NmousePos(h, 400, 300);
+        nm_touch(0.25f + 0.125f * i + 0.0625f, 0.25f);
+        nm_touch(0.25f + 0.125f * (i + 1), 0.25f);
+        CHECK(h_hid_NmouseState(st, h) && st[4] == 640 && st[5] == 300, "accumulate identical steps");
+        CHECK(h_hid_NmouseState(st, h) && st[4] == 640, "consume once");
+    }
+    dm_input_set(DM_BTN_SHAKE, 0, 0, 0, 0);
+    CHECK(h_hid_NmouseState(st, h), "shake ignored");
+    dm_input_set(DM_BTN_A, 0, 0, 0, 0);
+    nm_touch(0.8f, 0.5f);
+    CHECK(!h_hid_NmouseState(st, h), "virtual pad wins over held touch");
+    dm_input_set(0, 0, 0, 0, 0);
+    nm_lift(); nm_touch(0.5f, 0.5f);
+    CHECK(h_hid_NmouseState(st, h) && !st[10], "fresh contact resumes");
+    dm_pad_set(0, DM_STICK_MAX, 0, 0, 0);
+    CHECK(!h_hid_NmouseHandles(&h, 1, 0), "physical stick pauses");
+    dm_pad_set(0, 0, 0, 0, 0);
+    nm_lift(); dm_mouse_mode(0);
+    CHECK(!dm_mouse_active(), "off");
+}
+
 static void t_nmouse(void) {
     // Off (DM_TOUCH_MOUSE unset): the answers as before, the range kept
     g_nm_mode = 0; atomic_store(&g_nm_live, 0);
@@ -1484,6 +1518,7 @@ int main(void) {
         CHECK(handle == UINT64_MAX, "a failed bus lookup leaves the handle untouched");
     }
     t_nmouse_cancel();
+    t_joycon_mouse();
     printf("hid players: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

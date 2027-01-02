@@ -13,7 +13,7 @@ graphics to Vulkan. It is an Android port of [nxnative](https://github.com/seedd
 
 ## Games
 
-The APK includes **24 Switch 2 games** and **96 Switch games**. Select a title for its test results and known issues.
+The APK includes **24 Switch 2 games** and **97 Switch games**. Select a title for its test results and known issues.
 Supported games have reached gameplay. [Experimental games](../docs/guides/experimental-games.md) may stop at startup or have graphics or performance problems.
 A version starting with `v` is a package revision. The app checks your dump against the listed builds.
 
@@ -45,10 +45,11 @@ A version starting with `v` is a package revision. The app checks your dump agai
 | [The Legend of Zelda: Tears of the Kingdom - Nintendo Switch 2 Edition](../dm/games/0400F2C0115B6001/README.md) | 1.4.3 | Experimental |  |
 | [Xenoblade Chronicles 3 - Nintendo Switch 2 Edition](../dm/games/040074F013262001/README.md) | 3.0.0 | Experimental | Turnip recommended. |
 | [Xenoblade Chronicles 2 - Nintendo Switch 2 Edition](../dm/games/0400E95004038001/README.md) | v1114112 | Bring-up | Turnip recommended. |
+| [Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition](../dm/games/0400FF500E34A001/README.md) | 2.0.0 | Bring-up | 60 fps in handheld mode on Turnip, on one phone. Turnip recommended. |
 | [Yoshi and the Mysterious Book](../dm/games/0400245021D2C000/README.md) | 1.0.2 | Experimental |  |
 
 <details>
-<summary><strong>Switch games (96)</strong> - expand the list</summary>
+<summary><strong>Switch games (97)</strong> - expand the list</summary>
 
 | Game | Versions | Status |
 | --- | --- | --- |
@@ -143,6 +144,7 @@ A version starting with `v` is a package revision. The app checks your dump agai
 | [Trails in the Sky 1st Chapter](../dm/games/01002C9022770000/README.md) | 1.0.7, 1.0.8 | Experimental |
 | [Trails in the Sky 2nd Chapter](../dm/games/01007A2027548000/README.md) | 1.0.3 | Experimental |
 | [Unicorn Overlord](../dm/games/010069401ADB8000/README.md) | 1.05 | Experimental |
+| [Unicorn Overlord (Asia)](../dm/games/010054B01AD92000/README.md) | 1.05 | Experimental |
 | [Viewfinder](../dm/games/0100F9D023176000/README.md) | 1.0.0 | Experimental |
 | [WarioWare: Get It Together!](../dm/games/0100563010E0C000/README.md) | 1.0.0 | Experimental |
 | [Xenoblade Chronicles X: Definitive Edition](../dm/games/0100453019AA8000/README.md) | 1.0.1, 1.0.2 | Experimental |

@@ -7,6 +7,22 @@
 #include <stdio.h>
 
 // What the rest of hle_os.c links against, unused here
+void dm_bigstack_enter(void) { abort(); }
+void *dm_bigstack_caller(void *ra) { return ra; }
+static int queue, polls;
+void dm_mq_poll(const void *q, uint64_t lr, int got) {
+    assert(q == &queue && lr && got == polls);
+    polls++;
+}
+static uint8_t miss(uint64_t *out, void *q) {
+    assert(q == &queue && *out == 17);
+    return 0;
+}
+static uint8_t receive(uint64_t *out, void *q) {
+    assert(q == &queue);
+    *out = 42;
+    return 1;
+}
 module_t *g_mod; int g_nmod;
 __thread _Atomic int dm_host_work;
 void *module_sym(module_t *m, const char *name) { (void)m; (void)name; return NULL; }
@@ -23,6 +39,13 @@ static const void *key_at(unsigned home, uintptr_t after) {
 static int empty(void) { for (unsigned i = 0; i < OM_SIZE; i++) if (g_om[i].k) return 0; return 1; }
 
 int main(void) {
+    // Each queue wrapper forwards to its own SDK target before reporting the result.
+    *hle_force_h_os_TryReceiveLightMessageQueue.original = (void *)miss;
+    *hle_force_h_os_TryReceiveMessageQueue.original = (void *)receive;
+    uint64_t message = 17;
+    assert(!h_os_TryReceiveLightMessageQueue(&message, &queue) && message == 17 && polls == 1);
+    assert(h_os_TryReceiveMessageQueue(&message, &queue) && message == 42 && polls == 2);
+
     int v1, v2, v3, v4;
 
     // A key put again past a deleted entry in its run: one entry, gone after its delete

@@ -12,6 +12,7 @@ import collections, re, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'gfx/tools'))
 sys.path.insert(0, str(HERE.parent / 'tools')); import nso_syms   # dynamic symbols, the host's hooks
 from romfs import Path, os, open, is_image, source
 from romfs_image import ARTIFACTS   # a dump tool's files in a RomFS folder, not game files
@@ -331,7 +332,7 @@ UE3_TAG = bytes.fromhex('c1832a9e')   # an Unreal package's tag (shader_split.py
 
 
 def ue3_oodle_package(h):
-    """True when the prefix of a UE3 package (shader_split.py ue3_package) starts its first compressed chunk with an Oodle block (0x8c), for 32-bit or 64-bit chunk headers"""
+    """True when the prefix of a UE3 package (shader_split.py ue3_package) contains a visible Oodle block in its first compressed chunk (0x8c), for 32-bit or 64-bit chunk headers"""
     if h[:4] != UE3_TAG or len(h) < 6 or not 0 < struct.unpack_from('<H', h, 4)[0] < 0x8000: return False
     i = h.find(UE3_TAG, 4)
     if i <= 0 or i + 16 > len(h): return False
@@ -342,8 +343,17 @@ def ue3_oodle_package(h):
     nb = (us + bs - 1) // bs
     off = i + 4 * word + 2 * word * nb
     if off >= len(h): return False
-    c0, u0 = struct.unpack_from('<QQ' if word == 8 else '<II', h, i + 4 * word)
-    return c0 != u0 and h[off:off + 1] == b'\x8c'
+    for k in range(nb):
+        c, u = struct.unpack_from('<QQ' if word == 8 else '<II', h, i + (4 + 2 * k) * word)
+        if not c or u != min(bs, us - k * bs) or off >= len(h): return False
+        if c != u and h[off] == 0x8c:
+            # 0x8c also starts a run of 123 literal bytes in LZO1X. Test a
+            # complete candidate with the same decoder as the shader search.
+            if off + c > len(h) or h[off + c - 3:off + c] != b'\x11\0\0': return True
+            import forge
+            if forge.probe_lzo1x(h[off:off + c], u) is None: return True
+        off += c
+    return False
 
 
 def build_sources(exefs, romfs, modules):
@@ -361,7 +371,7 @@ def build_sources(exefs, romfs, modules):
     vk_named = named_vulkan(main, imports)
     if 'nvnBootstrapLoader' not in imports and (vk_named or _vk_imports(imports)):
         spirv = sum(1 for _, _, head in romfs_files(romfs) if head.startswith(bytes.fromhex('03022307')))
-    sys.path.insert(0, str(HERE.parent / 'gfx/tools')); import uepak
+    import uepak
     trinity = 0
     for d, _, names in os.walk(romfs):
         for n in names:
@@ -385,7 +395,7 @@ def build_sources(exefs, romfs, modules):
                     if h[:8] == b'GFLXPACK':
                         cnt, _, tab = struct.unpack_from('<IIQ', h, 0x10); f.seek(tab); t = _read_exact(f, 0x18 * cnt)   # the file table: 0x18 bytes per file, u16 compression at +2 (shader_split.py gfpak_members)
                         oodle_gfpak += any(struct.unpack_from('<H', t, 0x18 * i + 2)[0] == 3 for i in range(len(t) // 0x18))
-    oodle_ue3 = 0   # Unreal Engine 3 packages (shader_split.py ue3_package) whose first compressed block, found within the first 4 KB, is an Oodle one (8C; Batman: Arkham Knight): decoded with the game's own decoder
+    oodle_ue3 = 0   # Unreal Engine 3 packages (shader_split.py ue3_package) with an Oodle block visible within the first 4 KB (8C; Batman: Arkham Knight): decoded with the game's own decoder
     for d, _, names in os.walk(romfs):
         for n in names:
             with open(os.path.join(d, n), 'rb', buffering=0) as f: oodle_ue3 += ue3_oodle_package(_read_exact(f, 0x1000))

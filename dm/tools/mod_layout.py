@@ -29,6 +29,16 @@ FMT_INFO = {
 }
 
 
+def pack_patch_areas(front, back, image_size, back_off):
+    """Return file bytes, mapped size and fixup fields for a front-patched module."""
+    if not back:
+        return front, image_size, ''
+    assert image_size <= back_off, 'back patch area overlaps the key page or the frame step page'
+    back_len = (len(back) + HOST_PAGE - 1) & -HOST_PAGE
+    packed = front + bytearray(-len(front) % HOST_PAGE) + back + bytearray(back_len - len(back))
+    return packed, back_off + back_len, f'# BACK_OFF\t{back_off:#x}\n# BACK_LEN\t{back_len:#x}\n'
+
+
 class Error(ValueError):
     pass
 

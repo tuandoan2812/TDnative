@@ -156,5 +156,52 @@ int main(void) {
         assert(backoffs() == before);
     }
     puts("PASS: 20 us sleeps park and up to four recurring yield signatures back off");
+    // Adapted from seedds/nxnative. Copyright (c) 2026 nxnative contributors (MIT, see LICENSE).
+    // Tight empty TryReceive[Light]MessageQueue poll back-off (dm_mq_poll):
+    // - first MQ_POLL_MIN empty polls or gaps > SPIN_GAP_NS or received messages do not back off
+    // - sustained tight empty polls on one queue from one caller back off after 2 ms
+    // - changing queue or caller or receiving a message resets the run
+    {
+        uint64_t q1 = 0, q2 = 0;
+        atomic_fetch_add(&poll_clock, 30000);
+        uint64_t b0 = backoffs();
+        for (int i = 0; i < MQ_POLL_MIN; i++) dm_mq_poll(&q1, 42, 0);
+        assert(backoffs() == b0);
+        for (int i = 0; i < 199; i++) {   // 0..1.99 ms after MQ_POLL_MIN: no back-off yet
+            atomic_fetch_add(&poll_clock, 10000);
+            dm_mq_poll(&q1, 42, 0);
+            assert(backoffs() == b0);
+        }
+        atomic_fetch_add(&poll_clock, 10000);   // 2.00 ms: backs off
+        dm_mq_poll(&q1, 42, 0);
+        assert(backoffs() == b0 + 1);
+        // Receiving a message resets the run
+        dm_mq_poll(&q1, 42, 1);
+        atomic_fetch_add(&poll_clock, 10000);
+        dm_mq_poll(&q1, 42, 0);
+        assert(backoffs() == b0 + 1);
+        // Gap > SPIN_GAP_NS resets the run
+        for (int i = 0; i < MQ_POLL_MIN; i++) dm_mq_poll(&q1, 42, 0);
+        atomic_fetch_add(&poll_clock, 30000);
+        dm_mq_poll(&q1, 42, 0);
+        assert(backoffs() == b0 + 1);
+        thr_t *self = thr_self();
+        dm_mq_poll(&q1, 43, 0);
+        assert(self->mq_run == 1);
+        dm_mq_poll(&q1, 43, 0);
+        assert(self->mq_run == 2);
+        self->nsvc++;
+        dm_mq_poll(&q1, 43, 0);
+        assert(self->mq_run == 1);
+        // Switching between two queues never backs off
+        for (int i = 0; i < 300; i++) {
+            dm_mq_poll(&q1, 42, 0);
+            dm_mq_poll(&q2, 42, 0);
+            atomic_fetch_add(&poll_clock, 10000);
+        }
+        assert(backoffs() == b0 + 1);
+    }
+    puts("PASS: dm_mq_poll backs off tight empty message-queue spin loops without throttling messages, gaps, or distinct queues");
+
     return 0;
 }

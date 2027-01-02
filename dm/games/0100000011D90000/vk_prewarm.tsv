@@ -1,0 +1,5 @@
+recipe	1
+build	v393216	main=94ceae325c205c4b9d6f7235552f28fd	subsdk0=507f19d1240d09d00992248e8a0fd77e	sdk=2d369d9999e3e10e665106f840ffff9b
+# Measured Android pipeline requests, in descending order of observed wait.
+state	1	cfmt0=77	ncolor=1	samples=1	topo=3	att0.en=1	att0.dst=3	att0.dsta=3	att0.mask=15
+draw	1	e8b024996e3cb041	1fe2273b58678aea	wait_us=33239

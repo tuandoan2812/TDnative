@@ -2121,3 +2121,98 @@ draw	8	e963ef2241a51be8	d8f554b4f9bbfdec
 draw	8	e963ef2241a51be8	38bb6834346812dc
 draw	1	c5d368c99b0346ed	21b1dd28e4a3e5d1
 draw	1	dca173b39b62b454	5f61c901a235418a
+# Measured Android pipeline requests, in descending order of observed wait.
+draw	1	0e3bf6a1ea141c6f	e265d737118a5766	wait_us=2204851
+draw	3	da1ff37ab84ae63a	131499e363a86f97	wait_us=2181863
+draw	1	275c246e10b22b5c	2949a5cdfc31aa97	wait_us=2036960
+draw	3	e87f7606b1686c59	6239dea7e2fb9b91	wait_us=1951787
+draw	3	99e823eab504c4a4	6a561306fde7fcb7	wait_us=1862873
+draw	3	b59c52d1500ceb3f	3470f58b9e2108ab	wait_us=1797158
+draw	1	f49de6c15c6dc060	52f72a96708ecc97	wait_us=1785520
+draw	30	0a6691750986ca5c	53531d1314483cca	wait_us=1625024
+draw	3	d216345f86ffa815	dcdaf7454872053d	wait_us=1407554
+draw	3	40a48e30df710c5d	2f8b23cf9be4d076	wait_us=1268051
+draw	3	da8f244eac4744ba	f47f0a3202e75b24	wait_us=949277
+draw	3	9b559f2fc958319e	61682a7617ce673f	wait_us=895681
+draw	3	b7c60af918c3795b	3b719ba0e2081c92	wait_us=849443
+draw	8	efbd078a18e10fc3	8b1b3fe540e5fc99	wait_us=844374
+draw	3	f3ae428ac196e3b0	d7e5972ea96f153f	wait_us=782693
+draw	3	f3ae428ac196e3b0	852870bee7ab7545	wait_us=759769
+draw	1	a99bdb592191a303	15e9e60cc4f2b677	wait_us=368643
+draw	1	007cb92faff90780	7aa37ff7a5e7eb3c	wait_us=338273
+draw	1	02c8edd6bbce1a8d	916c09d186376c26	wait_us=331614
+draw	40	cbbb4d0fccf0cc7c	4ac4068429e434e3	wait_us=317059
+draw	1	6aac453ad523c273	2de6a37e6e9ddf80	wait_us=316984
+draw	1	007cb92faff90780	bef417fadbdc8c60	wait_us=310834
+draw	1	8b43375c24171eb0	96e9c070f56cf4a8	wait_us=283857
+draw	1	da8f244eac4744ba	71d0bd7bbbe2d1df	wait_us=283063
+draw	3	7a3d6747d15803d1	ef8cc2968a71c71e	wait_us=215756
+draw	3	62d53fb752ed4618	a1d325b7a1c81256	wait_us=204456
+draw	16	5bebe225f70974a0	a188e48bae6c81e0	wait_us=200750
+draw	8	02f3286e93dfbe3b	5db59016cf341979	wait_us=168077
+draw	3	3864967db3f30e14	043a316708dd1ac7	wait_us=166265
+draw	6	7aef469cbe763c3b	3fe301efa9dbb985	wait_us=156143
+draw	16	2c8994c8969bfeda	797227f9060d3385	wait_us=141975
+draw	6	7819aabac4db9b9d	cc8d81fd9ddc6b05	wait_us=120397
+draw	6	237792f4a2056fa2	dcf1d25996f3eaa6	wait_us=118802
+draw	8	89e998b8751827bc	43a9b0dcdbb3a311	wait_us=108290
+draw	3	94caedb69c837ef0	3ae2b0a2dda76f37	wait_us=101629
+draw	17	f738823673ee537a	8c9ac8283aeebe41	wait_us=98891
+draw	3	240d66b66aa6a38d	5490496d71e49df2	wait_us=98768
+draw	3	36404d696d35b331	cca3264814bd7187	wait_us=98061
+draw	8	f32257bde66247f8	5490496d71e49df2	wait_us=96851
+draw	17	78f0536b72c00d24	06d29befc427012d	wait_us=96489
+draw	3	d216345f86ffa815	878df727961adff4	wait_us=95962
+draw	3	a99bdb592191a303	3af9475ea7a3d188	wait_us=92156
+draw	17	219a5030082fe0e2	fed683b47141406d	wait_us=91786
+draw	17	fc002adfa9095ce3	ad469fe9243852eb	wait_us=90348
+draw	3	496fdc27dc0e1ad0	53adcdf26ce3318e	wait_us=89481
+draw	2	a2bdf0d0129de966	69a61cc97ef4afee	wait_us=71370
+draw	16	8d0e79ae65adb1e2	58bfbbbf6ac72b6a	wait_us=71347
+draw	17	0c561ec0da71355d	68c0240350b6ff7a	wait_us=67915
+draw	17	2b243519a25a2b5c	460832a10f96af42	wait_us=67140
+draw	12	f5e1b653bf512c69	52538edeaf985d09	wait_us=64994
+draw	16	0f0f176326021aa7	8a3fd5742384385b	wait_us=63116
+draw	4	1b6aff9ee011e1bf	2c0d1a4822162a31	wait_us=60020
+draw	4	5e80de3a4db9faac	2cae59b12522027e	wait_us=55121
+draw	4	96fa4019d7eab4e2	747e3ae06ed298f3	wait_us=52458
+draw	4	88878e4c1e880c60	2122d4bc7506cd7b	wait_us=51548
+draw	2	a3edc6f394733aae	1740f05b9193fbab	wait_us=48817
+draw	12	9518cb0191cd6def	81b9499c23e84189	wait_us=41708
+draw	11	9d9eb20c457c8253	aeffd425c3cf66d8	wait_us=38558
+draw	12	2b0ab1b03b6a7f53	1149fc2c6dc21ff7	wait_us=37544
+draw	12	89085e6d3ed0a6bf	d7dbb0d365df039a	wait_us=36399
+draw	17	b09d56a42d57b062	ad469fe9243852eb	wait_us=36220
+draw	17	51023791861dd7ac	68c0240350b6ff7a	wait_us=36153
+draw	4	f8491f2f0918816e	2cae59b12522027e	wait_us=30447
+draw	4	2f3a99f511af740d	2122d4bc7506cd7b	wait_us=30351
+state	56	cfmt0=13	ncolor=1	samples=1	topo=3	gl_depth=1	fs_variant=4	att0.mask=1
+draw	56	d01b7348d2db0202	5403d92543694177	wait_us=29599
+draw	14	0d6ce711a5a9307d	0022788ae5626448	wait_us=29569
+draw	37	a990f424945c26af	f598b79db4b792ff	wait_us=28519
+draw	4	1fc2d86088bd7771	2c0d1a4822162a31	wait_us=27629
+draw	48	9ffe5ac6840fa023	80d2f2ff9f9882b8	wait_us=27412
+draw	4	b21e61eb233b86ba	2122d4bc7506cd7b	wait_us=24460
+draw	14	10aa2bcea1336dd0	cfd41018a4a29742	wait_us=23613
+draw	12	5665432c514e2905	81b9499c23e84189	wait_us=23428
+draw	12	8e557f1e5e169949	81b9499c23e84189	wait_us=23239
+draw	12	317a71263441b7c5	81b9499c23e84189	wait_us=23180
+draw	17	747c2e750b36fa14	460832a10f96af42	wait_us=22652
+draw	4	f270b1d4981af759	2122d4bc7506cd7b	wait_us=22453
+draw	4	53ad1768dcd668a5	2122d4bc7506cd7b	wait_us=22184
+draw	3	7246c230564f5f41	a5952e485ab55e37	wait_us=21824
+draw	3	50078972b0f1b8dd	ce7369d546e15055	wait_us=21582
+state	57	cfmt0=95	ncolor=1	samples=1	topo=3	gl_depth=1	fs_variant=4	att0.mask=15
+draw	57	a8c283db8ac41d16	956eede855c3f379	wait_us=21358
+draw	14	10aa2bcea1336dd0	aadbec38073eec74	wait_us=19494
+draw	14	c0f60bd017712351	ea76ff59eedaf65d	wait_us=18888
+state	59	cfmt0=37	ncolor=1	samples=1	topo=3	gl_depth=1	att0.mask=15
+draw	59	775618b3c1a5f113	5ceca7edcbbb2952	wait_us=18582
+# Compute pipelines that took at least 16 ms on the AYN Thor, 30 December 2026 to 1 January 2027, the longest first.
+compute	399b67f99e134cfc
+compute	0aa258c8d124923f
+compute	6ae1adc518db8542
+compute	308ac0157e4984f6
+compute	616e7cb252a94ba5
+compute	6f59499a56317a63
+compute	91494927c2580b2a

@@ -25,6 +25,8 @@ mode (1920x1080) from a dump folder:
 | `op_mode handheld` | `game.tsv` | docked it renders for a 3840x2160 window (3072x1728 on the title: about 40 fps there); handheld is 1920x1080 at 60 fps |
 | `recommend driver.id=8 driver=18` | `game.tsv` | on Qualcomm's driver the title scene's foreground is black (below) |
 | `window_row`, `fps_vmode`, the setters' gates | `game.tsv`, [`patches.py`](patches.py) | Game resolution and the 30 fps cap ([Frame rate and resolution](#frame-rate-and-resolution)) |
+| `tiled_wb_target 256x256 0x25 0x4` | `game.tsv` | the save picture, which the CPU reads ([Rendering](#rendering)) |
+| `pool_giveback async` | `game.tsv` | give-backs of finalized pools held the render thread ([Phone runs](#phone-runs)) |
 | device flag `0x10000` | the host, every game | the Tegra X1's order inside a GOB, kept per texture from the owning device ([Rendering](#rendering)) |
 
 ## Files and shaders
@@ -48,6 +50,10 @@ mode (1920x1080) from a dump folder:
 - **Resolved, scrambled textures:** every texture drew as misplaced 4x4 blocks until the host kept the X1's order inside a GOB for a device made with flags
   `0x10000` (each texture takes its owning device's order: [the entry](../../../docs/reference/nvn-objects.md#the-switch-2s-order-inside-a-gob)). Open: a 512x256 BC1
   texture of `stso.ard` decodes offline in the Switch 2's order, so how the game presents those is not yet understood.
+- **Resolved, black save picture (2026-12-30, Turnip; the player sees the pictures of new saves):** the save state machine (`main+0x682760`) asks for a 256x256 picture,
+  `main+0x9fb550` draws it into a texture of format 0x25 and flags 0x4 (`main+0x982100`, `main+0x985934`), and the game copies 0x30000 bytes of it with the CPU and writes
+  them as the slot's `.tmb`. The host did not write that render back. `tiled_wb_target 256x256 0x25 0x4` does: the log has `twb target: first write-back` with that format and
+  flags. Xenoblade Chronicles 3's picture is 320x180. Saves made before keep their black picture.
 - **Open, Qualcomm's driver:** on 512.800.72 the title scene's foreground (the Skell, the rock, the three characters) is black, while the first area's characters
   and terrain look right; Turnip draws both. Not investigated: no failed pipeline and no `[RED]` line. The profile recommends an installed Turnip.
 - **Open:** one `[RED] vk: guest memory … is given back under live pool memory …: that memory leaves the GPU` during the introduction, with no visible effect.
@@ -79,6 +85,14 @@ mode (1920x1080) from a dump folder:
 The test app was `dev.nxnative.android.x` (`-PnxApp=x -PnxLabel="Banana Native X"`), built on Windows with the simulated on-device packer
 (`-PnxPackEngine=fake`); the pack was made on the PC by `scripts/pack_android.py`. With a save, the title's default entry is Continue: one A press about 30 s
 after the start loads it.
+
+A player's runs on an AYN Odin 3 (Snapdragon 8 Elite, Adreno 830, 16 GB, Android 15, Turnip Gen8 V41):
+
+- 15 minutes, 2026-12-30: median 60.0 fps, GPU about 5 ms, no crash, no `[RED]` line. 49 long frames had 1.5 s of pool give-backs on the game's render thread, about 30 ms each
+  and up to 103 ms.
+- 20 minutes with `pool_giveback async`, 2026-12-31: median 60.0 fps, no crash, no `[RED]` line, and no give-back in any long frame. Open: 9 pauses of 100 to 308 ms, most after
+  10 minutes. Most are in frames with draws on a just linked pipeline, so probably the first use of effects and scenery; one came with 16 joins of placed segments at 40 % of the
+  memory-map limit (`DM_VK_COALESCE_PCT`).
 
 ## Found on this game
 

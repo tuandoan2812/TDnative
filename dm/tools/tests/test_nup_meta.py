@@ -1,4 +1,6 @@
 """dm/tools/nup_meta.py: setting a package's icon and text in a .nup in place; the file still reads, its blobs are untouched, old records stay."""
+import contextlib
+import io
 import struct
 import subprocess
 import sys
@@ -7,9 +9,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'scripts')]
+sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'scripts'), str(REPO / 'dm/tools/tests')]
 import nup
 import nup_meta
+import test_nup
 
 ICON = b'\xff\xd8\xff\xe0' + b'x' * 3000 + b'\xff\xd9'
 
@@ -51,6 +54,37 @@ class MetaTest(unittest.TestCase):
             self.assertFalse(nup_meta.set_meta(str(p), None, ICON, 'T', None, None)); self.assertEqual(p.read_bytes(), done)
             with open(p, 'ab') as f: f.write(b'junk' * 100)   # a killed run's appended block
             self.assertFalse(nup_meta.set_meta(str(p), None, ICON, 'T', None, None)); self.assertEqual(p.read_bytes(), done)
+
+    def shown(self, p):
+        """{package: its lines} of --show"""
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o): nup_meta.show(str(p))
+        out = {}
+        for l in o.getvalue().splitlines():
+            if l.startswith('  '): out[k].append(l.strip())
+            else: k, v = l.split(': ', 1); out[k] = [v]
+        return out
+
+    def test_several_programs(self):   # --show took a place in program 0's list for the record's index: an add-on showed program 1's block, and program 1 was not listed
+        with tempfile.TemporaryDirectory() as d:
+            p = test_nup.programs_fixture(Path(d).resolve()); addon = f'addon/{test_nup.DLC:016x}'
+            self.assertEqual(self.shown(p), {k: ['no meta block'] for k in ('base', 'program1/base', addon)})
+            for sel, title in (('program1/base', 'Edition'), (addon, 'Extra'), (None, 'Original')):
+                nup_meta.set_meta(str(p), sel, ICON if sel == 'program1/base' else None, title, None, None)
+            got = self.shown(p)
+            self.assertEqual(sorted(got), sorted(('base', 'program1/base', addon)))
+            self.assertEqual([l for l in got['program1/base'][1:]], [f'icon: {len(ICON)} bytes (JPEG)', 'title: Edition'])
+            self.assertEqual((got['base'][1:], got[addon][1:]), (['title: Original'], ['title: Extra']))
+            n = nup.open_nup(str(p)); raw = p.read_bytes()
+            for q in n.all_packages:   # each block is in its own package's record
+                moff, msize = nup.PKG.unpack_from(n.toc, n.o_pkg + nup.PKG.size * q.index)[9:11]
+                want = b'Extra' if q.kind == nup.ADDON else b'Edition' if q.program else b'Original'
+                self.assertEqual(dict(nup_meta.records(raw[moff:moff + msize]))[5], want)
+            nup_meta.set_meta(str(p), 'program0/base', None, 'Again', None, None); self.assertEqual(self.shown(p)['base'][1:], ['title: Again'])
+            before = p.read_bytes()
+            for bad in ('program2/base', f'program1/update/{test_nup.VER}'):
+                with self.assertRaisesRegex(nup.Error, 'program1/base'): nup_meta.set_meta(str(p), bad, None, 'x', None, None)
+            self.assertEqual(p.read_bytes(), before); nup.forget(p)
 
 
 if __name__ == '__main__':

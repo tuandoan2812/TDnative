@@ -154,7 +154,7 @@ final class Folders {
     /** PackFind over this game's candidates, with PackCheck.blocking as the judge of the code */
     static PackFind.Found find(Context a, File picked, File game, String id) {
         List<File> c = PackFind.candidates(picked, AppStorage.pack(a, id), game, id, PackFind.volumeRoot(game));
-        return PackFind.best(c, id, Pack.isDump(game), p -> PackCheck.blocking(a, p, game), ShaderLibs.layerCovers(id, Prefs.layerEnv(a, id)));   // (a game the shader layer covers plays with no library of this version)
+        return PackFind.best(c, picked, id, Pack.isDump(game), p -> PackCheck.blocking(a, p, game), ShaderLibs.layerCovers(id, Prefs.layerEnv(a, id)));   // (a game the shader layer covers plays with no library of this version)
     }
 
     /** The app's packs/&lt;id&gt; when it holds this title's pack, else the older places beside the game (Pack.find) */

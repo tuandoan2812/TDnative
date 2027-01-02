@@ -127,6 +127,21 @@ class Ue3CacheTests(unittest.TestCase):
             if oodle_calls is not None: self.assertEqual(len(self.calls), oodle_calls)
             else: self.assertTrue(self.calls)
 
+    def test_lzo_and_oodle_with_lzo_suffix(self):
+        body = b'abcdefgh' * 12
+        end = b'\x11\0\0'
+        for wide in (False, True):
+            d, summary = package(body, block=32, wide=wide, compress=lambda b: bytes([17 + len(b)]) + b + end)
+            self.assertEqual(shader_split.ue3_body(d, 'test.xxx'), summary + body)
+        # A run of 103 literals followed by 0x9c starts with a valid zlib header.
+        literal = b'\x9c' + bytes(102)
+        d, summary = package(literal, block=128, compress=lambda b: b'\x78' + b + end)
+        self.assertEqual(shader_split.ue3_body(d, 'test.xxx'), summary + literal)
+        self.assertFalse(self.calls)
+        d, summary = package(body, compress=lambda b: b'\x8c\x0a' + b + end)
+        self.assertEqual(shader_split.ue3_body(d, 'test.xxx'), summary + body)
+        self.assertTrue(self.calls)
+
     def test_zlib_window_headers(self):
         # Valid zlib headers vary with the window: MK11 uses 0x28 0x15.
         body = b'TweakvarMap' * 30

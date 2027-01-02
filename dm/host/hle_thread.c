@@ -75,6 +75,8 @@ typedef struct thr {
     int closed, refs;          // Handle closed: the object is freed only when this holds together with exited and no reference is left (Horizon: the thread object goes away with the last reference); refs: a pause in progress (thr_put)
     uint64_t nsvc;             // SVC count (for the state dump)
     uint64_t nyield, nyield_seen, nbackoff, nbackoff_seen;   // Yields (SleepThread 0/-1/-2) and those the back-off turned into short sleeps, with both counts at the last power report (dm_yield_top)
+    const void *mq_q; uint64_t mq_lr, mq_svc, mq_t0, mq_ret;   // Current tight empty TryReceive[Light]MessageQueue poll (dm_mq_poll)
+    uint32_t mq_run;                          // Consecutive empty polls on mq_q from mq_lr without an SVC
     uint64_t nspin, nspin_seen, spin_site; const char *spin_mod;   // Spin wait passes (dm_spin_wait; those that yield count in nyield too) and where the last one was
     uint64_t srun_svc, srun_t0, spin_ret;     // Current spin wait: nsvc at its passes, when it began, when the last pass returned
     uint64_t cpu_seen_us;                     // CPU time (µs) at the last power report (dm_thread_cpu)
@@ -1114,6 +1116,33 @@ void dm_spin_wait(uint64_t gate, uint64_t site) {
     } else {
         me->spin_ret = now;
     }
+}
+// Adapted from seedds/nxnative. Copyright (c) 2026 nxnative contributors (MIT, see LICENSE).
+// An empty SDK queue can spin entirely in user space. Count only uninterrupted
+// polls from one call site on one queue, then apply the normal yield budget.
+#define MQ_POLL_MIN 64
+void dm_mq_poll(const void *q, uint64_t lr, int got) {
+    thr_t *me = thr_self();
+    if (!me || !g_bo_cap) return;
+    if (got) { me->mq_run = 0; return; }
+    if (!me->mq_run || me->mq_q != q || me->mq_lr != lr || me->mq_svc != me->nsvc) {
+        me->mq_q = q; me->mq_lr = lr; me->mq_svc = me->nsvc; me->mq_run = 1; me->mq_t0 = 0; me->mq_ret = 0;
+        return;
+    }
+    if (me->mq_run < MQ_POLL_MIN) {
+        if (++me->mq_run == MQ_POLL_MIN) { uint64_t now = now_ns(); me->mq_t0 = now; me->mq_ret = now; }
+        return;
+    }
+    uint64_t now = now_ns();
+    if (now < me->mq_ret || now - me->mq_ret > SPIN_GAP_NS) {
+        me->mq_run = 1; me->mq_t0 = 0; me->mq_ret = 0;
+        return;
+    }
+    if (!dm_detclock_enabled()) {
+        uint64_t bo = yield_backoff_ns(now - me->mq_t0);
+        if (bo) { me->nyield++; yield_for(me, now - me->mq_t0); me->mq_ret = now_ns(); return; }
+    }
+    me->mq_ret = now;
 }
 // Short timed waits as polls. A wait with a timeout under 20 µs (a condition variable, WaitSynchronization or WaitForAddress) that times out is a poll, as a SleepThread that short is
 // (case 0x0B): Hyrule Warriors: Definitive Edition (KTGL, SDK 3.5.1) waits out its frames in two such loops, its main thread with TimedWaitEvent(30 ns) and SleepThread(1 µs) in turn

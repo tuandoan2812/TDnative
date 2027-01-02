@@ -78,6 +78,12 @@ Measured on the phone (Honor PNM-N49, Android, the test app; runs p1a-p8 of 2026
 - Resolved (not yet run on a phone): **a Pokémon with missing textures** (a player's report, v0.2.6, the same Lenovo TB321FU log): a buffer across two placed parts of the 3.4 GiB pool (`0x41a99dab00+0x20a60` at 32 s), then four index buffers in that pool skipped at 168 s. The parts are now joined into one at the next submission ([A range given to the GPU across two placed parts of a pool](../../../docs/reference/memory.md#a-range-given-to-the-gpu-across-two-placed-parts-of-a-pool-android)).
 - Also on Android: `[RED] gfx: mtl_read_texels not yet on Android` once and three `texture ID … has no view of shape 0x1` (1D texture buffers `target 10`, `texture buffers are not images yet`).
 
+### Stick travel on Android (open)
+
+[Report #1303](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1303) describes slow forward movement on a Retroid Pocket 6 with v720896. The original log identifies the controller but contains no axis values. The physical travel on that device is still unknown.
+
+On an AYN Thor running v720896, injected controller input of −0.8 on Android LY gave Switch LY +25486 at the default radius and +32767 at radius 0.8 with the same 0.1 inner dead zone. Full input (−1) gave +32767 in both cases. The calibrated result held on the system driver and Turnip 27.0.0 R4. Measure the RP6 separately before choosing a radius. See [Checking stick travel](../../../android/TESTING.md#checking-stick-travel).
+
 ## Link Play on Android
 
 Experimental phone-to-PC local wireless over IP ([issue #177](https://git.eden-emu.dev/moceure/BananaNative/issues/177)). This needs a host build with the optional co-op module and a compatible PC host. It does not provide Nintendo online services. The host mechanism is described once under [Opt-in LDN sessions and virtual UDP sockets](../../../docs/reference/services.md#opt-in-ldn-sessions-and-virtual-udp-sockets).

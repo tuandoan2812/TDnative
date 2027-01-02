@@ -20,3 +20,14 @@ static inline unsigned vkds_stencil_writes(int test, unsigned wmask_front, unsig
 static inline int vkds_end(int cont, unsigned sampled, unsigned writes, unsigned written, unsigned read) {
     return (cont && (sampled & written)) || (writes & read);
 }
+
+// Indices in the open pass's feedback table (up to nine image and mip pairs).
+// Only reads preceding an ordering barrier constrain subsequent colour clears.
+typedef struct { unsigned sampled, ordered; } vkfb_reads;
+static inline void vkfb_sample(vkfb_reads *r, unsigned slot, unsigned level, unsigned base, unsigned count) {
+    if (level >= base && level - base < count) r->sampled |= 1u << slot;
+}
+// Bindless shaders choose the texture ID on the GPU. Any current attachment
+// can be sampled, just as in the draw-after-barrier check.
+static inline void vkfb_pool(vkfb_reads *r, unsigned count) { r->sampled |= (1u << count) - 1; }
+static inline void vkfb_order(vkfb_reads *r) { r->ordered |= r->sampled; }

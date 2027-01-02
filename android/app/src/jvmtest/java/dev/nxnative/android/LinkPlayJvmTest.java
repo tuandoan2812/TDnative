@@ -33,7 +33,11 @@ public final class LinkPlayJvmTest {
         String[] tm = Arrays.copyOf(fields, 36);   // touch_mouse is the 36th column (index 35); a profile without the key, or an older row without the column, offers no Touch input
         Arrays.fill(tm, 28, 36, "");
         equal(false, Profile.parse(String.join("\t", tm)).get(0).touchMouse);
+        tm[35] = "2";
+        equal(true, Profile.parse(String.join("\t", tm)).get(0).touchMouse);
+        equal(true, Profile.parse(String.join("\t", tm)).get(0).joyConMouse);
         tm[35] = "1";
+        equal(false, Profile.parse(String.join("\t", tm)).get(0).joyConMouse);
         equal(true, Profile.parse(String.join("\t", tm)).get(0).touchMouse);
         equal(false, Profile.parse(String.join("\t", Arrays.copyOf(tm, 35))).get(0).touchMouse);
         String code = "0123456789ABCDEF";

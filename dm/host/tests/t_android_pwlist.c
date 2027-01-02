@@ -41,6 +41,7 @@ static void test_records(void) {
     CHECK(vka_pw_rec_ok(&c, (const uint8_t *)&k), "compute record");
     CHECK(vka_pw_rec_ok(&m, (const uint8_t *)&k) && vka_pw_rec_ok(&mt, (const uint8_t *)&k), "mesh records");
     pwrec bad = m; bad.key[1] = 0; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record needs its fragment shader");
+    bad = g; bad.key[1] = 0; CHECK(vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a vertex record without a pixel shader (rasterizer discard)");
     bad = m; bad.key[3] = 7; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record has three slots");
     bad = m; bad.inst[0] = 1; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "a mesh record is never instanced");
     bad = g; bad.kind = 3; CHECK(!vka_pw_rec_ok(&bad, (const uint8_t *)&k), "an unknown kind is skipped (a newer host's)");

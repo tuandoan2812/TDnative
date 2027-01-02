@@ -301,22 +301,35 @@ class BuildRecipes(unittest.TestCase):
         import game
         # Digests cover the ordered, accepted capture records before factoring out repeated state.
         expected = {
+            '0100000011D90000': (1, 'aa60f532f35e19fb41d6cbe21b86fa78d18ac7972cdc6d8137fdb1ea76265569'),
             '010015100B514000': (243, 'd453430ab13c2d1b05ae157ca4b594f5439f57d998d48cacc9d11884ce7f3b87'),
-            '0100152000022000': (64, '1d3c1c49f3c452313f498eb02c4da66f6dff95ecf8eb769bfa615387aeb76f31'),
+            '0100152000022000': (618, 'a9681ca6f1118feb5f3f28a82fd2cc20d2c543ac4adbd8b82d3ecbd5c4c25354'),
+            '0100187003A36000': (36, '908660315f1bd003a03f4c063469aa87b9fc5ee86e70e755df8b7793397e2461'),
+            '010019A01E2F2000': (367, '53c37e91da4cccac659a3e71ea5d5c2b1d91ce9564506a240ceccb1ea82b2dd1'),
+            '01001F5010DFA000': (9, 'fec48be688ee4f66660c41e112626b9b5978cdc63aa9b887ec5a4e4576956ea1'),
             '01004D300C5AE000': (4, '7836c7b4e9163acef86c9b5543f896cfc17db278804387c0e65ad764ab1bcae5'),
-            '01007EF00011E000': (24, '1fe98523951f591f3e80627a26dc908f7dfe095d3ff800420c0c07e18323b8b4'),
-            '0400245021D2C000': (6, '48f2398869c676ed1022bd3da1e89dc6061651397cf6974721626e2b11d9860b'),
+            '01006F8002326000': (102, 'e9e00974f041870aac5891f4ded47da768ef7b588f8e5cf7e5d311a78119b1a4'),
+            '01007EF00011E000': (212, 'c44a3a27ae94a4a587faa8267ca7aff37f061c568db4e80f35a0a4f013a1d309'),
+            '01008F6008C5E000': (60, '74b606cc990e568615d1860f05e86cf1cc5d0fe16fc83eefa578216b51d05650'),
+            '0100ABF008968000': (24, '55ad7365360111f8a2e574b9fc1efff7a3c31bb7737f2ca481a62e4a0bf4c949'),
+            '0100F43008C44000': (94, '5990d945300986915c6a056e66d8dc92f12b04b2e2cedf7282ce2b128a2a8bef'),
+            '0400000000010000': (269, 'f6c2462680df8696c86960a07449131da70cd6ccab4a8d89aaf19c0751e4bec1'),
+            '040013C00E930000': (2, '6d8c5f7c18940bf5eb95652bfdc0d4006b69e3c499bad141579c9abab5603697'),
+            '040015100B514001': (48, '3148bc68fdc3482ff2c00043a413a4cd7aed63075301834bd85b254e7149dbe5'),
+            '0400245021D2C000': (45, '768b3ad7aa756093bc2091969b7649e9a5fe21251d1e6f3a9535b924cb731d8c'),
+            '0400380020056000': (649, '1247f8ca9a09884ce3a3747f5d380dff53eb47c42a86e4ac9d9ca96cdd403955'),
             '04003F40232DE000': (4, 'a76bbdef67598b2e610a96ffe72e345f1f04f0e65c65fdc5888ecc6abe764407'),
             '040041E0212AE000': (4, '5e96f2380428570b231e47895c1d8b181c73dc048528ddd493b0ad259de90488'),
-            '0400486024DEC000': (2060, '07636c0c7e8370b66342569cd68cb8c25b927aac0e127eab707c6bbaa4c04aac'),
-            '040074A01BF12000': (833, 'c53174dd1af83cb32599149b0ce79a620acf68c58f4210ceb9f0737d70cc4e77'),
-            '040077201BE50000': (9087, '7af46f8dcd46a84a30f741d51b15149e081dc22a27643b1f43c9d303af51f5e9'),
-            '04007EF01F8AE000': (4, '5cb60109f4d771583a37f516631305d1555c1214f1ac029f068e60c10331631a'),
+            '0400486024DEC000': (2150, '1a23e7e657ca1de26bc68157d39f0c035081ef9e43df0353b4f2ade036e864bb'),
+            '04004D300C5AE001': (188, 'e0344e32459e8b51def85a6e5cb458c1abc6ce0886cc83f9c7012adbf5ea57d8'),
+            '040074A01BF12000': (1469, 'e0d6d24dc82fb0c262234f19831e883fa8770b18cde24ab08fb3adee7ce53755'),
+            '040077201BE50000': (9111, 'f6e02be5e787c2d56abfea3a9926b57a8266d92a739d49b23466878c05f8a44d'),
+            '04007EF01F8AE000': (137, '9bd5aa541571f0c91b97ce6f58cce94baea3e2a7877eb61a6098914c7c363c27'),
             '04008E001F098000': (39, '8fbc6ad2778156af5739ce4fddf4f3d832330f0a632572cb2bde4bb927b67da7'),
-            '0400A3A01EE4C000': (16, '1cbdc78122bd5376258f066b3b76b998903456c7028392e3a90fccee1d8a8fd4'),
-            '0400C3F00006E000': (2019, '686b82de239770dcb4b99d81ddcdf7252a8bfa476901d8856ba1e57d669da840'),
-            '0400E88025B1A000': (29, 'b98c8996d0f1d11b4cbf60ee16f828341c3c9ce9deb09b5abde1721f691100d8'),
-            '0400F2C0115B6001': (7, '1b1d2336211380c03ca85c6d681f9c16dd281fd15d6ea575092db346806b6a77'),
+            '0400A3A01EE4C000': (116, 'f816c08b50e9cc413838335864e188ec892502ebd6d0b81832e69b96b5524247'),
+            '0400C3F00006E000': (2795, '17a5f644ff2228bcfcc328c3789f1733dc88b41460346bab4f838e7015262782'),
+            '0400E88025B1A000': (103, 'f3e1045d71e3d1994f90578f6bccb050bad85ca405040e68989abc9a725162ff'),
+            '0400F2C0115B6001': (32, '734cacdfcca210883357369435e4b51d7bb22f86e1887d2e91b12f4ea0f1baa3'),
         }
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -325,7 +338,11 @@ class BuildRecipes(unittest.TestCase):
                 text = game.seed_header(profile)
                 body = text.split('dm_vk_recipes[]', 1)[1].split('= {', 1)[1].split('};', 1)[0]
                 data = bytes(map(int, re.findall(r'\d+', body)))
-                _, original_data = vk_prewarm.recipe_list(profile, profile.table('vk_prewarm.tsv'))
+                recipes = profile.table('vk_prewarm.tsv')
+                # The compiler coalesces duplicate captures. Keep the checked-in tables unique too.
+                rows = sum(line.startswith(('draw\t', 'compute\t')) for line in recipes.read_text().splitlines())
+                self.assertEqual(rows, count, title)
+                _, original_data = vk_prewarm.recipe_list(profile, recipes)
                 self.assertEqual(hashlib.sha256(original_data[vk_prewarm.HDR2.size:]).hexdigest(), digest)
                 self.assertCountEqual(vk_prewarm.parse(original_data)[2], vk_prewarm.parse(data)[2])
                 self.assertEqual(len(vk_prewarm.parse(data)[2]), count)

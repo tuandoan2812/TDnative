@@ -81,7 +81,7 @@ final class Native {
     static native void touchControlsEnable(boolean on);
 
     /** The game's Touch input is Mouse (a profile with touch_mouse, TouchControls.touchInput): every touch in the picture drives the host's emulated mouse. At start and on each change */
-    static native void touchMouse(boolean on);
+    static native void touchMouse(int mode);
     /** The game's Mouse settings (TouchControls.mouseKeep / mouseHold / mouseWindow): keep the pointer's position, tap and hold to drag, the drag and drop window in ms. At start and on each change */
     static native void touchMouseConfig(boolean keep, boolean hold, int windowMs);
 

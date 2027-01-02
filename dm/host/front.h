@@ -59,7 +59,7 @@ void dm_mouse_set(const dm_touch *t, int n);
 void dm_mouse_cancel(void);
 // The launcher's Touch input setting (Mouse = 1) for a profile that offers it (game.tsv touch_mouse): at start and on each change; the mouse is on while it is Mouse or
 // DM_TOUCH_MOUSE=1, once the game has set up its pointer. May be called from any thread, before the game starts too
-void dm_mouse_mode(int mouse);
+void dm_mouse_mode(int mouse);   // 0 off, 1 standard, 2 right Joy-Con
 // The launcher's Mouse settings for that mouse (hle_nmouse.h nm_cfg): keep = Mouse position "Keep last position" (else Snap to touch), hold = Drag and drop action "Tap and
 // hold" (else Double tap then drag), window_ms = Drag and drop window (100..500, by 50). Defaults 0, 0, 150. At start and on each change, any thread, before the game starts too
 void dm_mouse_config(int keep, int hold, int window_ms);

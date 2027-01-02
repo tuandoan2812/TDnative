@@ -80,7 +80,7 @@ final class Nup {
         final long titleId, version, rootDir, exefsDir;
         long romfsDir;
         long metaOffset, metaSize;   // where its meta block is (icon, name, version...), 0 if it has none
-        int program;   // an .nx's program index (NX.md "Programs": program_id & 0xf), 0 for the game's own program and for every .nup / NSP package and add-on
+        int program;   // the program index of an .nx's package (NX.md "Programs": program_id & 0xf) or of a .nup's with several bases (NUP.md "Programs"); 0 for the game's own program, any other .nup's or NSP's package, and every add-on
 
         Pkg(int index, long titleId, long rootDir, long exefsDir, long romfsDir, long version, int kind, int flags) {
             this.index = index;
@@ -408,8 +408,8 @@ final class Nup {
             long tocOff = u64(sb, 8), tocSize = u64(sb, 0x10), blob = u64(sb, 0x38), size = u64(sb, 0x40);
             long pkgCount = u32(sb, 0x48), flags = u32(sb, 0x4C);
             if (headerSize < 0x80) throw new IOException(f.getName() + ": header size " + headerSize);
-            if (tocOff != headerSize) throw new IOException(f.getName() + ": the TOC is not right after the header");
-            if ((blob & 15) != 0 || tocSize < 0x30 || blob < tocOff + tocSize) throw new IOException(f.getName() + ": the TOC and blob offsets do not fit");
+            if (tocOff < headerSize || tocSize < 0x30 || tocSize > len - tocOff
+                    || blob < headerSize || blob > len || (blob & 15) != 0) throw new IOException(f.getName() + ": the TOC and blob offsets do not fit");
             if (size != len) throw new IOException(f.getName() + " is " + len + " bytes, its header says " + size + ": it is incomplete (still being copied?) or damaged");
             if (flags != 0) throw new IOException(f.getName() + " has flags " + flags + " this app does not know");
             if (pkgCount < 1 || pkgCount > 65536) throw new IOException(f.getName() + " has " + pkgCount + " packages");
@@ -434,8 +434,15 @@ final class Nup {
             if (head[0] != 'T' || head[1] != 'O' || head[2] != 'C' || head[3] != 1) throw new IOException(f.getName() + ": no TOC magic");
             if (u32(head, 4) != pkgCount) throw new IOException(f.getName() + ": the TOC and the header count different packages");
             long dirs = u64(head, 8), files = u64(head, 0x10), poolOff = u64(head, 0x18), poolSize = u64(head, 0x20);
-            long kidsEnd = 0x30 + 0x40 * pkgCount + 0x18 * dirs + 0x50 * files;
-            if (dirs > tocSize / 0x18 || files > tocSize / 0x50 || kidsEnd > tocSize || poolOff < kidsEnd || poolOff + poolSize > tocSize)
+            // Unsigned fields must fit in a signed offset before any additions.
+            long firstDir = 0x30 + 0x40 * pkgCount;
+            if (dirs < 0 || dirs > (tocSize - firstDir) / 0x18)
+                throw new IOException(f.getName() + ": invalid directory count in the TOC");
+            long firstFile = firstDir + 0x18 * dirs;
+            if (files < 0 || files > (tocSize - firstFile) / 0x50)
+                throw new IOException(f.getName() + ": invalid file count in the TOC");
+            long kidsEnd = firstFile + 0x50 * files;
+            if (poolOff < kidsEnd || poolOff > tocSize || poolSize < 0 || poolSize > tocSize - poolOff)
                 throw new IOException(f.getName() + ": the TOC's tables do not fit in it");
             List<Pkg> pk = new ArrayList<>();
             int bases = 0;
@@ -448,11 +455,11 @@ final class Nup {
                     if (d != NONE && d >= dirs) throw new IOException(f.getName() + ": package " + i + " names a directory past the table");
                 if (p.rootDir == NONE) throw new IOException(f.getName() + ": package " + i + " has no root");
                 long mo = u64(head, o + 0x20), ms = u32(head, o + 0x28);
-                if (mo != 0 && ms != 0 && ms <= META_MAX && mo + ms <= len) { p.metaOffset = mo; p.metaSize = ms; }   // a block that doesn't fit is just ignored, it's only used for display
+                if (mo >= headerSize && ms > 0 && ms <= META_MAX && mo <= len - ms && (mo >= tocOff + tocSize || mo + ms <= tocOff)) { p.metaOffset = mo; p.metaSize = ms; }   // a block that doesn't fit is just ignored, it's only used for display
                 if (kind == BASE) bases++;
                 pk.add(p);
             }
-            if (bases > 1) throw new IOException(f.getName() + " has " + bases + " base packages");
+            if (bases > 1) programs(f.getName(), pk);
             Nup nup = new Nup(f, r.key, len, tocOff, tocSize, blob, dirs, files, poolOff, poolSize, pk);
             for (Pkg p : pk) {
                 if ((p.kind == BASE || p.kind == UPDATE) && p.romfsDir == NONE && p.exefsDir != NONE)
@@ -460,6 +467,47 @@ final class Nup {
             }
             return nup;
         }
+    }
+
+    /**
+     * The programs of a .nup with several base packages (NUP.md "Programs", dm/tools/nup.py _programs): a Switch 2 Edition beside the original game, each a base of its
+     * own. A package's index is its record's title ID's low nibble, as in an .nx. Refused: bases of more than one game, two of one index, none of program 0, and an
+     * update of none of them. A .nup of one base holds one program, whatever its ID (index 0)
+     */
+    private static void programs(String name, List<Pkg> pk) throws IOException {
+        long app = 0;
+        int seen = 0;
+        StringBuilder ids = new StringBuilder();
+        for (Pkg p : pk) if (p.kind == BASE) ids.append(ids.length() == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%016X", p.titleId));
+        for (Pkg p : pk) {
+            if (p.kind != BASE) continue;
+            long a = p.titleId & Profile.TITLE_NUMBER & ~0xFL;
+            int bit = 1 << (int) (p.titleId & 0xF);
+            if (seen != 0 && a != app) throw new IOException(name + " has base packages of more than one game (" + ids + "): this app takes a .nup of one game");
+            if ((seen & bit) != 0) throw new IOException(name + " has more than one base package of one program (" + ids + ")");
+            app = a;
+            seen |= bit;
+        }
+        if ((seen & 1) == 0) throw new IOException(name + " has several base packages (" + ids + "), none of them the game's own program 0");
+        for (Pkg p : pk) {
+            if (p.kind != BASE && p.kind != UPDATE) continue;
+            int n = (int) (p.titleId & 0xF);
+            if ((p.titleId & Profile.TITLE_NUMBER & ~0xFL) != app || (seen & 1 << n) == 0)
+                throw new IOException(name + ": package " + String.format(Locale.ROOT, "%016X", p.titleId) + " is of none of its base packages (" + ids + ")");
+            p.program = n;
+        }
+    }
+
+    /** Whether a game file may hold programs beside the game's own: an .nx, or a .nup with several base packages. False for one that cannot be read */
+    static boolean hasPrograms(File f) {
+        if (Nx.isNx(f.getName())) return true;
+        if (!isNup(f)) return false;
+        try {
+            for (Pkg p : open(f).packages) if (p.program != 0) return true;
+        } catch (IOException | RuntimeException e) {
+            // unreadable: the game's own checks say why
+        }
+        return false;
     }
 
     /** Some packers omit romfs_dir for program/<index>/romfs. Match the directory by its indexed ExeFS. */
@@ -629,7 +677,8 @@ final class Nup {
         long size = u64(b, 8), eo = u64(b, 0x10), es = u64(b, 0x18);
         int codec = b[0x40] & 0xff;
         if (codec > 2 || (codec == 2 && (size <= 0 || es <= 0 || b[0x41] != 0))) throw new IOException(file.getName() + ": a file of codec " + codec + ", which this app does not read");
-        if (es > 0 && (eo < blobOffset || eo + es > fileSize || eo + es < eo)) throw new IOException(file.getName() + ": a file's extent is outside the blob region");
+        if (size < 0 || es < 0 || (es > 0 && (eo < blobOffset || eo > fileSize - es
+                || (synth == null && eo < tocOffset + tocSize && eo + es > tocOffset)))) throw new IOException(file.getName() + ": a file's extent is outside the blob region");
         return new Node(false, fi, name(r, u32(b, 0), u32(b, 4)), size, eo, es, codec, Arrays.copyOfRange(b, 0x20, 0x40), 0, 0);
     }
 
@@ -639,7 +688,7 @@ final class Nup {
     }
 
     private byte[] toc(Source r, long off, int n) throws IOException {
-        if (off + n > tocSize) throw new IOException(file.getName() + ": a TOC read past its end");
+        if (off < 0 || n < 0 || off > tocSize - n) throw new IOException(file.getName() + ": a TOC read past its end");
         if (synth != null) return Arrays.copyOfRange(synth, (int) off, (int) off + n);
         byte[] b = new byte[n];
         r.read(tocOffset + off, b, 0, n);
@@ -887,7 +936,8 @@ final class Nup {
 
     /**
      * The game's details as the cards show them. The icon, title and publisher come from the base package (or the first package if there's no base, as the spec
-     * says), the version from the newest update (or the base). If one package lacks something, the other one is used.
+     * says), the version from the newest update (or the base). If one package lacks something, the other one is used. program: which of the file's programs
+     * (programs above), a Switch 2 Edition's 1 for its own details; another program's packages are never read for it.
      */
     Meta gameMeta() throws IOException { return gameMeta(0); }
 
@@ -899,10 +949,11 @@ final class Nup {
         }
         Pkg app = null, upd = null;
         for (Pkg p : packages) {
+            if (p.program != program) continue;
             if (p.kind == BASE && app == null) app = p;
             if (p.kind == UPDATE && (upd == null || p.version > upd.version)) upd = p;
         }
-        if (app == null && !packages.isEmpty()) app = packages.get(0);
+        if (app == null && program == 0 && !packages.isEmpty()) app = packages.get(0);   // a file of several programs has a base of program 0 (programs)
         byte[] ab = app == null ? null : metaBlock(app), ub = upd == null || upd == app ? null : metaBlock(upd);
         boolean shifted = Meta.shifted(ab) || Meta.shifted(ub);   // the shifted numbering applies to the whole file, also to blocks without a type 0 record
         Meta out = new Meta(), a = ab == null ? null : Meta.parse(ab, shifted), u = ub == null ? null : Meta.parse(ub, shifted);

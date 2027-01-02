@@ -41,6 +41,7 @@ ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'   # a zstd frame's first four bytes (RFC 8878 �
 SMALL = 64 << 20   # a zstd file up to this size is decompressed into memory at its first read; a larger one is streamed
 PEEK = 1 << 20     # a read that ends within this many bytes of a file's start, and before its end, decompresses only up to the read's end (_Zstd._decode)
 SELECTOR = re.compile(r'(base|update/[0-9]+|addon/[0-9a-fA-F]{16})(?:/(.*))?', re.S)
+PROGRAM_SELECTOR = re.compile(r'program([0-9]+)/(.*)', re.S)   # `program<n>/<selector>[/<path>]`: program n's package of a file with several base packages (android/NUP.md "Programs")
 
 
 class Error(ValueError): pass
@@ -146,6 +147,7 @@ def zstd():
 class Package:
     def __init__(self, i, title_id, root, exefs, romfs, version, kind, flags):
         self.index, self.title_id, self.root, self.exefs, self.romfs, self.version, self.kind, self.flags = i, title_id, root, exefs, romfs, version, kind, flags
+        self.program = 0   # the program it is of, in a file with several base packages (_programs)
 
     @property
     def selector(self):
@@ -179,13 +181,14 @@ class Nup:
                 if hsize < SB.size: raise Error(f'{path}: header size {hsize:#x} is below 0x80')
                 if flags: raise Error(f'{path}: unknown superblock flags {flags:#x}')
                 if fsize != st.st_size: raise Error(f'{path}: {st.st_size} bytes, the superblock says {fsize} (a copy cut off, or not a whole NUP file)')
-                if toc_off != hsize or blob % 16 or blob < toc_off + toc_size or blob > fsize or toc_size < TOC.size: raise Error(f'{path}: bad region bounds in the superblock')
+                if toc_off < hsize or toc_size < TOC.size or toc_off + toc_size > fsize or blob % 16 or not hsize <= blob <= fsize: raise Error(f'{path}: bad region bounds in the superblock')
                 if not npk: raise Error(f'{path}: no packages')
                 toc = pread(fd, toc_size, toc_off)
         finally: os.close(fd)
         if len(toc) != toc_size: raise Error(f'{path}: TOC cut off')
         if toc_sha is not None and hashlib.sha256(toc).digest() != toc_sha: raise Error(f'{path}: the TOC does not match its SHA-256 (damaged)')
         self.toc, self.blob, self.size = toc, blob, fsize
+        self.toc_start, self.toc_end = (0, 0) if self.synthetic else (toc_off, toc_off + toc_size)
         tm, tpk, nd, nf, pool, pool_size, _ = TOC.unpack_from(toc, 0)
         if tm != TOC_MAGIC: raise Error(f'{path}: bad TOC magic')
         if tpk != npk: raise Error(f'{path}: {npk} packages in the superblock, {tpk} in the TOC')
@@ -202,13 +205,44 @@ class Nup:
             if kind >= 5: raise Error(f'{path}: package {i} has unknown kind {kind}')
             if pflags & ~1: raise Error(f'{path}: package {i} has unknown flags {pflags:#x}')
             if root >= nd or any(d != NONE and d >= nd for d in (exe, rom)): raise Error(f'{path}: package {i} names a directory out of range')
-            if moff and (moff < toc_off + toc_size or moff + msize > fsize): raise Error(f'{path}: package {i} meta block out of bounds')
+            if moff and not self.synthetic and (moff < hsize or moff + msize > fsize or (moff < self.toc_end and moff + msize > self.toc_start)): raise Error(f'{path}: package {i} meta block out of bounds')
             self.packages.append(Package(i, tid, root, exe, rom, ver, kind, pflags))
-        if sum(p.kind == BASE for p in self.packages) > 1: raise Error(f'{path}: more than one base package')
+        self._programs()
         self._check_dirs(); self._check_files(); self._check_tree()
-        for p in self.packages:
+        for p in self.all_packages:
             if p.kind in (BASE, UPDATE) and p.romfs == NONE and p.exefs != NONE:
                 p.romfs = self._program_romfs(p)
+
+    def _programs(self):
+        """Which program each package is of (android/NUP.md "Programs"). A file with one base package holds one program, whatever its ID: every package is its. One with
+        several (a Switch 2 Edition beside the original game, each a base of its own: Xenoblade Chronicles: Definitive Edition's 0400FF500E34A001 and …A000) holds one
+        program a base, named as an NX archive's are (android/NX.md "Programs"): the index is the low nibble of the record's title ID, program 0 the one without a
+        prefix. The bases must be of one application (the title IDs equal but for the platform byte and the index), with program 0 among them and no index twice"""
+        self.all_packages = self.packages   # by record index: the node ('pkg', index)
+        self._by_program = {0: self.packages}
+        bases = [p for p in self.packages if p.kind == BASE]
+        self.programs_inside = len(bases) > 1   # as nx.Nx: pack_dump.program_dir finds program n here
+        if not self.programs_inside: return
+        app = lambda p: p.title_id & 0x00FF_FFFF_FFFF_FFFF & ~0xF
+        ids = ', '.join(f'{p.title_id:016X}' for p in bases); index = [p.title_id & 0xF for p in bases]
+        if len({app(p) for p in bases}) > 1: raise Error(f'{self.path}: base packages of more than one game ({ids}): this reader takes a file of one game')
+        if len(set(index)) != len(index): raise Error(f'{self.path}: more than one base package of one program ({ids})')
+        if 0 not in index: raise Error(f'{self.path}: {len(bases)} base packages ({ids}), none of them of program 0')
+        for p in self.packages:
+            if p.kind not in (BASE, UPDATE): continue
+            if app(p) != app(bases[0]) or p.title_id & 0xF not in index: raise Error(f'{self.path}: {KINDS[p.kind]} package {p.title_id:016X} is of none of the base packages ({ids})')
+            p.program = p.title_id & 0xF
+        self._by_program = {n: [p for p in self.all_packages if p.kind not in (BASE, UPDATE) or p.program == n] for n in sorted(index)}
+        self.packages = self._by_program[0]   # program 0's packages and the add-ons: what callers that know of one program see
+
+    def program_indexes(self):
+        """The program indexes of the file, 0 first"""
+        return sorted(self._by_program)
+
+    def program_packages(self, n):
+        """Program n's packages and the application's add-ons (n = 0: the same as packages)"""
+        if n not in self._by_program: raise Error(f'{self.path}: no program {n} (has: {", ".join(map(str, self.program_indexes()))})')
+        return self._by_program[n]
 
     def _program_romfs(self, package):
         programs = self.lookup(package.root, 'program')
@@ -252,6 +286,7 @@ class Nup:
                 continue
             if codec == RAW and stored != size: raise Error(f'{self.path}: raw file {i}: extent {stored} bytes, size {size}')
             if not stored or (off % 16 and not self.synthetic) or off < self.blob or off + stored > self.size: raise Error(f'{self.path}: file {i} extent out of the blob region')
+            if off < self.toc_end and off + stored > self.toc_start: raise Error(f'{self.path}: file {i} overlaps the TOC')
             ext.add((off, stored))
         end = 0   # extents may be shared (dedup) but never overlap otherwise
         for off, stored in sorted(ext):
@@ -259,7 +294,7 @@ class Nup:
             end = off + stored
 
     def _check_tree(self):   # each package's directories form a tree (a walk ends and yields each path once); packages may share a directory
-        for p in self.packages:
+        for p in self.all_packages:
             seen = bytearray(self.nd)
             for r in (p.root, p.exefs, p.romfs):   # exefs and romfs are the root's own children: walked from the root, skipped here
                 if r == NONE or seen[r]: continue
@@ -290,24 +325,26 @@ class Nup:
     def file_size(self, k): return 0 if self.is_dir(k) else self.record(k)[0]
 
     # ---- packages ----
-    def default(self):
-        """The package a bare `<file>.nup` names: the highest-version update, else the base"""
-        ups = [p for p in self.packages if p.kind == UPDATE]
+    def default(self, packages=None):
+        """The package a bare `<file>.nup` names: the highest-version update, else the base (of program 0; of packages when given)"""
+        if packages is None: packages = self.packages
+        ups = [p for p in packages if p.kind == UPDATE]
         if ups: return max(ups, key=lambda p: p.version)
-        base = [p for p in self.packages if p.kind == BASE]
+        base = [p for p in packages if p.kind == BASE]
         if not base: raise Error(f'{self.path}: no update and no base package')
         return base[0]
 
-    def select(self, selector):
-        """The package of a selector (`base`, `update/<version>`, `addon/<title id>`; None or '' = default())"""
-        if not selector: return self.default()
+    def select(self, selector, program=0):
+        """The package of a selector (`base`, `update/<version>`, `addon/<title id>`; None or '' = default()) of program n"""
+        packages = self.program_packages(program) if program else self.packages
+        if not selector: return self.default(packages)
         m = re.fullmatch(r'base|update/([0-9]+)|addon/([0-9a-fA-F]{16})', selector)
         if not m: raise Error(f'{selector!r} is not a package selector (base, update/<version>, addon/<16 hex digits>)')
-        if selector == 'base': hits = [p for p in self.packages if p.kind == BASE]
-        elif m.group(1) is not None: hits = [p for p in self.packages if p.kind == UPDATE and p.version == int(m.group(1))]
-        else: hits = self._newest_addons([p for p in self.packages if p.kind == ADDON and p.title_id == int(m.group(2), 16)])
+        if selector == 'base': hits = [p for p in packages if p.kind == BASE]
+        elif m.group(1) is not None: hits = [p for p in packages if p.kind == UPDATE and p.version == int(m.group(1))]
+        else: hits = self._newest_addons([p for p in packages if p.kind == ADDON and p.title_id == int(m.group(2), 16)])
         if not hits:
-            raise Error(f'{self.path}: no package {selector} (has: {", ".join(p.selector for p in self.packages if p.selector) or "none"})')
+            raise Error(f'{self.path}: no package {selector} (has: {", ".join(p.selector for p in packages if p.selector) or "none"})')
         if len(hits) > 1: raise Error(f'{self.path}: {len(hits)} packages {selector}')
         return hits[0]
 
@@ -331,7 +368,7 @@ class Nup:
             ps = self._newest_addons([p for p in self.packages if p.kind == (UPDATE if k == 'update' else ADDON)])   # (addon/: each add-on's newest version)
             return sorted(((p.selector.split('/')[1], ('pkg', p.index)) for p in ps), key=lambda c: c[0].encode())
         if isinstance(k, tuple):
-            p = self.packages[k[1]]
+            p = self.all_packages[k[1]]
             own = {'exefs': p.exefs, 'romfs': p.romfs}   # resolved through the record fields (SPEC §3.1.3), the root's other folders as they are
             kids = {os.fsdecode(self.name(c)): c for c in self._dir_kids(p.root)}
             for n, d in own.items():
@@ -366,12 +403,13 @@ class Nup:
     def node(self, rest):
         """The node `<file>.nup:<rest>` names: rest is '' (the root), a selector, or a selector and a path"""
         if not rest: return ''
-        m = SELECTOR.fullmatch(rest)
+        prog = PROGRAM_SELECTOR.fullmatch(rest) if self.programs_inside else None
+        m = SELECTOR.fullmatch(prog.group(2) if prog else rest)
         if not m:
-            k = self.find(rest)   # a virtual folder ('update', 'addon') or a mistyped selector
+            k = None if prog else self.find(rest)   # a virtual folder ('update', 'addon') or a mistyped selector
             if isinstance(k, str): return k
             raise FileNotFoundError(errno.ENOENT, 'not a package selector', f'{self.path}:{rest}')
-        try: p = self.select(m.group(1))
+        try: p = self.select(m.group(1), int(prog.group(1)) if prog else 0)
         except Error as e: raise FileNotFoundError(errno.ENOENT, str(e), f'{self.path}:{rest}') from None   # a path naming no package is missing, as a missing folder is
         return self.find(m.group(2) or '', ('pkg', p.index))
 
@@ -735,7 +773,7 @@ def default_romfs(path):
         if p.endswith(('.nup', '.nsp', '.nx')) and is_nup(p): return f'{p}:{open_nup(p).default().selector}/romfs'
         return p
     f, rest = s
-    prog = re.fullmatch(r'(program[0-9]+/)(.*)', rest, re.S) if f.endswith('.nx') else None   # an NX archive's program n (android/NX.md): `<file>.nx:program1/update/<v>`
+    prog = re.fullmatch(r'(program[0-9]+/)(.*)', rest, re.S) if f.endswith(('.nx', '.nup')) else None   # program n of an NX archive (android/NX.md) or of a .nup with several bases: `<file>.nx:program1/update/<v>`
     if prog: rest = prog.group(2)
     m = SELECTOR.fullmatch(rest)
     if m and not m.group(2) and is_nup(f): return f'{f}:{prog.group(1) if prog else ""}{m.group(1)}/romfs'
@@ -749,20 +787,22 @@ def main():
     try:
         nup = open_nup(args[0]); cmd = args[1] if len(args) > 1 else 'packages'
         if cmd == 'packages':
-            for p in nup.packages:
-                print(f'{p.selector or KINDS[p.kind]}\t{p.title_id:016X}\tv{p.version}\texefs={"yes" if p.exefs != NONE else "no"}\tromfs={"yes" if p.romfs != NONE else "no"}'
+            for p in [q for n in nup.program_indexes() for q in nup.program_packages(n) if not n or q.kind in (BASE, UPDATE)] or nup.packages:
+                print(f'{f"program{p.program}/" if p.program else ""}{p.selector or KINDS[p.kind]}\t{p.title_id:016X}\tv{p.version}\texefs={"yes" if p.exefs != NONE else "no"}\tromfs={"yes" if p.romfs != NONE else "no"}'
                       + ('\tstandalone' if p.flags & 1 else ''))
         elif cmd == 'ls':
             k = nup.node(args[2] if len(args) > 2 else '')
             for n, c in nup.children(k): print(f'{n}/' if nup.is_dir(c) else f'{n}\t{nup.file_size(c)}')
         elif cmd == 'cat': sys.stdout.buffer.write(nup.read(nup.node(args[2])))
         elif cmd == 'verify':
-            top = nup.node(args[2] if len(args) > 2 else ''); bad = n = 0
-            nodes = [top] if not nup.is_dir(top) else []
-            if nup.is_dir(top):
-                stack = [top]
-                while stack:
-                    for _, c in nup.children(stack.pop()): (stack if nup.is_dir(c) else nodes).append(c)
+            tops = [nup.node(args[2] if len(args) > 2 else '')]; bad = n = 0
+            if len(args) <= 2:   # the whole file: the root shows program 0's packages and the add-ons only (_programs)
+                tops += [('pkg', p.index) for i in nup.program_indexes() if i for p in nup.program_packages(i) if p.kind in (BASE, UPDATE)]
+            nodes = [t for t in tops if not nup.is_dir(t)]; stack = [t for t in tops if nup.is_dir(t)]; seen = set(tops)
+            while stack:
+                for _, c in nup.children(stack.pop()):
+                    if c in seen: continue   # a directory two packages share: once
+                    seen.add(c); (stack if nup.is_dir(c) else nodes).append(c)
             for k in nodes:
                 n += 1
                 try: ok = nup.verify(k)

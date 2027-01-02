@@ -393,3 +393,20 @@ HLE_FORCE("_ZN2nn3mem17StandardAllocator8AllocateEm", "passed straight to the SD
     pthread_once(&g_sa_once, sa_init);
     return g_sa_big_align && size >= 0x10000 ? g_sa_alloc_al(self, size, 0x10000) : g_sa_alloc(self, size);
 }
+
+// Adapted from seedds/nxnative. Copyright (c) 2026 nxnative contributors (MIT, see LICENSE).
+// Preserve SDK queue semantics and call on the host stack for small guest threads.
+typedef uint8_t (*try_recv_mq_fn)(uint64_t *, void *);
+static void *g_try_recv_lmq, *g_try_recv_mq;
+HLE_FORWARD_BIG(&g_try_recv_lmq, "_ZN2nn2os27TryReceiveLightMessageQueueEPmPNS0_21LightMessageQueueTypeE", "passed to the SDK; tight empty-queue spin loops back off (dm_mq_poll)", uint8_t, h_os_TryReceiveLightMessageQueue, uint64_t *out, void *q) {
+    try_recv_mq_fn fn = (try_recv_mq_fn)g_try_recv_lmq;
+    uint8_t got = fn(out, q);
+    dm_mq_poll(q, (uint64_t)(uintptr_t)dm_bigstack_caller(__builtin_return_address(0)), got != 0);
+    return got;
+}
+HLE_FORWARD_BIG(&g_try_recv_mq, "_ZN2nn2os22TryReceiveMessageQueueEPmPNS0_16MessageQueueTypeE", "passed to the SDK; tight empty-queue spin loops back off (dm_mq_poll)", uint8_t, h_os_TryReceiveMessageQueue, uint64_t *out, void *q) {
+    try_recv_mq_fn fn = (try_recv_mq_fn)g_try_recv_mq;
+    uint8_t got = fn(out, q);
+    dm_mq_poll(q, (uint64_t)(uintptr_t)dm_bigstack_caller(__builtin_return_address(0)), got != 0);
+    return got;
+}

@@ -6,7 +6,7 @@
 #include "../../gfx/vk_android/vka_bind.h"
 #include "../../gfx/vk_android/vka_abi_compat.h"
 #include "../../gfx/vk_android/vka_gml.h"
-typedef unsigned treg_ent;   // a serial is enough to check registration identity
+typedef struct { struct { uint64_t serial; } t; int next, prev; } treg_ent;
 #include "../../gfx/vk_android/vka_treg.h"
 #include "../../gfx/nvn/dmsh_chain.h"
 #include "../../gfx/nvn/dmsh_chain_vk.h"
@@ -625,13 +625,29 @@ static void test_later_pool(void) {
     treg_ent *last = treg_add(res.tid);
     CHECK(first && last && first != last && g_ntreg == 2 * TREG_PAGE, "the registry allocates two pages");
     if (first && last) {
-        *first = 1;
-        *last = 2;
-        CHECK(*treg_lookup(7) == 1 && *treg_lookup(res.tid) == 2,
+        treg_relink(7, first, 1); first->t.serial = 1;
+        treg_relink(res.tid, last, 2); last->t.serial = 2;
+        CHECK(treg_lookup(7)->t.serial == 1 && treg_lookup(res.tid)->t.serial == 2,
               "both registrations remain addressable");
-        CHECK(*treg_lookup(TREG_GPU + 7) == 0, "an untouched pool has no registration");
+        CHECK(treg_lookup(TREG_GPU + 7)->t.serial == 0, "an untouched pool has no registration");
         CHECK(treg_id(TREG_PAGE + 7) == res.tid && treg_at(TREG_PAGE + 7) == last,
               "capture ordinals preserve host texture IDs");
+        CHECK(!treg_match(2, 0), "capture-only ID indexed");
+        for (unsigned i = 1; i < 3000; i++) {
+            int id = 1 + (i * 73) % 512;
+            uint64_t key = i % 5 ? (i % 7) + TREG_BUCKETS * (i % 3) : 0;
+            treg_ent *e = treg_add(id);
+            treg_relink(id, e, key);
+            e->t.serial = key;
+            if (!key) continue;
+            unsigned hits = 0, expected = 0;
+            for (int j = 1; j <= 512; j++) expected += treg_lookup(j)->t.serial == key;
+            for (int j = treg_match(key, 0); j && hits <= 512; j = treg_match(key, j)) {
+                CHECK(treg_lookup(j)->t.serial == key, "bucket collision");
+                hits++;
+            }
+            CHECK(hits == expected, "registration index differs from scan");
+        }
     }
 }
 

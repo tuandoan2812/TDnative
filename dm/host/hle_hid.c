@@ -61,7 +61,15 @@ static void shake_note(void) {
 // game share its rumble, which goes to the one last used (vib_pick). A stick's small moves do not count: a resting DualShock 4's sticks change all the time
 static _Atomic uint64_t g_pad_used[DM_PLAYERS];
 static int tilted(int32_t v) { return v > STICK_THRESH || v < -STICK_THRESH; }
+// Only the relative mouse shares its touch surface with a pad. Resume at a fresh contact.
+enum { JC_OFF, JC_ACTIVE, JC_PAUSED };
+static _Atomic int g_jc;
 static void pad_used(int p, uint64_t pressed, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
+    if (!p && atomic_load(&g_jc) == JC_ACTIVE &&
+        ((pressed & ~DM_BTN_SHAKE) || tilted(lx) || tilted(ly) || tilted(rx) || tilted(ry))) {
+        int active = JC_ACTIVE;
+        atomic_compare_exchange_strong(&g_jc, &active, JC_PAUSED);
+    }
     if (pressed || tilted(lx) || tilted(ly) || tilted(rx) || tilted(ry)) atomic_store(&g_pad_used[p], now_ns());
 }
 // A read of the game and a publication each see a whole state, sticks included. The state a button change replaces is kept until the player's next read (before_change), so
@@ -1294,7 +1302,7 @@ HLE_FORCE("_ZN2nn3hid38StoreSixAxisSensorCalibrationParameterERKNS0_19SixAxisSen
     return RES_OK;
 }
 // The touch screen as a mouse (DM_TOUCH_MOUSE=1, hle_nmouse.h): the front end sends its fingers to dm_mouse_set instead of dm_touch_set, and the Nmouse calls below report one
-// standard mouse (GetStandardMouseNmouseHandle, NmouseType bit 3) whose pointer and left button follow them. A standard mouse, not a Joy-Con one: a game counts a device of type
+// profile-selected mouse. The right Joy-Con uses relative motion. For a standard mouse (GetStandardMouseNmouseHandle), a game counts a device of type
 // bit 3 with no other condition, and keeps taking gamepad events beside it (Mewgenics main+0x9e7a40, main+0x9e73a0 drops some only beside a Joy-Con mouse, types 1|2), so a
 // controller still works. With the switch off (any other value, or unset) every answer is the one before. The range of InitializeNmouse is kept either way: the game passes its
 // window size once, at boot. The launcher's Touch input setting (Mouse, for a profile with touch_mouse) turns the same mouse on and off while the game runs (dm_mouse_mode);
@@ -1315,7 +1323,12 @@ static _Atomic int g_nm_leaving;
 static int g_nm_leave;                     // under g_nm_mu: reads still to answer while leaving
 #define NM_HANDLE 0x4d4f5553ull            // the emulated mouse's handle ("MOUS"): any value but the merged handle 0
 _Static_assert(sizeof(dm_touch) == sizeof(nm_finger), "finger layout");
-static int nm_live(uint64_t h) { return atomic_load_explicit(&g_nm_live, memory_order_acquire) && h == NM_HANDLE; }
+#define NM_JC_HANDLE 0x4d4f5552ull
+static int nm_live(uint64_t h) {
+    if (!atomic_load_explicit(&g_nm_live, memory_order_acquire)) return 0;
+    int jc = atomic_load(&g_jc);
+    return h == NM_HANDLE ? jc == JC_OFF : h == NM_JC_HANDLE && jc == JC_ACTIVE;
+}
 static int g_nm_log = -1, g_nm_lines;      // DM_TOUCH_LOG=1: finger gestures, button changes and the pointer the game writes back, up to 500 lines
 static void nm_logf(const char *what, const nm_mouse *m) {   // under g_nm_mu
     if (g_nm_log < 0) g_nm_log = getenv("DM_TOUCH_LOG") != NULL;
@@ -1326,18 +1339,22 @@ static void nm_logf(const char *what, const nm_mouse *m) {   // under g_nm_mu
 static void nm_apply(int restart) {   // under g_nm_mu: on while DM_TOUCH_MOUSE=1 or the launcher's Mouse, once the range is known; restart: InitializeNmouse again (a fresh mouse)
     int w = g_nm_range[0], h = g_nm_range[1], want = (g_nm_mode > 0 || g_nm_front) && w > 0 && h > 0;
     int was = atomic_load_explicit(&g_nm_live, memory_order_acquire) && !atomic_load_explicit(&g_nm_leaving, memory_order_acquire);   // leaving counts as gone
+    if (want && g_nm.relative != (g_nm_front == 2)) restart = 1;
     if (want && !restart && atomic_load_explicit(&g_nm_leaving, memory_order_acquire)) {   // Mouse again before the device went: it stays, buttons up, its sampling numbers go on
         g_nm_leave = 0; atomic_store_explicit(&g_nm_leaving, 0, memory_order_release);
         LOG("hid: Touch input: Mouse again before the emulated mouse went away: it stays");
     } else if (want && (restart || !was)) {
         g_nm_leave = 0; atomic_store_explicit(&g_nm_leaving, 0, memory_order_release);
         int keep = !restart && g_nm.wb_have; int32_t kx = g_nm.wbx, ky = g_nm.wby;   // on again while the game runs: its pointer is where it last wrote it back, not at the centre
-        nm_init(&g_nm, w, h); nm_cfg(&g_nm, g_nm_keep, g_nm_hold, g_nm_win);
+        nm_init(&g_nm, w, h);
+        g_nm.relative = g_nm_front == 2;
+        atomic_store(&g_jc, g_nm.relative ? JC_ACTIVE : JC_OFF);
+        nm_cfg(&g_nm, g_nm_keep, g_nm_hold, g_nm_win);
         if (keep) nm_writeback(&g_nm, kx, ky);
         atomic_store_explicit(&g_nm_live, 1, memory_order_release);
-        LOG("hid: %s: the touch screen drives an emulated mouse (one standard mouse) in the game's %dx%d pointer range: touch to point, tap to click, %s to drag",
+        LOG("hid: %s: the touch screen drives an emulated mouse (outside enabled controls) in the game's %dx%d pointer range: touch to point, tap to click, %s to drag",
             g_nm_mode > 0 ? "DM_TOUCH_MOUSE=1" : "Touch input: Mouse", w, h, g_nm_hold ? "touch and hold still" : "tap, then touch again and hold");
-    } else if (!want && was && nm_leave(&g_nm)) {   // a button is down: it is let go first, the device goes after NM_LEAVE_READS reads (GetNmouseStates)
+    } else if (!want && was && nm_leave(&g_nm) && atomic_load(&g_jc) != JC_PAUSED) {   // a button is down: it is let go first, the device goes after NM_LEAVE_READS reads (GetNmouseStates)
         g_nm_leave = NM_LEAVE_READS; atomic_store_explicit(&g_nm_leaving, 1, memory_order_release);
         LOG("hid: Touch input is no longer Mouse: a button was down; the emulated mouse reports it up for %d more reads, then goes away", NM_LEAVE_READS);
     } else if (!want && was) {
@@ -1356,8 +1373,8 @@ static void nm_range(int w, int h) {
 // The launcher's Touch input (front.h): at start, before the game's InitializeNmouse, and on each change while it runs
 void dm_mouse_mode(int mouse) {
     pthread_mutex_lock(&g_nm_mu);
-    if (g_nm_front != !!mouse) LOG("hid: the launcher's Touch input: %s%s", mouse ? "Mouse" : "not Mouse", g_nm_mode > 0 ? " (DM_TOUCH_MOUSE=1 keeps the mouse on)" : "");
-    g_nm_front = !!mouse;
+    if (g_nm_front != mouse) LOG("hid: the launcher's Touch input: %s%s", mouse ? "Mouse" : "not Mouse", g_nm_mode > 0 ? " (DM_TOUCH_MOUSE=1 keeps the mouse on)" : "");
+    g_nm_front = mouse;
     nm_apply(0);
     pthread_mutex_unlock(&g_nm_mu);
 }
@@ -1375,6 +1392,12 @@ void dm_mouse_set(const dm_touch *t, int n) {
     if (!dm_mouse_active()) return;
     pthread_mutex_lock(&g_nm_mu);
     if (atomic_load_explicit(&g_nm_leaving, memory_order_acquire)) { pthread_mutex_unlock(&g_nm_mu); return; }   // left Mouse since the check above
+    if (atomic_load(&g_jc) == JC_PAUSED) {
+        int fresh = n > 0 && !g_nm.down && !g_nm.rest;
+        nm_leave(&g_nm);
+        if (!fresh) { g_nm.rest = n > 0; pthread_mutex_unlock(&g_nm_mu); return; }
+        atomic_store(&g_jc, JC_ACTIVE);
+    }
     int was = g_nm.down, r = nm_feed(&g_nm, (const nm_finger *)t, n, now_ns());
     if (r || was != g_nm.down) nm_logf(r ? "gesture" : "touch", &g_nm);
     pthread_mutex_unlock(&g_nm_mu);
@@ -1393,11 +1416,11 @@ void dm_mouse_cancel(void) {
 HLE_FORCE("_ZN2nn3hid14FinalizeNmouseEv", "merged mouse: nothing to release", void, h_hid_NmouseFini, void) {}
 HLE_FORCE("_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEE", "merged mouse sources: no device", void, h_hid_NmouseSources, uint32_t types) { (void)types; }
 HLE_FORCE("_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE", "merged mouse handle: 0, with no states", int, h_hid_NmouseMerged, uint64_t *out) { *out = 0; return 1; }
-HLE_FORCE("_ZN2nn3hid16GetNmouseTypeSetEPNS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEENS0_12NmouseHandleE", "mouse types: none (DM_TOUCH_MOUSE=1: the touch mouse is a standard mouse)", int, h_hid_NmouseTypes, uint32_t *out, uint64_t h) { *out = nm_live(h) ? 1u << 3 : 0; return 1; }
+HLE_FORCE("_ZN2nn3hid16GetNmouseTypeSetEPNS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEENS0_12NmouseHandleE", "mouse types: standard or right Joy-Con", int, h_hid_NmouseTypes, uint32_t *out, uint64_t h) { *out = nm_live(h) ? (h == NM_JC_HANDLE ? 4u : 8u) : 0; return 1; }
 // The touch mouse: all 16 states every read (a game takes the buttons only then, Mewgenics main+0x9e7a84), newest first
 HLE_FORCE("_ZN2nn3hid15GetNmouseStatesEPiPNS0_11NmouseStateEiNS0_12NmouseHandleE", "mouse states: none (DM_TOUCH_MOUSE=1: the touch mouse's)", int, h_hid_NmouseStates, int *count, void *out, int n, uint64_t h) {
-    if (!nm_live(h)) { *count = 0; return 1; }
     pthread_mutex_lock(&g_nm_mu);
+    if (!nm_live(h)) { pthread_mutex_unlock(&g_nm_mu); *count = 0; return 1; }
     if (atomic_load_explicit(&g_nm_leaving, memory_order_acquire) && g_nm_leave <= 0) {   // the release went out in the reads before (and their write-backs came back): now the device goes away
         atomic_store_explicit(&g_nm_live, 0, memory_order_release); atomic_store_explicit(&g_nm_leaving, 0, memory_order_release);
         LOG("hid: the emulated mouse went away after reporting its buttons up (read %lld)", (long long)g_nm.seq);
@@ -1430,7 +1453,12 @@ HLE_FORCE("_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE", "Joy-C
 // The Switch 2's pointer on top of those sensors (Nmouse; Fire Emblem Fortune's Weave initializes it at boot with the 1920x1080 screen it maps the pointer to, main+0x650a24). InitializeNmouse opens the
 // hid service as InitializeJcms does (its Result aborts: sdk+0x6d5340). No controller of the host has the sensor, so there are no handles, and the calls on a handle have nothing to do
 HLE_FORCE("_ZN2nn3hid16InitializeNmouseEPvmii", "Joy-Con mouse pointer: no hid service; no sensor on the host (the range is kept for the touch mouse)", void, h_hid_NmouseInit, void *work, uint64_t size, int w, int h) { (void)work; (void)size; nm_range(w, h); }
-HLE_FORCE("_ZN2nn3hid16GetNmouseHandlesEPNS0_12NmouseHandleEij", "Joy-Con mouse pointer handles: none (no sensor on the host)", int, h_hid_NmouseHandles, void *out, int n, uint32_t id) { (void)out; (void)n; (void)id; return 0; }
+HLE_FORCE("_ZN2nn3hid16GetNmouseHandlesEPNS0_12NmouseHandleEij", "right Joy-Con mouse for player one in relative mode", int, h_hid_NmouseHandles, void *out, int n, uint32_t id) {
+    if (!out || n < 1 || id || !nm_live(NM_JC_HANDLE)) return 0;
+    uint64_t handle = NM_JC_HANDLE;
+    memcpy(out, &handle, sizeof handle);
+    return 1;
+}
 HLE_FORCE("_ZN2nn3hid32SetNmouseButtonConfigJoyLeftJcmsERKNS0_29NmouseButtonConfigJoyLeftJcmsE", "Joy-Con mouse pointer: no sensor on the host", void, h_hid_NmouseCfgL, const void *c) { (void)c; }
 HLE_FORCE("_ZN2nn3hid33SetNmouseButtonConfigJoyRightJcmsERKNS0_30NmouseButtonConfigJoyRightJcmsE", "Joy-Con mouse pointer: no sensor on the host", void, h_hid_NmouseCfgR, const void *c) { (void)c; }
 // Nintendo's own applications tell the hid service which scene they show (Nintendo Switch 2 Welcome Tour's scene modules, at each module's start); the host has no hid service and
@@ -1452,15 +1480,23 @@ HLE_FORCE("_ZN2nn3hid28GetStandardMouseNmouseHandleEPNS0_12NmouseHandleE", "USB 
     if (!nm_live(NM_HANDLE)) return false;
     *out = NM_HANDLE; return true;
 }
-HLE_FORCE("_ZN2nn3hid19EnableNmousePointerENS0_12NmouseHandleEb", "mouse pointer on / off: the merged handle takes it (no device)", bool, h_hid_NmouseEnable, uint64_t hd, int on) { (void)on; return hd == 0; }
+HLE_FORCE("_ZN2nn3hid19EnableNmousePointerENS0_12NmouseHandleEb", "mouse pointer on / off: the merged handle takes it (no device)", bool, h_hid_NmouseEnable, uint64_t hd, int on) { (void)on; return hd == 0 || nm_live(hd); }
 HLE_FORCE("_ZN2nn3hid24SetNmousePointerPositionENS0_12NmouseHandleEii", "mouse pointer position: the merged handle takes it (no device); the touch mouse keeps it", bool, h_hid_NmousePos, uint64_t hd, int x, int y) {
     if (!nm_live(hd)) return hd == 0;
     pthread_mutex_lock(&g_nm_mu); nm_writeback(&g_nm, x, y); pthread_mutex_unlock(&g_nm_mu);   // the game writes its pointer back every frame: where the next read's step starts
     return true;
 }
 // The state of one pointer (Nintendo Switch 2 Welcome Tour reads it, main+0x253b2c; the SDK's own opens the hid service): with no device, none, also for the merged handle
-HLE_FORCE("_ZN2nn3hid14GetNmouseStateEPNS0_11NmouseStateENS0_12NmouseHandleE", "mouse state: none (no device)", bool, h_hid_NmouseState, void *out, uint64_t hd) { (void)out; (void)hd; return false; }
-HLE_FORCE("_ZN2nn3hid13GetNpadIdTypeEPjNS0_12NmouseHandleE", "mouse's controller: none (no device)", bool, h_hid_NmouseNpad, uint32_t *out, uint64_t hd) { (void)out; (void)hd; return false; }
+HLE_FORCE("_ZN2nn3hid14GetNmouseStateEPNS0_11NmouseStateENS0_12NmouseHandleE", "one sample from the touch mouse", bool, h_hid_NmouseState, void *out, uint64_t hd) {
+    int count = 0;
+    if (out) h_hid_NmouseStates(&count, out, 1, hd);
+    return count == 1;
+}
+HLE_FORCE("_ZN2nn3hid13GetNpadIdTypeEPjNS0_12NmouseHandleE", "right mouse belongs to player one", bool, h_hid_NmouseNpad, uint32_t *out, uint64_t hd) {
+    if (!out || hd != NM_JC_HANDLE || !nm_live(hd)) return false;
+    *out = 0;
+    return true;
+}
 // The system setting for the mouse pointer's speed (System Settings, Mouse): the default, 1. The SDK's own connects to the hid service, which the host does not serve: Nintendo
 // Switch 2 Welcome Tour aborted on it (Result 0xe15, sdk+0x65cfdc in v262144) right after its graphics came up
 HLE_FORCE("_ZN2nn3hid25GetMousePointerSpeedScaleEv", "mouse pointer speed setting: the default, 1.0", float, h_hid_MouseSpeed, void) { return 1.0f; }

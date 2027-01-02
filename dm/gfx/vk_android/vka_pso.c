@@ -15,6 +15,7 @@
 #include "vka_pwrank.h"
 #include "vka_psogate.h"
 #include "vka_pwbusy.h"
+#include "vka_gpl_modkey.h"
 #include "vk_prewarm_seed.h"   // captured Vulkan pipelines and imported compute keys (dm/games/game.py seed)
 #include "../nvn/nvn_mtl.h"
 #include <stdlib.h>
@@ -899,6 +900,8 @@ void mtl_pso_line(char *out, size_t n) {
     if (V.gpl && k > 0 && (size_t)k + 3 < n) { memcpy(out + k, "; ", 3); vka_gpl_line(out + k + 2, n - (size_t)k - 2); }
     size_t o = strlen(out); char a[1024]; vka_pso_async_line(a, sizeof a);   // (the asynchronous summary is 500-700 characters: 200 cut it off)
     if (a[0] && o + 2 < n) snprintf(out + o, n - o, "; %s", a);
+    o = strlen(out); vka_shader_mod_line(a, sizeof a);
+    if (o + 2 < n) snprintf(out + o, n - o, "; %s", a);
 }
 
 // The long-frame log's counters (hle_nvn.c): pipelines made on the frame path and the time it took, cumulative (it takes each frame's difference). Background and prewarm
@@ -945,6 +948,7 @@ typedef struct {
     VkDescriptorSetLayout set0;   // the layout's set 0 (the library probe's independent-sets layout)
     vka_shader *sh[VKA_NSTAGE];
     const vka_gkey *recipe;
+    vka_mods mods; uint64_t mid[5];   // the stage modules' holds, given back by pstate_free once the pipeline is made; ss[i]'s identity in a library key (vka_gpl_modkey)
 } pstate;
 
 // A VkFormat's class for colour outputs: 1 UINT, 2 SINT, 0 the rest (float, normalized, scaled)
@@ -961,10 +965,16 @@ static void fout_masks(const vka_shader *fs, const vka_gkey *k, uint32_t *um, ui
         if (c && (fs->e->fout_mask >> i & 1) && (fs->e->fout_types >> (2 * i) & 3) == DMSH_VK_TYPE_FLOAT) { if (c == 1) *um |= 1u << i; else *sm |= 1u << i; }
     }
 }
-// 0 = a stage's module is missing (logged by vka_shader_module)
+// 0 = a stage's module is missing (logged by vka_shader_module). The modules stay held in P->mods (also after a 0) until pstate_free
+static int pstate_fill_(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k);
 static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     memset(P, 0, sizeof *P);
     P->recipe = k;
+    vka_mods_push(&P->mods); int ok = pstate_fill_(P, sh, lay, k); vka_mods_pop(&P->mods);
+    return ok;
+}
+static void pstate_free(pstate *P) { if (P) vka_mods_release(&P->mods); free(P); }   // (P calloc'd, or filled)
+static int pstate_fill_(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     memcpy(P->sh, sh, sizeof P->sh);
     if (k->topo == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
         if (!V.tess || !k->patch_cp || k->patch_cp > V.props.limits.maxTessellationPatchSize || !sh[3] || !sh[4]) return 0;
@@ -1022,9 +1032,10 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
             else if (tk.tex_u | tk.tex_s) VRED_ONCE("%016llx: a stage module with its textures retyped was not made: its integer texture views are read as floats", (unsigned long long)s->key);
         }
         // A pixel module that reports its pool reads was given early depth tests where they give the late ones' result; alpha to coverage, or its alpha test on, takes the
-        // twin without them (vka_shader.c "Texture pool reads")
-        if (fs) mod = vka_shader_pfb_pick(mod, k->a2c, k->alpha_func);
+        // twin without them (vka_shader.c "Texture pool reads"). The hold is the module's (its twin lives as long as it does); the library key tells the twins apart
+        VkShaderModule pick = fs ? vka_shader_pfb_pick(mod, k->a2c, k->alpha_func) : mod;
         uint32_t n = P->ns++;
+        P->mid[n] = vka_gpl_modkey(mod == s->depth_color ? s->depth_color_id : vka_mods_id(&P->mods, mod), pick != mod); mod = pick;
         P->ss[n] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = (VkShaderStageFlagBits)stage_bit(s->e->stage), .module = mod, .pName = "main",
                                                     .pSpecializationInfo = frz ? NULL : gl ? &P->spec : fs && P->afunc && (s->e->flags & DMSH_VK_F_ALPHA_TEST) ? &P->aspec : NULL};
         uint32_t pin = (s->e->flags & DMSH_VK_F_SUBGROUP) ? vka_shader_sg_pin(s->e->stage) : 0;   // subgroup shaders of a stage whose size the device varies: pinned to the library's (vka_shader_sg_pin)
@@ -1359,8 +1370,9 @@ enum { L_VI, L_PRE, L_FS, L_FO, L_PREFS, NLIB };
 typedef struct { uint8_t topo; uint32_t vin_static; uint8_t va[sizeof(((vka_gkey *)0)->va)], vb[sizeof(((vka_gkey *)0)->vb)]; } vikey;
 // rp: with classic render passes (DM_VK_CLASSIC_RP) the shader parts are made against the pipeline's render pass (vka_rp_compat), which must be the same for every part
 // of one link; the fragment output's key holds the formats and samples that pick it
-typedef struct { VkShaderModule mod[4]; VkShaderStageFlagBits stage[4]; uint32_t pin[4]; uint8_t gl[4]; VkPipelineLayout layout; VkRenderPass rp; uint8_t depth_clamp, poly_mode, tess, vin_static; } prekey;
-typedef struct { VkShaderModule mod; uint32_t pin, afunc; VkPipelineLayout layout; VkRenderPass rp; uint8_t samples, a2c, vin_static; } fskey;
+// The stages are keyed by their modules' stable ids (vka_gpl_modkey.h), not their handles, which a module released and made again changes (vka_shader.c "Module holds")
+typedef struct { uint64_t mod[4]; VkShaderStageFlagBits stage[4]; uint32_t pin[4]; uint8_t gl[4]; VkPipelineLayout layout; VkRenderPass rp; uint8_t depth_clamp, poly_mode, tess, vin_static; } prekey;
+typedef struct { uint64_t mod; uint32_t pin, afunc; VkPipelineLayout layout; VkRenderPass rp; uint8_t samples, a2c, vin_static; } fskey;
 typedef struct { uint32_t cfmt[8], dfmt, sfmt; uint8_t ncolor, samples, a2c, logic_en, logic_op, vin_static, att[8][8]; } fokey;
 typedef struct { prekey pre; fskey fs; } prefskey;
 static kmap g_lib[NLIB] = {{.klen = sizeof(vikey)}, {.klen = sizeof(prekey)}, {.klen = sizeof(fskey)}, {.klen = sizeof(fokey)}, {.klen = sizeof(prefskey)}};
@@ -1509,6 +1521,7 @@ static VkPipeline gpl_link_parts(pstate *P, const vka_gkey *k) {
     const vka_shader *pre0 = P->mesh ? P->sh[7] : P->sh[0];
     uint64_t vs_key = pre0 ? pre0->key : 0;
     uint64_t fs_key = P->sh[1] ? P->sh[1]->key : 0;
+    for (uint32_t i = 0; i < P->ns; i++) if (!P->mid[i]) return VK_NULL_HANDLE;   // (a module with no id known: made whole)
     VkDynamicState dl[NLIB][24]; VkPipelineDynamicStateCreateInfo dy[NLIB];
     for (int i = 0; i < NLIB; i++) dyn_of(P, i, dl[i], &dy[i]);
     VkPipeline part[4]; uint32_t nparts = 0;
@@ -1516,16 +1529,16 @@ static VkPipeline gpl_link_parts(pstate *P, const vka_gkey *k) {
         if (k->vin_static) { memcpy(key.va, k->va, sizeof key.va); memcpy(key.vb, k->vb, sizeof key.vb); }
         VkGraphicsPipelineCreateInfo ci = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pVertexInputState = &P->vi, .pInputAssemblyState = &P->ia, .pDynamicState = &dy[L_VI]};
         if (!(part[nparts++] = lib_make(L_VI, &key, sizeof key, &ci, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, NULL, 0, 0))) return VK_NULL_HANDLE; }
-    VkPipelineShaderStageCreateInfo pre[4], *fs = NULL; uint32_t npre = 0;
-    for (uint32_t i = 0; i < P->ns; i++) { if (P->ss[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) fs = &P->ss[i]; else if (npre < 4) pre[npre++] = P->ss[i]; }
+    VkPipelineShaderStageCreateInfo pre[4], *fs = NULL; uint32_t npre = 0; uint64_t pre_id[4] = {0}, fs_id = 0;
+    for (uint32_t i = 0; i < P->ns; i++) { if (P->ss[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT) fs = &P->ss[i], fs_id = P->mid[i]; else if (npre < 4) pre_id[npre] = P->mid[i], pre[npre++] = P->ss[i]; }
     VkPipelineRenderingCreateInfo ri0 = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};   // the shader parts take only the view mask (0); the formats are the output's
     prekey pk; memset(&pk, 0, sizeof pk);
-    for (uint32_t i = 0; i < npre; i++) { pk.mod[i] = pre[i].module; pk.stage[i] = pre[i].stage; pk.gl[i] = pre[i].pSpecializationInfo != NULL;
+    for (uint32_t i = 0; i < npre; i++) { pk.mod[i] = pre_id[i]; pk.stage[i] = pre[i].stage; pk.gl[i] = pre[i].pSpecializationInfo != NULL;
                                           pk.pin[i] = pre[i].pNext ? ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)pre[i].pNext)->requiredSubgroupSize : 0; }
     VkRenderPass rp = P->ci.renderPass;   // (VK_NULL_HANDLE with dynamic rendering; pstate_fill sets it for classic render passes)
     pk.layout = P->ci.layout; pk.rp = rp; pk.depth_clamp = (uint8_t)P->rs.depthClampEnable; pk.poly_mode = (uint8_t)P->rs.polygonMode; pk.tess = k->patch_cp; pk.vin_static = (uint8_t)k->vin_static;
     fskey fk; memset(&fk, 0, sizeof fk);
-    if (fs) { fk.mod = fs->module; fk.afunc = fs->pSpecializationInfo ? P->afunc : 0; fk.pin = fs->pNext ? ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)fs->pNext)->requiredSubgroupSize : 0; }
+    if (fs) { fk.mod = fs_id; fk.afunc = fs->pSpecializationInfo ? P->afunc : 0; fk.pin = fs->pNext ? ((const VkPipelineShaderStageRequiredSubgroupSizeCreateInfo *)fs->pNext)->requiredSubgroupSize : 0; }
     fk.layout = P->ci.layout; fk.rp = rp; fk.samples = (uint8_t)P->ms.rasterizationSamples; fk.a2c = (uint8_t)P->ms.alphaToCoverageEnable; fk.vin_static = (uint8_t)k->vin_static;
     if (g_pre_adapt & A_COMBINED) {
         prefskey key; memset(&key, 0, sizeof key); key.pre = pk; key.fs = fk;
@@ -1834,7 +1847,7 @@ static void *opt_main(void *a) {
         if (!left) yield_pressure(atomic_load(&g_pressure_until));
         int tok = left ? -1 : gate_enter(0, gate_heavy(pre, j->sh[1]));   // speculative: its linked pipeline draws meanwhile
         if (!left) gate_hold(tok, key, 1);
-        pstate *P = left ? NULL : malloc(sizeof *P);
+        pstate *P = left ? NULL : calloc(1, sizeof *P);
         if (P) spec_begin(key);
         VkPipeline p = P && pstate_fill(P, j->sh, &j->lay, &j->k) ? full_pipeline(P, j->sh, " in the background") : VK_NULL_HANDLE;
         if (P) spec_end(key);
@@ -1850,7 +1863,7 @@ static void *opt_main(void *a) {
         pthread_mutex_unlock(&g_mu);
         // A recorder that had read the old handle already reserved its submission fence.
         if (old) vka_after(vka_fence_last(), destroy_linked_pipeline, (void *)(uintptr_t)old);
-        free(P); free(j);
+        pstate_free(P); free(j);
     }
     return NULL;
 }
@@ -2326,6 +2339,11 @@ static VkComputePipelineCreateInfo cs_create_info(vka_shader *cs, const vka_layo
     return (VkComputePipelineCreateInfo){VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .flags = spill ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0, .layout = lay->layout,
         .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .pNext = pin ? rsg : NULL, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = csm, .pName = "main"}};
 }
+// The compute module cs_build or the cache-only try passes to the driver, held in M (given back once vkCreateComputePipelines returned)
+static VkShaderModule cs_mod(vka_mods *M, vka_shader *cs, uint64_t umask, uint64_t smask) {
+    vka_mods_push(M); VkShaderModule m = umask | smask ? vka_shader_img_module(cs, umask, smask) : vka_shader_cs_module(cs); vka_mods_pop(M);
+    return m;
+}
 
 static int disk_record(int bake, VkPipelineCache cache, const pwrec *r, const uint8_t *kb, vka_shader **sh, const vka_layout *lay) {
     VkPipeline p = VK_NULL_HANDLE;
@@ -2337,20 +2355,21 @@ static int disk_record(int bake, VkPipelineCache cache, const pwrec *r, const ui
             (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(shader->key))) return 0;
         uint64_t m[2] = {0, 0};
         if (r->klen == VKA_PW_CS_MASKS) memcpy(m, kb, sizeof m);
-        VkShaderModule module = (m[0] | m[1]) ? vka_shader_img_module(shader, m[0], m[1]) : vka_shader_cs_module(shader);
-        if (!module) return 0;
+        vka_mods M = {0}; VkShaderModule module = cs_mod(&M, shader, m[0], m[1]);
+        if (!module) { vka_mods_release(&M); return 0; }
         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rsg;
         VkComputePipelineCreateInfo ci = cs_create_info(shader, lay, module, &rsg);
         if (!bake) ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
         result = recipe_create(cache, vka_pw_hash(r, kb), NULL, &ci, &p, bake ? r : NULL);
+        vka_mods_release(&M);
     } else {
         vka_gkey k = {0};
         memcpy(&k, kb, r->klen);
-        pstate *state = malloc(sizeof *state);
-        if (!state || !pstate_fill(state, sh, lay, &k)) { free(state); return 0; }
+        pstate *state = calloc(1, sizeof *state);
+        if (!state || !pstate_fill(state, sh, lay, &k)) { pstate_free(state); return 0; }
         if (!bake) state->ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
         result = recipe_create(cache, vka_pw_hash(r, kb), &state->ci, NULL, &p, bake ? r : NULL);
-        free(state);
+        pstate_free(state);
     }
     if (result == VK_SUCCESS && p) {
         if (!bake) g_sample[cs].ready++;
@@ -2617,13 +2636,13 @@ static void pw_shader_parts(void) {
         gate_hold(tok, pair.vs, 1);
         if (atomic_load(&g_prep) && parts_time() && pw_memory_slots(1)) {
             spec_begin(pair.vs);
-            pstate *state = malloc(sizeof *state);
+            pstate *state = calloc(1, sizeof *state);
             if (state && pstate_fill(state, sh, &lay, &k)) {
                 t_parts = 1;
                 gpl_link(state, &k);
                 t_parts = 0;
             }
-            free(state);
+            pstate_free(state);
             spec_end(pair.vs);
             prep_completed(&g_pair_tried);
         }
@@ -3091,7 +3110,7 @@ static uint64_t as_cost(vka_shader *const sh[VKA_NSTAGE]) {
     return c;
 }
 static void gfx_build(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k, int prewarm, int async, uint64_t t_make);
-static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask, int prewarm, int async);
+static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async);
 static void *as_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-psoasync"); vka_fp_host("vk-psoasync");
     setpriority(PRIO_PROCESS, 0, 10);   // under the game's threads, as the prewarm threads: no frame waits for these builds (their draws are skipped instead)
@@ -3117,7 +3136,7 @@ static void *as_main(void *a) {
         int tok = gate_enter(1, gate_heavy(pre, j->cs ? NULL : j->sh[1]));   // the frame's: its draws (dispatches) are skipped until it is made, so it goes before the speculative ones
         gate_hold(tok, key, 1);
         uint64_t t0 = now_ns();
-        if (j->cs) cs_build(j->g, j->sh[5], &j->lay, j->umask | j->smask ? vka_shader_img_module(j->sh[5], j->umask, j->smask) : vka_shader_cs_module(j->sh[5]), j->umask, j->smask, 0, 1);
+        if (j->cs) cs_build(j->g, j->sh[5], &j->lay, j->umask, j->smask, 0, 1);
         else gfx_build(j->g, j->len, j->sh, &j->lay, &j->k, 0, 1, j->t0);
         gate_leave(tok);
         uint64_t t1 = now_ns(), lat = t1 - j->t0, cur = atomic_load(&g_as_lat_max_ns);
@@ -3311,7 +3330,7 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
     if (async) {
         pc_open();
         VkPipeline p = VK_NULL_HANDLE;
-        pstate *P = malloc(sizeof *P);
+        pstate *P = calloc(1, sizeof *P);
         if (P && gpl_on() && pstate_fill(P, sh, lay, k)) {   // (the cache-only try needs pipelineCreationCacheControl, which GPL is on with)
             P->ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
             uint64_t t0 = now_ns();
@@ -3324,7 +3343,7 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
             g_create_ns += dns;
             pthread_mutex_unlock(&g_mu);
         }
-        free(P);
+        pstate_free(P);
         if (p) {
             pw_note(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k))); pw_explain(VKA_PW_GFX, sh, k, (uint32_t)(len - offsetof(gkey_full, k)), (now_ns() - t_make) / 1e6, 0, " on the frame path");
             pthread_mutex_lock(&g_mu); __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv); pthread_mutex_unlock(&g_mu);
@@ -3370,7 +3389,7 @@ static void gfx_build(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], con
     VkPipeline p = VK_NULL_HANDLE; int linked = 0;
     uint64_t before = V.qcom_old ? kgsl_allocated() : 0;
     uint64_t started = now_ns();
-    pstate *P = malloc(sizeof *P);
+    pstate *P = calloc(1, sizeof *P);
     if (P && pstate_fill(P, sh, lay, k)) {   // (else logged by vka_shader_module)
         if (async && gpl_on() && !P->mesh) {
             uint64_t t1 = now_ns();
@@ -3423,7 +3442,7 @@ static void gfx_build(gval *g, size_t len, vka_shader *const sh[VKA_NSTAGE], con
                  (unsigned long long)(sh[0] ? sh[0]->key : 0), (unsigned long long)(sh[1] ? sh[1]->key : 0),
                  (unsigned long long)fnv(k, len - offsetof(gkey_full, k), 1469598103934665603ull));
     }
-    free(P);
+    pstate_free(P);
     if (!prewarm) pw_explain(kind, s5, k, (uint32_t)(len - offsetof(gkey_full, k)), (now_ns() - t_make) / 1e6, linked, async ? " in the background" : " on the frame path");
     pthread_mutex_lock(&g_mu);
     g->optimizing = (uint8_t)linked;
@@ -3572,9 +3591,9 @@ static kmap g_cs = {.klen = sizeof(ckey)};
 // frame path, and the base pipeline that prewarm or this queue had made was never dispatched: Pokémon Pokopia's particle and light compute shaders (6bef3d23a8ddeafd,
 // af8f64d9f5542ef2 and others, 1-2.5 s each on Turnip) froze the game for about 5 s twice in its first minutes, every run (their records now carry the masks: pw_note_cs)
 static int cs_async_on(void) { return VKA_ENV("DM_VK_CS_ASYNC", 0) && as_threads() > 0; }
-static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask) {
+static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask) {
     as_job *j = calloc(1, sizeof *j);
-    if (!j) { cs_build(g, cs, lay, csm, umask, smask, 0, 0); return; }
+    if (!j) { cs_build(g, cs, lay, umask, smask, 0, 0); return; }
     j->g = g; j->sh[5] = cs; j->lay = *lay; j->t0 = now_ns(); j->cost = as_cost(j->sh); j->cs = 1; j->umask = umask; j->smask = smask;
     int d = atomic_fetch_add(&g_as_depth, 1) + 1, m = atomic_load(&g_as_depth_max);
     while (d > m && !atomic_compare_exchange_weak(&g_as_depth_max, &m, d)) {}
@@ -3590,12 +3609,12 @@ static void cs_queue(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderMod
 // (a queued job could wait behind a graphics compile of seconds on Turnip's one slot): the same one-beside-the-background compiles that compute misses on the frame path
 // were before 2026-11-15. One at a time: while one runs past its wait, a further miss goes to the queue and its dispatches are skipped
 // late: set under g_mu by a waiter that gave up while g was still busy (the thread then frees the slot); refs: the waiter's and the thread's
-typedef struct { gval *g; vka_shader *cs; vka_layout lay; VkShaderModule csm; uint64_t umask, smask; int late; _Atomic int refs; } csw_job;
+typedef struct { gval *g; vka_shader *cs; vka_layout lay; uint64_t umask, smask; int late; _Atomic int refs; } csw_job;   // (the module is made and held by the thread that builds)
 static void csw_put(csw_job *j) { if (atomic_fetch_sub(&j->refs, 1) == 1) free(j); }
 static void *csw_main(void *a) {
     csw_job *j = a;
     pthread_setname_np(pthread_self(), "vk-cswait"); vka_fp_host("vk-cswait");
-    cs_build(j->g, j->cs, &j->lay, j->csm, j->umask, j->smask, 0, 1);   // (async: its time is not the frame's; the wait counts it, csw_wait)
+    cs_build(j->g, j->cs, &j->lay, j->umask, j->smask, 0, 1);   // (async: its time is not the frame's; the wait counts it, csw_wait)
     // The slot is freed by whoever learns last that the compile is over: a waiter that saw g made frees it at once, so its next miss can start a compile (until
     // 2026-11-19's phone run this thread freed it after publishing g, and a miss right after an in-time compile found the slot taken and was skipped); a waiter that gave
     // up (late, set under g_mu before this publish could take it) leaves it to this thread
@@ -3606,12 +3625,12 @@ static void *csw_main(void *a) {
 }
 // The compile of g (busy, just put in the map) on its own thread, and the wait of up to ms for it: 1 made (or refused) in time, 0 still being made (the dispatch is
 // skipped), -1 not started (another waited compile still runs, or no thread): the caller queues it
-static int csw_wait(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask, int ms) {
+static int csw_wait(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int ms) {
     int z = 0;
     if (!atomic_compare_exchange_strong(&g_csw_busy, &z, 1)) return -1;
     csw_job *j = malloc(sizeof *j);
     if (!j) { atomic_store(&g_csw_busy, 0); return -1; }
-    *j = (csw_job){g, cs, *lay, csm, umask, smask, 0, 2};
+    *j = (csw_job){g, cs, *lay, umask, smask, 0, 2};
     uint64_t t0 = now_ns();
     pthread_t th;
     if (vka_compiler_thread(&th, csw_main, j)) { free(j); atomic_store(&g_csw_busy, 0); return -1; }
@@ -3639,8 +3658,6 @@ static int csw_wait(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModu
 static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, int *made, uint64_t umask, uint64_t smask, int frame) {
     *made = 0; vka_pso_wait = 0;
     if (VKA_ENV("DM_VK_SKIP_NDVE", 1) && vka_is_ndve_key(cs->key)) return VK_NULL_HANDLE;
-    VkShaderModule csm = umask | smask ? vka_shader_img_module(cs, umask, smask) : vka_shader_cs_module(cs);
-    if (!csm) return VK_NULL_HANDLE;   // (a retyped module that cannot be made: the caller takes the base pipeline)
     ckey k; memset(&k, 0, sizeof k); k.cs = cs; k.layout = lay->layout; k.umask = umask; k.smask = smask;
     uint64_t h = fnv(&k, sizeof k, 1469598103934665603ull);
     int async = frame && !prewarm && cs_async_on();
@@ -3674,11 +3691,21 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
         pc_open();
         uint32_t smax = V.props.limits.maxComputeSharedMemorySize;
         if (V.cache_ctl && !(smax && cs->e->shared > smax)) {   // the cache-only try (one over the shared memory limit: cs_build says why it is not made)
+            vka_mods M = {0}; VkShaderModule csm = cs_mod(&M, cs, umask, smask);
+            if (!csm) {
+                vka_mods_release(&M);
+                pthread_mutex_lock(&g_mu);
+                if (!(umask | smask)) g_nfail++;
+                __atomic_store_n(&g->p, VK_NULL_HANDLE, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv);
+                pthread_mutex_unlock(&g_mu);
+                return VK_NULL_HANDLE;   // (retype refused: caller takes the base pipeline; vka_pso_wait stays 0)
+            }
             VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rsg;
             VkComputePipelineCreateInfo ci = cs_create_info(cs, lay, csm, &rsg);
             ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
             VkPipeline p = VK_NULL_HANDLE; uint64_t t0 = now_ns();
             VkResult r = recipe_create(g_pc, cs_recipe_key(cs->key, umask, smask), NULL, &ci, &p, NULL);
+            vka_mods_release(&M);
             uint64_t dns = now_ns() - t0;
             if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
             pthread_mutex_lock(&g_mu);
@@ -3689,30 +3716,33 @@ static VkPipeline cs_obtain(vka_shader *cs, const vka_layout *lay, int prewarm, 
             if (p) { pw_note_cs(cs, umask, smask); return p; }
         }
         int wms = VKA_ENV("DM_VK_CS_WAIT_MS", 150);
-        int w = wms > 0 ? csw_wait(g, cs, lay, csm, umask, smask, wms) : -1;
+        int w = wms > 0 ? csw_wait(g, cs, lay, umask, smask, wms) : -1;
         if (w > 0) return __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);   // (made in time; NULL: refused, cs_build logged it)
         if (w == 0) { atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); vka_pso_wait = 1; return VK_NULL_HANDLE; }   // still being made on its thread
-        cs_queue(g, cs, lay, csm, umask, smask);
+        cs_queue(g, cs, lay, umask, smask);
         atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); vka_pso_wait = 1;
         return VK_NULL_HANDLE;
     }
-    cs_build(g, cs, lay, csm, umask, smask, prewarm, 0);
+    cs_build(g, cs, lay, umask, smask, prewarm, 0);
     return __atomic_load_n(&g->p, __ATOMIC_ACQUIRE);
 }
 // A new compute entry g (busy) made and published. async: a frame-path miss made on an asynchronous thread (cs_queue), its time not the frame's
-static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderModule csm, uint64_t umask, uint64_t smask, int prewarm, int async) {
+static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int prewarm, int async) {
     pc_open();
     uint64_t t0 = now_ns();
+    uint32_t smax = V.props.limits.maxComputeSharedMemorySize;
+    int over = smax && cs->e->shared > smax && !VKA_ENV("DM_VK_CS_SHARED_OVER", 0);
+    vka_mods M = {0}; VkShaderModule csm = over ? VK_NULL_HANDLE : cs_mod(&M, cs, umask, smask);
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rsg;
     VkComputePipelineCreateInfo ci = cs_create_info(cs, lay, csm, &rsg);
-    VkPipeline p = VK_NULL_HANDLE; VkResult r; int over = 0;
+    VkPipeline p = VK_NULL_HANDLE; VkResult r;
     // Shared memory past the device's limit is invalid usage (the driver may refuse, crash or run it with less). The translator keeps a program's shared memory past
     // DMSH_VK_SHARED_MAX in a storage buffer (DMSH_VK_KIND_SHARED_SPILL), and e->shared is then what stays in workgroup memory; a program still over this device's
     // limit (a library built before the spill, or a device under DMSH_VK_SHARED_MAX) is not made and its dispatches are skipped. docs/reference/shaders.md "Compute
     // programs over the device's shared memory". DM_VK_CS_SHARED_OVER=1 makes them anyway (an A/B: what the driver does with them)
-    uint32_t smax = V.props.limits.maxComputeSharedMemorySize;
-    if (smax && cs->e->shared > smax && !VKA_ENV("DM_VK_CS_SHARED_OVER", 0)) {
-        r = VK_ERROR_FEATURE_NOT_PRESENT; over = 1;
+    int retype_miss = !over && !csm && (umask | smask);
+    if (over) {
+        r = VK_ERROR_FEATURE_NOT_PRESENT;
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("compute program %016llx takes %u bytes of shared memory, the device at most %u: not made, its dispatches are skipped (the first 16 are logged; the count is in the pipeline line)", (unsigned long long)cs->key, cs->e->shared, smax);
     } else if (!csm) { r = VK_ERROR_INITIALIZATION_FAILED; }
     else {
@@ -3738,15 +3768,16 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderMod
             }
         }
     }
+    vka_mods_release(&M);
     pthread_mutex_lock(&g_mu);
-    if (over) { p = VK_NULL_HANDLE; g_ncs_over++; } else if (r) { p = VK_NULL_HANDLE; g_nfail++; } else { g_ncs++; g_made++; if (!prewarm && !async) g_frame_made++; }
+    if (over) { p = VK_NULL_HANDLE; g_ncs_over++; } else if (retype_miss) { p = VK_NULL_HANDLE; } else if (r) { p = VK_NULL_HANDLE; g_nfail++; } else { g_ncs++; g_made++; if (!prewarm && !async) g_frame_made++; }
     { uint64_t dns = now_ns() - t0; g_create_ms += dns / 1e6; if (!prewarm && !async) g_create_ns += dns; }
     __atomic_store_n(&g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&g->busy, 0, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_busy_cv);
     pthread_mutex_unlock(&g_mu);
-    if (r && !over) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("compute pipeline %016llx: %d; its dispatches are skipped", (unsigned long long)cs->key, r); }
+    if (r && !over && !retype_miss) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("compute pipeline %016llx: %d; its dispatches are skipped", (unsigned long long)cs->key, r); }
     { double ms_ = (now_ns() - t0) / 1e6; static _Atomic int n; if (!r && ms_ > 50 && atomic_fetch_add(&n, 1) < 200) VLOG("compute pipeline %016llx took %.0f ms%s", (unsigned long long)cs->key, ms_, prewarm ? " (prewarm)" : async ? " in the background (asynchronous)" : "");
       // (noted before the save, so the save that follows a long one has its key: until 2026-11-15 the save came first and the key waited for the next one)
-      if (!prewarm && !over) pw_note_cs(cs, umask, smask);   // (one not made stays out of the prewarm list)
+      if (!prewarm && !over && !retype_miss) pw_note_cs(cs, umask, smask);   // (one not made stays out of the prewarm list)
       if (!prewarm && !r && ms_ > 1000) vka_pso_save(2); }
 }
 static VkPipeline cs_request(vka_shader *cs, const vka_layout *lay, uint64_t umask, uint64_t smask, int frame) {

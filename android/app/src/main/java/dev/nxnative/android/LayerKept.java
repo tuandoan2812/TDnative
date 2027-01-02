@@ -1,9 +1,7 @@
 package dev.nxnative.android;
 
-import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.HashMap;
@@ -58,20 +56,9 @@ final class LayerKept implements Closeable {
         if (f == null) return out;
         Set<String> missing = new HashSet<>();
         for (String k : all) if (!covers(k)) missing.add(k);
-        Set<String> blocked = new HashSet<>();   // keys that have a mate the library lacks
-        File pairs = new File(req, "pairs.tsv");
-        if (!missing.isEmpty() && pairs.isFile()) {
-            try (BufferedReader r = new BufferedReader(new FileReader(pairs))) {
-                for (String l; (l = r.readLine()) != null; ) {
-                    String[] c = l.split("\t");
-                    if (c.length != 2 || !all.contains(c[0]) || !all.contains(c[1])) continue;
-                    if (missing.contains(c[0])) blocked.add(c[1]);
-                    if (missing.contains(c[1])) blocked.add(c[0]);
-                }
-            } catch (IOException e) {
-                return out;   // (which program a stage belongs to is not known: nothing counts as verify-only)
-            }
-        }
+        Set<String> blocked;
+        try { blocked = LayerGuard.related(req, all, missing); }
+        catch (IOException e) { return out; }
         for (String k : all) if (covers(k) && !built.contains(k) && !blocked.contains(k)) out.add(k);
         return out;
     }

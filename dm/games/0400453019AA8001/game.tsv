@@ -58,6 +58,12 @@ acquire_wait	acquire
 # The game's own rate in play is 60 (fps_own): with no fps_target here, Default, the game's own and the cap of 60 all give the game the pair it asked for, so the launcher
 # offers them as one choice, Default, 60 fps
 fps_own	60
+# Finalized pools are given back on a worker thread (vka_mem.c mtl_pool_del): in a 15-minute run on a phone 49 long frames had 1.5 s of give-backs on the game's render
+# thread, about 30 ms each and up to 103 ms; none in 20 minutes with the worker (README.md "Phone runs")
+pool_giveback	async
+# The save picture: the save state machine (main+0x682760) asks for a 256x256 picture, which main+0x9fb550 draws and the CPU reads (0x30000 bytes, RGB). main+0x982100 makes
+# its texture with format 0x25 and main+0x985934 gives it flags 0x4. Without a write-back the slot is black (README.md "Rendering")
+tiled_wb_target	256x256	0x25	0x4
 
 # ---- Recommended settings (the launcher, Recommend.java; dm/games/README.md recommend) ----
 # Phone's own driver Qualcomm's (driverID 8): an installed Turnip (driverID 18). On 512.800.72 (Adreno 830) the title scene's foreground is black; Turnip Gen8 V39

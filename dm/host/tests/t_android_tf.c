@@ -251,6 +251,7 @@ static void t_gs_evict(void) {
     CHECK(vka_tf_gs_evict_pick(s, 4, 10, 700, 600) == 1, "the least recently used idle slot whose fence is done (%d)", vka_tf_gs_evict_pick(s, 4, 10, 700, 600));
     CHECK(vka_tf_gs_evict_pick(s, 4, 10, 649, 600) == -1, "none idle for 600 frames yet: none");
     CHECK(vka_tf_gs_evict_pick(s, 4, 9, 2000, 600) == -1, "fences not done: none");
+    CHECK(VKA_TF_GS_REUSE < VKA_TF_GS_SLOTS && VKA_TF_GS_SLOTS <= 65536, "slots past the reuse mark, and an index fits slot_find's 16 bits");
     vka_tf_gs_age z[1] = {{0, 0, 0, 0}};
     CHECK(vka_tf_gs_evict_pick(z, 1, 100, 5000, 600) == -1, "a slot never stamped (fence 0): never given away");
     vka_tf_gs_age o[2] = {{1, 0, 1, 0}, {0, 1, 1, 0}};
@@ -425,10 +426,17 @@ static void t_bc_two(void) {
     m_init(&m); m_begin(&m, MA); m_geom(&m); m_begin(&m, MB); m_end(&m, MB); m_end(&m, MA);   // ... ended by B: then a later End A with nothing in effect still copies A's
     CHECK(m.copies == 1 && m_draw(&m, MA) == BC_COUNTER, "a geometry Begin A, Begin / End B, End A: A's captures not yet ended are copied back at End A (copies %d)", m.copies);
 }
+static void t_drop(void) {   // a draw with feedback on is dropped only when neither a capture, a picture nor a storage write would come of it
+    CHECK(vka_tf_drops_draw(1, 1, 0, 0), "discarded, not captured, no writes: dropped");
+    CHECK(!vka_tf_drops_draw(1, 1, 0, 1), "discarded, not captured, writes storage: drawn for its writes");
+    CHECK(!vka_tf_drops_draw(1, 1, 1, 0) && !vka_tf_drops_draw(1, 1, 1, 1), "captured: drawn");
+    CHECK(!vka_tf_drops_draw(0, 1, 0, 0), "rasterized without its capture: drawn");
+    CHECK(!vka_tf_drops_draw(1, 0, 0, 0), "discarded with feedback off: not this rule's");
+}
 int main(void) {
     int val = have_val();
     if (!val) printf("spirv-val not on the PATH: structure checks only\n");
-    t_layout(); t_nvn2(); t_rewrite(val); t_rewrite_gs(val); t_gs_runs(); t_gs_split(); t_gs_budget(); t_gs_fence(); t_gs_evict(); t_gs_copy(); t_bc_mark(); t_bc_vs(); t_bc_two();
+    t_layout(); t_nvn2(); t_rewrite(val); t_rewrite_gs(val); t_gs_runs(); t_gs_split(); t_gs_budget(); t_gs_fence(); t_gs_evict(); t_gs_copy(); t_bc_mark(); t_bc_vs(); t_bc_two(); t_drop();
     const char *dir = getenv("DM_VK_SPV_DIR"); if (dir && *dir) t_dir(dir, val);
     if (g_fail) { printf("t_android_tf: %d FAILED\n", g_fail); return 1; }
     printf("t_android_tf: ok\n");

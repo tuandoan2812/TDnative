@@ -142,6 +142,16 @@ def lzo1x(comp, size):
     return dst.raw
 
 
+def probe_lzo1x(data, size):
+    """Recognize a complete LZO1X stream when the container's codec flag is ambiguous."""
+    if data[-3:] == b'\x11\0\0':
+        try:
+            return lzo1x_block(data, size)
+        except ValueError:
+            pass
+    return None
+
+
 def lzo1x_block(data, size):
     """Decode an unversioned LZO1X block, as used in Scimitar v27.
 

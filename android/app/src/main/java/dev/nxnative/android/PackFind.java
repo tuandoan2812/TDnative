@@ -17,7 +17,8 @@ import java.util.Set;
  *     root: every &lt;dir&gt;/&lt;id&gt;-work/&lt;any name&gt;/ with a pack.tsv (a pack made on the Mac and copied as xlate2-pack, android-pack-1.8.0, …) and
  *     &lt;dir&gt;/android-pack. Only a stat per folder; at most {@link #MAX_PACKS} pack.tsv are read. {@link #best} keeps the packs of this title whose code runs
  *     with the game (the Judge: PackCheck.blocking on the phone), and of those one with this APK's shader library ({@link #READY}) before one that the automatic
- *     restamp or delta shader update brings current ({@link #UPDATE}); within a tier the first candidate wins (the picked folder, then the app's, then the nearest).
+ *     restamp or delta shader update brings current ({@link #UPDATE}); within a tier the picked folder wins, then the pack of the newest game version (a game file
+ *     can hold the base and its update, and a pack of either runs with it), then the first candidate (the app's, then the nearest).
  *     A pack whose code is of another game build is never chosen.</li>
  * <li>{@link #gamesIn}: the games a picked folder holds (Add game on a folder adds all of them): each .nup (.nx, .nsp) in it and each dump subfolder (base/exefs/main.npdm
  *     or exefs/main.npdm) one level deep, not work or pack folders: the games folders' rule (GamesFolder) at depth 0.</li>
@@ -83,25 +84,32 @@ final class PackFind {
 
     /**
      * The best pack of the candidates for the game of title id, null when none plays or can be brought current automatically. dump: the game is a dump Prepare
-     * starts from (Pack.isDump), so a delta shader update can run from it (Ondevice.autoUpdate); a restamp needs no dump
+     * starts from (Pack.isDump), so a delta shader update can run from it (Ondevice.autoUpdate); a restamp needs no dump. picked: the picked pack folder (null: none)
      */
-    static Found best(List<File> candidates, String id, boolean dump, Judge judge) { return best(candidates, id, dump, judge, false); }
+    static Found best(List<File> candidates, File picked, String id, boolean dump, Judge judge) { return best(candidates, picked, id, dump, judge, false); }
 
     /** As above; layer: the shader layer covers the game (ShaderLibs.layerCovers), so a pack with no library of this version still plays (ON_DEMAND) and is chosen when no better one is there */
-    static Found best(List<File> candidates, String id, boolean dump, Judge judge, boolean layer) {
-        Found update = null, demand = null;
+    static Found best(List<File> candidates, File picked, String id, boolean dump, Judge judge, boolean layer) {
+        Found[] best = new Found[ON_DEMAND + 1];   // by tier, with the version each was chosen for
+        long[] newest = new long[best.length];
         for (File d : candidates) {
             Pack p;
             try { p = Pack.read(d); } catch (IOException e) { continue; }
             if (p.simulated || !p.titleId.equals(id)) continue;
             int tier = shaderTier(d, id, dump, layer);
-            if (tier < 0 || tier == UPDATE && update != null || tier == ON_DEMAND && demand != null) continue;
+            long v = picked != null && d.equals(picked.getAbsoluteFile()) ? Long.MAX_VALUE : version(p);   // the player's choice, whatever its version
+            if (tier < 0 || best[tier] != null && v <= newest[tier]) continue;
             if (judge.code(p) != null) continue;   // its code would not run with this game (another build, unfinished): never chosen
-            if (tier == READY) return new Found(d, p, READY);
-            if (tier == UPDATE) update = new Found(d, p, UPDATE);
-            else demand = new Found(d, p, ON_DEMAND);
+            best[tier] = new Found(d, p, tier);
+            newest[tier] = v;
         }
-        return update != null ? update : demand;
+        for (Found f : best) if (f != null) return f;
+        return null;
+    }
+
+    /** The game version a pack was made from (pack.tsv), -1 when it is not a number */
+    private static long version(Pack p) {
+        try { return Long.parseLong(p.version); } catch (NumberFormatException e) { return -1; }
     }
 
     /**

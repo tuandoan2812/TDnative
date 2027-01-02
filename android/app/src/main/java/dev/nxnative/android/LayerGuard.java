@@ -177,6 +177,31 @@ final class LayerGuard {
 
     // ---- requests a prepared library already has ----
 
+    /** Follow each direction separately through task → mesh → pixel. A shared pixel does not link unrelated vertices. */
+    static Set<String> related(File req, Set<String> keys, Set<String> missing) throws IOException {
+        Set<String> keep = new HashSet<>(missing);
+        File pairs = new File(req, "pairs.tsv");
+        if (missing.isEmpty() || !pairs.isFile()) return keep;
+        Set<String> upstream = new HashSet<>(), downstream = new HashSet<>();
+        java.util.List<String[]> edges = new java.util.ArrayList<>();
+        try (BufferedReader r = new BufferedReader(new FileReader(pairs))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                String[] c = line.split("\t");
+                if (c.length != 2 || !keys.contains(c[0]) || !keys.contains(c[1])) continue;
+                edges.add(c);
+                if (missing.contains(c[0])) downstream.add(c[1]);
+                if (missing.contains(c[1])) upstream.add(c[0]);
+            }
+        }
+        keep.addAll(upstream);
+        keep.addAll(downstream);
+        for (String[] edge : edges) {
+            if (downstream.contains(edge[0])) keep.add(edge[1]);
+            if (upstream.contains(edge[1])) keep.add(edge[0]);
+        }
+        return keep;
+    }
+
     /**
      * Removes the requests of the layer folder whose key the prepared library has (lib: the library the host plays, null: none), so the packer does not build them for
      * nothing. A request stays when one of its program's other stages is missing from the library (req/pairs.tsv): the host then takes that program's stages from the layer,
@@ -204,20 +229,11 @@ final class LayerGuard {
             return 0;
         }
         if (covered.isEmpty()) return 0;
-        Set<String> keep = new HashSet<>();
-        File pairs = new File(req, "pairs.tsv");
-        if (pairs.isFile()) {
-            try (BufferedReader r = new BufferedReader(new FileReader(pairs))) {
-                for (String l; (l = r.readLine()) != null; ) {
-                    String[] c = l.split("\t");
-                    if (c.length != 2) continue;
-                    boolean a = keys.contains(c[0]) && !covered.contains(c[0]), b = keys.contains(c[1]) && !covered.contains(c[1]);
-                    if (a || b) { keep.add(c[0]); keep.add(c[1]); }
-                }
-            } catch (IOException e) {
-                return 0;   // (which program a stage belongs to is not known: nothing is removed)
-            }
-        }
+        Set<String> missing = new HashSet<>(keys);
+        missing.removeAll(covered);
+        Set<String> keep;
+        try { keep = related(req, keys, missing); }
+        catch (IOException e) { return 0; }
         int n = 0;
         for (String k : covered) {
             if (keep.contains(k)) continue;

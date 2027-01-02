@@ -104,8 +104,9 @@ def program_dir(dump, n):
     package: the folder with exefs/ and romfs/) of the newest version that has its exefs/main.npdm (an update's, else the base's), or None. Where the dump tools
     keep it (github.com/a55uka/nup discover.py): program/<n>/ in the version folder in the console's layout (program/<n>/program/ when a data content shares the
     index), program<n>/ beside the version's own exefs/ and romfs/ in the flattened one (leading zeros allowed; scripts/dump_layout.py), and Yoink's switch2/base/
-    and switch2/updates/<version>/ (program 1, flattened); a one-version folder's own program<n>/ is the base's. A NUP file holds program 0 only (its packages have
-    no program index). An NX archive (android/NX.md "Programs"): program n's own packages (`<file>.nx:program<n>/update/<v>`), else the program<n>/ folder in
+    and switch2/updates/<version>/ (program 1, flattened); a one-version folder's own program<n>/ is the base's. A NUP file of one base package holds
+    program 0 only; one with several (android/NUP.md "Programs") has program n's packages (`<file>.nup:program<n>/base`). An NX archive (android/NX.md "Programs"):
+    program n's own packages (`<file>.nx:program<n>/update/<v>`), else the program<n>/ folder in
     program 0's snapshots; each the newest version's that has its exefs/main.npdm"""
     if nup.is_nup(dump):
         a = nup.open_nup(dump)

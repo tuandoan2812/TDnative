@@ -1102,7 +1102,7 @@ def place_online(g, romfs, out):
 def pack_programs(a, folder, out, work, g):
     """The other programs of a game of several programs (the profile's programs row: Super Mario 3D All-Stars' Super Mario 64 and Sunshine beside its launcher), each packed
     by this script with --program n into <pack>/p<n>/, its work folder <work>/p<n>/ (its NROs, its shader split and library cache). One pack then holds every program the
-    launcher may start (GameActivity, ProgramSwitch: the game's own oe::ExecuteProgram). A program the dump does not have (a .nup holds program 0 only) is left out with a red
+    launcher may start (GameActivity, ProgramSwitch: the game's own oe::ExecuteProgram). A program the dump does not have (a .nup of one base package holds program 0 only) is left out with a red
     line: the game plays its first program, and a switch to the missing one starts the first again (hle_oe.c). In-process children reuse the embedded rewriter.
     → [(n, its folder in the pack)]"""
     progs = sorted(int(n) for n, _ in g.pairs('programs')) if g.get('programs', '') else []
@@ -1111,7 +1111,7 @@ def pack_programs(a, folder, out, work, g):
         try: found = pack_dump.program_dir(folder, n)
         except (OSError, ValueError, pack_dump.Error): found = None
         if found is None:
-            print(f'[RED] program {n} of {g.id} is not in {folder} (program/{n}/exefs/main.npdm in a version folder; a .nup holds program 0 only): the pack is made without it', flush=True)
+            print(f'[RED] program {n} of {g.id} is not in {folder} (program/{n}/exefs/main.npdm in a version folder; a .nup of one base package holds program 0 only): the pack is made without it', flush=True)
             continue
         stage(f'packing program {n}')
         child_work = Path(os.environ.get('NX_PACK_WORK') or work) if a.in_process else work
@@ -1172,7 +1172,7 @@ def main():
         a.dlc_count = len(dlc)   # for split_shaders' message (lacking_shaders): a dump without add-on content whose missing shaders come from files it does not have
         app0, conorig = app, None
         if a.program:   # program n > 0: its package program/<n> stands where a version folder would; program 0's newest RomFS is its "conorig"
-            if pack_dump.nup.is_nup(folder) and not pack_dump.is_nx(pack_dump.nup.open_nup(folder)): raise Error(f'--program {a.program}: {folder} is a .nup, which holds program 0 only; pack from the dump folder (updates/<version>/program/{a.program}/)')
+            if pack_dump.nup.is_nup(folder) and not pack_dump.is_nx(pack_dump.nup.open_nup(folder)): raise Error(f'--program {a.program}: {folder} is a .nup of one base package, which holds program 0 only; pack from the dump folder (updates/<version>/program/{a.program}/)')
             found = pack_dump.program_dir(folder, a.program)
             if found is None: raise Error(f'{folder}: no program/{a.program}/exefs/main.npdm in updates/<version>/ or base/ (the console\'s layout, docs/agents/01-extract.md)')
             ver, vdir = found

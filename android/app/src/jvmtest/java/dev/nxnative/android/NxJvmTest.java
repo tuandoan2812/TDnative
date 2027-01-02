@@ -149,6 +149,7 @@ public final class NxJvmTest {
         beside(t);
         picked(auto, d, t);
         programs(new File(t, "programs"));
+        besideSwitch1(new File(t, "beside1"));
         nca(d, new File(t, "nca"));
         memory(auto, new File(t, "memory"));
         System.out.println("ok " + n);
@@ -364,6 +365,38 @@ public final class NxJvmTest {
         write(new File(p, "main.patched.bin"), new byte[1]);
         write(new File(p, "pack.tsv"), ("format\t1\ntarget\tandroid\nmodules\tmain\n" + rows).getBytes(StandardCharsets.UTF_8));
         return p;
+    }
+
+    /**
+     * The Switch 1 version beside the Switch 2 one of the same number (Hollow Knight: Silksong: 010013C00E930000, the application's ID, with a base and an update,
+     * and 040013C00E930000, a standalone update of version 0): the Switch 2 version is the game, its version 0 the base
+     */
+    static void besideSwitch1(File t) throws IOException, InterruptedException {
+        String one = "010013C00E930000", two = "040013C00E930000";
+        for (String v : new String[] {"base/program/0", "updates/589824/program/0", "updates/0/program/1"}) {
+            write(new File(t, "Silk/" + v + "/exefs/main"), nso(v.length(), 9000));
+            write(new File(t, "Silk/" + v + "/exefs/main.npdm"), npdm(Long.parseUnsignedLong(v.endsWith("0") ? one : two, 16)));
+            write(new File(t, "Silk/" + v + "/romfs/x.bin"), random(v.length(), 300));
+        }
+        File f = pack(new File(t, "Silk"), new File(t, "Silk.nx"), "--app-id", one);
+        Nup x = Nup.open(f);
+        check(x.packages.size() == 1 && x.base() != null && x.base().titleId == Long.parseUnsignedLong(two, 16) && x.base().flags == 0 && x.newest() == x.base(), "the Switch 2 version alone, as the base");
+        check(x.programId().equals(two) && Pack.titleIdOf(f).equals(two) && Pack.playableIdOf(f).equals(two), "the card is the Switch 2 version's: " + Pack.playableIdOf(f));
+        check(DumpLayout.versions(f).equals(List.of(0L)) && DumpLayout.programSpec(f, 1) == null, "one version, no program 1: " + DumpLayout.versions(f));
+        check(Arrays.equals(x.read(x.lookup(x.base(), "romfs/x.bin"), -1), bytes(new File(t, "Silk/updates/0/program/1/romfs/x.bin"))), "its RomFS");
+        File update = new File(t, "Silk/updates/65536/program/1");
+        write(new File(update, "exefs/main"), nso(91, 9000));
+        write(new File(update, "exefs/main.npdm"), npdm(Long.parseUnsignedLong(two, 16)));
+        write(new File(update, "romfs/x.bin"), random(91, 300));
+        Nup updated = Nup.open(pack(new File(t, "Silk"), new File(t, "Updated.nx"), "--app-id", one));
+        check(updated.packages.size() == 2 && updated.base() != null && updated.newest().selector().equals("update/65536")
+                && updated.newest().flags == 1, "keep the Switch 2 update even when the Switch 1 version is newer");
+        write(new File(t, "Silk/base/program/2/exefs/main"), nso(92, 9000));
+        write(new File(t, "Silk/base/program/2/exefs/main.npdm"), npdm(0x010013C00E940000L));
+        File bad = pack(new File(t, "Silk"), new File(t, "Bad.nx"), "--app-id", one);
+        boolean refused = false;
+        try { Nup.open(bad); } catch (Nsp.Refused e) { refused = e.getMessage().contains("cannot tell apart"); }
+        check(refused, "two other programs with one index are refused");
     }
 
     /**

@@ -46,7 +46,7 @@ A snapshot is a package, named as in a `.nup` (`<file>.nx:<selector>`, split at 
 |---|---|
 | 0 base | `base` |
 | 1 update | `update/<numeric_content_version>` |
-| 3 standalone update (no base in the archive) | `update/<numeric_content_version>`, a base-less update (as a NUP update package with flag 1) |
+| 3 standalone update | A version-zero directory snapshot is the whole game and uses `base`. Later versions use `update/<numeric_content_version>` with flag 1. NCA snapshots follow their CNMT. |
 | 2 DLC with `ADDON_TITLE_ID` (flag bit 1) | `addon/<16 hex digits>`, the title ID from the first 8 bytes of `content_id` |
 | 2 DLC of an NCA snapshot (no `ADDON_TITLE_ID`) | `addon/<16 hex digits>`, the title ID from its CNMT |
 
@@ -56,7 +56,9 @@ A snapshot is a package, named as in a `.nup` (`<file>.nx:<selector>`, split at 
 `program_kind`: NXConvert marks a Switch 2 Edition's program 1 as primary). A selector may start with `program<n>/` to name program n:
 `game.nx:program1/update/327680/romfs` is program 1's update 327680. `program0/` is accepted and means program 0 (by the same rule, so it is
 the lowest index when no program has index 0); n is 0 to 15 with no leading zeros, and a program the game does not have is refused. DLC packages belong to the
-application and are the same under any program. Two programs with the same index are refused as ambiguous. The launcher has no `aoc/<index>`
+application and are the same under any program. When two IDs differ only in the platform byte (`01` and `04`), the readers select the Switch 2
+program before choosing program 0. For example, Silksong uses application ID `010013C00E930000` but the selected program is `040013C00E930000`.
+The readers reject other index collisions, including duplicate IDs and a third program at the same index. The launcher has no `aoc/<index>`
 selectors (only the host's add-on mounts use them).
 
 Why: NXConvert gives every program its own `NxProgram` row and snapshots (`import/dump.rs` for a folder in the console's layout,
@@ -70,7 +72,7 @@ tree has it, `game.nx:base/program1/romfs` name what they name in a folder dump.
 program 1's own RomFS (`game.nx:program1/update/<v>/romfs`) and `DM_ROMFS_PROGRAM_0` program 0's (`game.nx:update/<v>/romfs`); `pack_dump.program_dir`
 and the launcher's `DumpLayout.programDir` find program n as `program<n>/` packages first, else as a `program<n>/` folder. Without a selector the RomFS is the highest-version update's, else the base's, as for a `.nup`. A program path always follows a package
 selector: `:program1` alone is not a selector (`:program1/base`, `:program1/update/<v>` are), and `:base/program1/romfs` is the folder in program
-0's base. A `.nup` has neither form.
+0's base. A `.nup` has only the first form, when it has several base packages ([NUP.md](NUP.md#programs)).
 
 Everywhere a `.nup` path is taken, an `.nx` path is taken: `DM_ROMFS`, `DM_ROMFS_PROGRAM_<n>`, `DM_AOC_DIR/<index>.nx` (a file or a link to the
 `.nx`, the add-on whose title ID's low 12 bits are `<index>`), `pack.tsv`'s `romfs` and `aoc` rows, the tools' `romfs.py` paths, `DM_NUP_FD`

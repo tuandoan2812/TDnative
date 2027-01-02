@@ -63,7 +63,15 @@ Keyboard in a window: J K U I are A B X Y, WASD the left stick, Shift + arrows t
 - An IPA: the 16 GB alias region is over iOS's limit, as for [Splatoon Raiders](../0400380020056000/README.md).
 - `dm/games/profile_guess.py` does not recognise the SDK's `Generic` version name.
 
+## Touch mouse (resolved on v131072)
+
+In [#1304](https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/issues/1304), anyue1983 identified the right Joy-Con type check and the per-frame pointer reset to (960, 540) on v0. Choose **Touch input → Mouse** and swipe outside the controls. A gamepad action returns to pad input. The next fresh touch resumes the mouse.
+
+The contributor saw gentle swipes fail to activate mouse mode at 60 fps. Their prototype injected opposite movements on two reads. This version sends only measured motion. On an AYN Thor with v131072, the game showed **Mouse Controls ON** after a 150-pixel swipe over 400 ms at 60 fps on Turnip 27.0.0 R4. The on-screen D-pad and a controller stick event each switched it off. A tap delivered press and release on consecutive reads. The system driver also switched from pad to mouse at 30 fps. The original v0 report still needs a retest on that build.
+
 ## Found on this game
+
+- [Relative Joy-Con mouse input](../../../docs/reference/services.md#relative-joy-con-mouse-input)
 
 - [Android builds omit the FSR depth conversion shader](../../../docs/reference/rendering.md#android-builds-omit-the-fsr-depth-conversion-shader) (resolved, 2026-12-21). On AYN Thor with Turnip 27.0 R3, the opening used reversed depth and upscaled 960×540 to 1920×1080 without a flip. A separate diagnostic run with `DM_VK_FSR3_DEPTH=forward` executed the conversion and the FSR passes. This tests the pipeline, not the image quality of a game with forward depth.
 - [Prepare retains Python tool globals between steps](../../../docs/reference/packing.md#prepare-retains-python-tool-globals-between-steps-android). After the full shader build on a Thor, Android reported about 2.3 GiB of swap for the idle packer. How much belonged to Python cycles remains open.

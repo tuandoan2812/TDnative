@@ -52,6 +52,14 @@ static void roundtrip(const char *tag, int target, int fmt, uint32_t w, uint32_t
 
 // Compare both copy directions against byte addresses, independently of move()'s segment arithmetic.
 // Comparing all storage bytes and padded rows also checks that tails leave unrelated data untouched.
+static uint8_t *marked, *origin;
+static size_t limit;
+static void mark_region(void *ptr, size_t n) {
+    size_t off = (uint8_t *)ptr - origin;
+    CHECK(off <= limit && n <= limit - off, "prepare beyond storage");
+    if (off <= limit && n <= limit - off) memset(marked + off, 1, n);
+}
+
 static void differential(const nvn_texdesc *d, unsigned level, unsigned layer) {
     uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
     int rc = nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb);
@@ -67,6 +75,43 @@ static void differential(const nvn_texdesc *d, unsigned level, unsigned layer) {
         linear[((size_t)z * rows + y) * pitch + x] = storage[base + nvn_bl_offset(x, y, z, lb, rows, th, td, nvn_gob_order(d))];
     CHECK(!nvn_deswizzle(d, level, layer, storage, out, pitch) && !memcmp(linear, out, nlin + 32),
           "D read differs target %d format %#x flags %#x mip %u layer %u", d->target, d->format, d->flags, level, layer);
+    // A non-aligned rectangle through the final slice, including partial segments and row padding.
+    uint32_t x0 = rb / 3, y0 = rows / 4, slice = slices - 1;
+    size_t width = rb - x0, height = rows - y0;
+    memset(out, 0xAB, nlin + 32);
+    CHECK(!nvn_bl_region(d, level, layer, slice, x0, y0, width, height, storage, out, pitch, NULL), "region read");
+    memcpy(expected, storage, nst);
+    origin = expected; limit = L.size; marked = calloc(nst, 1);
+    for (size_t j = 0; j < height; j++) {
+        CHECK(!memcmp(out + j * pitch, linear + ((size_t)slice * rows + y0 + j) * pitch + x0, width), "region bytes");
+        CHECK(out[j * pitch + width] == 0xAB, "region pitch");
+        memset(out + j * pitch, 0x33, width);
+    }
+    CHECK(!nvn_bl_region(d, level, layer, slice, x0, y0, width, height, expected, out, pitch, mark_region), "region write");
+    for (size_t j = 0; j < height; j++) for (size_t i = 0; i < width; i++) {
+        size_t pos = base + nvn_bl_offset(x0 + i, y0 + j, slice, lb, rows, th, td, nvn_gob_order(d));
+        if (!marked[pos] || expected[pos] != 0x33) { CHECK(0, "unprepared or missing write"); break; }
+        expected[pos] = storage[pos];
+    }
+    CHECK(!memcmp(storage, expected, nst), "region changed unrelated storage");
+    CHECK(nvn_bl_region(d, level, layer, slice, x0, y0, width + 1, height, expected, out, pitch, NULL) < 0, "region overflow");
+    CHECK(nvn_bl_read_region(d, level, layer, 2, 0, 0, rb, rows, expected, L.size, expected, rb, SIZE_MAX) < 0,
+          "image stride overflow");
+    if (height * pitch <= L.size - base) {
+        CHECK(!nvn_bl_read_region(d, level, d->target == 2 ? slice : layer, 1, x0, y0, width, height,
+                                  expected, L.size, expected + base, pitch, 0), "overlapping strided read");
+        for (size_t j = 0; j < height; j++) {
+            size_t pos = base + j * pitch;
+            CHECK(!memcmp(expected + pos, linear + ((size_t)slice * rows + y0 + j) * pitch + x0, width), "overlapping bytes");
+            CHECK(!memcmp(expected + pos + width, storage + pos + width, pitch - width), "overlapping padding");
+        }
+        memcpy(expected, storage, nst);
+    }
+    // In-place decoding must read the last tile before a linear row can overwrite it.
+    CHECK(!nvn_bl_read_region(d, level, layer, slices, 0, 0, rb, rows, expected, L.size, expected + base, rb, (size_t)rb * rows), "in-place read");
+    for (size_t j = 0; j < (size_t)rows * slices; j++)
+        CHECK(!memcmp(expected + base + j * rb, linear + j * pitch, rb), "in-place bytes");
+    free(marked);
     if (rows > 10) {
         memset(out, 0xAB, nlin + 32);
         CHECK(!nvn_deswizzle_rows(d, level, layer, storage, out, pitch, 3, rows - 2), "D partial read");

@@ -1804,7 +1804,7 @@ static void sparse_bind(vka_img *im, VkCommandBuffer cb, int all) {
 }
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
 static int *g_tdirty, g_ntd, g_tdcap; static uint8_t *g_tdflag;
-typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live)
+typedef struct { tex_t t; view_t v; uint8_t has_v, img; uint64_t pgen; int next, prev; } treg_ent;   // pgen: the texture's pool's Initialize serial at registration (nvn_pool_live)
 #include "vka_treg.h"
 static int g_gpu_end;   // highest representable Vulkan pool slot registered, plus one
 // The image made again from texture level base (caller holds g_tmu): the old image, its memory and views go when the GPU is done with them, and the texture IDs that name it
@@ -1814,11 +1814,17 @@ static unsigned redirty_ids(vka_img *im) {   // the texture IDs registered with 
     if (!im->smap_n) return 0;
     smap_ent *only = vksm_single(&g_smap, im);
     unsigned nid = 0;
+    if (only) {
+        for (int id = treg_match(only->serial, 0); id; id = treg_match(only->serial, id)) {
+            dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, TREG_GPU, id);
+            nid++;
+        }
+        return nid;
+    }
     for (int i = 0; i < g_ntreg; i++) {
         const treg_ent *t = treg_at(i); int id = treg_id(i);
         if (!t->t.serial || id >= TREG_GPU) continue;
-        if (only && t->t.serial != only->serial) continue;
-        smap_ent *e = only ? only : map_get(t->t.serial);
+        smap_ent *e = map_get(t->t.serial);
         if (e && e->im == im) { dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, TREG_GPU, id); nid++; }
     }
     return nid;
@@ -2576,7 +2582,19 @@ static void vka_tex_prune_locked(void) {
     if (want && vkpb_begin(&pb, nc)) {
         for (int k = 0; k < nc; k++) vkpb_cand(&pb, c[k].im);
         vkpb_seal(&pb, g_tex_writes);   // (the count before the pass; checked after it)
-        for (int i = 0; i < g_ntreg && vkpb_ok(&pb); i++) {   // (the IDs redirty_ids visits: registered, below TREG_GPU)
+        // A shared image or a surviving alias can have registrations under other serials.
+        // Fall back as a batch before collecting any IDs so none are counted twice.
+        int direct = 1;
+        for (int k = 0; k < nc && direct; k++)
+            if (c[k].im->smap_n && !vksm_single(&g_smap, c[k].im)) direct = 0;
+        if (direct) {
+            for (int k = 0; k < nc && vkpb_ok(&pb); k++) {
+                vka_img *im = c[k].im;
+                if (!im->smap_n) continue;
+                for (int id = treg_match(im->serial, 0); id; id = treg_match(im->serial, id))
+                    vkpb_note(&pb, id, im);
+            }
+        } else for (int i = 0; i < g_ntreg && vkpb_ok(&pb); i++) {   // (the IDs redirty_ids visits: registered, below TREG_GPU)
             const treg_ent *te = treg_at(i); int id = treg_id(i);
             if (!te->t.serial || id >= TREG_GPU) continue;
             smap_ent *e = map_get(te->t.serial);
@@ -3417,7 +3435,9 @@ void vka_img_written_lv_at(vka_img *im, uint32_t lv, int color_level, const char
     // here, at its first GPU write: most are never written, and an ask can place 16 MiB or a whole pool. Without g_tmu: placing takes vka_mem.c's locks
     if (place) mtl_pool_need(place, place_len, "a block-linear texture's copy-back");
 }
-void vka_tex_writeback(VkCommandBuffer cb) {
+// Only this submission has to finish before CPU changes to the copied bytes count.
+// The worker may already have reserved a later fence for the frame that needs them.
+void vka_tex_writeback(VkCommandBuffer cb, uint64_t fence) {
     pthread_mutex_lock(&g_tmu);
     int any = 0;
     for (int i = 0; i < g_nwb; i++) {
@@ -3454,7 +3474,7 @@ void vka_tex_writeback(VkCommandBuffer cb) {
                 }
             if (!any) { vka_barrier(cb); any = 1; }
             vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, n, c);
-            im->wb_fence = vka_fence_last();
+            im->wb_fence = fence;
             static _Atomic int nt; if (atomic_fetch_add(&nt, 1) < 4) VLOG("block-linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage (%u pieces)", (unsigned long long)im->serial, im->w, im->h, im->d.format, n);
             unref_locked(im);
             continue;
@@ -3464,7 +3484,7 @@ void vka_tex_writeback(VkCommandBuffer cb) {
         if (!any) { vka_barrier(cb); any = 1; }
         VkBufferImageCopy c = {o, (uint32_t)(row / bpb), h, {im->aspect, 0, 0, 1}, {0, 0, 0}, {im->w, h, 1}};
         vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
-        im->wb_fence = vka_fence_last();   // (the submission this copy is recorded in, as vka_img_written's last_fence: vka_wbfollow.h)
+        im->wb_fence = fence;
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage", (unsigned long long)im->serial, im->w, h, im->d.format);
         unref_locked(im);
     }
@@ -3775,7 +3795,6 @@ unsigned vka_tex_pfb_flags(void) {
     if (!pfb_avail()) return 0;
     return (V.vstores ? VKA_PFB_VTX_STORES : 0u) | (VKA_ENV("DM_VK_POOL_FB_EARLY", 1) ? VKA_PFB_EARLY : 0u);
 }
-void vka_tex_pfb_draw(void) { if (atomic_load_explicit(&g_pfb, memory_order_relaxed) > 0) atomic_store_explicit(&g_pfb_any, 1, memory_order_relaxed); }
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) {
     if (!cb || atomic_load(&g_pfb) <= 0 || !atomic_exchange(&g_pfb_any, 0)) return;
     pthread_mutex_lock(&g_tmu);
@@ -3888,6 +3907,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
     pthread_mutex_lock(&g_tmu);
     treg_ent *e = treg_add(id);
     if (!e) { pthread_mutex_unlock(&g_tmu); VRED_ONCE("cannot allocate texture registration %d", id); return; }
+    treg_relink(id, e, t->serial);
     e->t = *t; e->has_v = v != NULL; if (v) e->v = *v; e->img = (uint8_t)img; e->pgen = nvn_pool_live(t->pool, NULL, NULL);
     g_tex_writes++;   // (an ID's serial: the prune's one registry pass checks it, vka_prunebatch.h)
     if (id >= TREG_GPU) { pthread_mutex_unlock(&g_tmu); return; }
@@ -4001,7 +4021,22 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
 static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
-void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
+static vkfb_reads g_fb_reads;
+void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) {
+    g_fb_reads = (vkfb_reads){0};
+    g_nfb = n > 9 ? 9 : n;
+    for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; }
+}
+void vka_tex_pfb_draw(void) {
+    if (g_nfb) vkfb_pool(&g_fb_reads, g_nfb);
+    if (atomic_load_explicit(&g_pfb, memory_order_relaxed) > 0) atomic_store_explicit(&g_pfb_any, 1, memory_order_relaxed);
+}
+void vka_tex_order_reads(void) { vkfb_order(&g_fb_reads); }
+int vka_tex_ordered_read(const vka_img *im, uint32_t level) {
+    for (int i = 0; i < g_nfb; i++)
+        if ((g_fb_reads.ordered & (1u << i)) && g_fb_im[i] == im && g_fb_lv[i] == level) return 1;
+    return 0;
+}
 // a mip-chain pass whose sampler pins one level samples that level alone (nxnative's fb_pinned_level, nvn_mtl.m; "Upsample pass reading
 // the level above the one it renders" in docs/reference/rendering.md). The cut above assumes the pass downsamples. An upsample pass renders level n and reads level n + 1,
 // chosen by its sampler's LOD clamp (n + 1..n + 1); in the view of the levels below n Vulkan clamps that read to level n - 1, a sharper level, and the chain adds it back up:
@@ -4046,6 +4081,7 @@ static VkImageView view_of(const treg_ent *e, vka_img *im, int vt_want, int stor
         uint32_t ol0 = l0, onl = nl;
         if (pin == -2) pin = fb_pin_of(t_view_sid);   // (once a view, and only for a pass's own target)
         int how = fb_view_levels(&l0, &nl, g_fb_lv[i], pin);
+        vkfb_sample(&g_fb_reads, i, g_fb_lv[i], l0, nl);
         if (how == 1) { static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u, its sampler pinned to level %u: sampled through that level alone", (unsigned long long)im->serial, g_fb_lv[i], ol0, onl, l0); }
         if (how == 2) { static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("a pass samples the texture it renders (serial %llu level %u) through levels %u+%u: sampled through the levels below it", (unsigned long long)im->serial, g_fb_lv[i], ol0, onl); }
     }
@@ -5096,6 +5132,10 @@ void mtl_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNc
     if (!bpb || r->width <= 0) return;
     int rh = r->height > 0 ? r->height : 1;
     size_t wb = ((size_t)r->width + bw - 1) / bw * bpb, hb = ((size_t)rh + bh - 1) / bh, x0 = (size_t)(r->xoffset / bw) * bpb, y0 = (size_t)r->yoffset / bh;
+    // Validate the entire destination before either copy path or the zero-fill fallback.
+    if (row < wb || hb - 1 > (SIZE_MAX - wb) / row) return;
+    size_t span = (hb - 1) * row + wb;
+    if (nz > 1 && (img < span || (size_t)(nz - 1) > (SIZE_MAX - span) / img)) return;
     if (level >= 32 || level >= t->d.levels) return;
     uint32_t lw = t->d.width >> level ? t->d.width >> level : 1, lh = t->d.height >> level ? t->d.height >> level : 1, lz = is3d ? (t->d.depth >> level ? t->d.depth >> level : 1) : 1;
     size_t lp = ((size_t)lw + bw - 1) / bw * bpb, lr = ((size_t)lh + bh - 1) / bh;
@@ -5126,19 +5166,13 @@ void mtl_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNc
                     for (size_t y = 0; y < hb; y++) { uint64_t so = lo + (y0 + y) * pitch + x0; if (so + wb <= t->L.size) memcpy(dst + z * img + y * row, mem + so, wb); else memset(dst + z * img + y * row, 0, wb); } }
                 done = 1;
             }
-        } else if (mem) {   // block-linear: the whole level de-swizzled, then the region's rows copied
-            uint8_t *lin = lp <= SIZE_MAX / lr / lz ? malloc(lp * lr * lz) : NULL; done = lin != NULL;
-            for (int z = 0; z < nz && lin; z++) {
-                unsigned layer = is3d ? 0 : layer0 + (unsigned)r->zoffset + (unsigned)z;
-                if ((is3d && z == 0) || !is3d) if (nvn_deswizzle(&t->d, level, layer, mem, lin, lp)) { done = 0; break; }
-                const uint8_t *src = lin + (is3d ? ((size_t)r->zoffset + z) * lp * lr : 0);
-                for (size_t y = 0; y < hb && y0 + y < lr; y++) memcpy(dst + z * img + y * row, src + (y0 + y) * lp + x0, wb);
-            }
-            free(lin);
+        } else if (mem) {
+            unsigned first = (is3d ? 0 : layer0) + (unsigned)r->zoffset;
+            done = !nvn_bl_read_region(&t->d, level, first, nz, x0, y0, wb, hb, mem, t->L.size, dst, row, img);
         }
         free(part);
     }
-    if (!done) memset(dst, 0, img * (size_t)(nz - 1) + row * (hb - 1) + wb);   // zeros rather than whatever dst held
+    if (!done) memset(dst, 0, img * (size_t)(nz - 1) + span);   // zeros rather than whatever dst held
     static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < 8)
         VLOG("%sReadTexels: texture serial %llu %ux%ux%u target %d format %#x flags %#x level %u layer %u, region %d,%d,%d %dx%dx%d: read from its %s%s", done ? "" : "[RED] ",
              (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.target, t->d.format, t->d.flags, level, layer0, r->xoffset, r->yoffset, r->zoffset, r->width, r->height, r->depth,

@@ -109,6 +109,42 @@ class Pending(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.rstrip('\n').split(' ', 1)[1]
 
+    def test_old_compute_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / 'req').mkdir()
+            key = 'a' * 16
+            ctl = bytearray(0xd8)
+            ctl[:8] = bytes.fromhex('34127698c9000000')
+            ctl[0x56] = 5
+            (d / 'req' / (key + '.ctl')).write_bytes(ctl)
+            (d / 'req' / (key + '.code')).write_bytes(b'x')
+            built = d / 'lib/v-abc/built.tsv'
+            built.parent.mkdir(parents=True)
+            for status in ('ok', 'fail'):
+                built.write_text(f'{key}\t{status}\tabc\n')
+                self.assertEqual(self.java('pending', d, 'abc'), '1 ' + key)
+                self.assertEqual(self.java('settled', d, 'abc'), '0')
+                self.assertEqual(self.java('built', d, 'abc'), '1' if status == 'ok' else '0')
+                built.write_text(f'{key}\t{status}\tabc\tfacts\n')
+                self.assertEqual(self.java('pending', d, 'abc'), '0 ')
+                self.assertEqual(self.java('settled', d, 'abc'), '1')
+
+    def test_old_maxwell_compute_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / 'req').mkdir()
+            (d / 'lib/v-abc').mkdir(parents=True)
+            keys = ['a' * 16, 'b' * 16, 'c' * 16]
+            ctl = bytearray(0x758)
+            struct.pack_into('<4I', ctl, 0x748, 4, 2, 1, 0)
+            for k, magic in zip(keys, ('79563412', '00000000', '78563412')):
+                (d / 'req' / (k + '.ctl')).write_bytes(ctl)
+                (d / 'req' / (k + '.code')).write_bytes(bytes.fromhex(magic))
+            (d / 'lib/v-abc/built.tsv').write_text(''.join(f'{k}\tok\tabc\n' for k in keys))
+            self.assertEqual(self.java('pending', d, 'abc'), '2 ' + ','.join(keys[:2]))
+            self.assertEqual(self.java('settled', d, 'abc'), '1')
+
     def test_pending(self):
         d = Path(tempfile.mkdtemp(prefix='layerroot_'))
         try:
@@ -362,6 +398,23 @@ class Pending(unittest.TestCase):
             (d / 'cut.lib').write_bytes(lib.read_bytes()[:150])
             self.assertEqual(self.java('drop', d / 'layer', d / 'cut.lib', game), '0')   # a library cut short is not read
         finally: shutil.rmtree(d, ignore_errors=True)
+
+    def test_missing_task_keeps_mesh_and_pixel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = '040074A01BF12000'
+            lib = root / 'dmsh_vk.lib'
+            t, m, p, v = [f'{i:016x}' for i in range(1, 5)]
+            self.library(lib, game, [m, p, v])
+            req = root / 'req'
+            req.mkdir()
+            for k in (t, m, p, v):
+                (req / (k + '.ctl')).touch()
+                (req / (k + '.code')).write_bytes(b'x')
+            (req / 'pairs.tsv').write_text(f'{m}\t{p}\n{v}\t{p}\n{t}\t{m}\n')
+            self.assertEqual(self.java('verifyonly', root, lib, game), 'true ' + v)
+            self.assertEqual(self.java('drop', root, lib, game), '1')
+            self.assertEqual(sorted(f.stem for f in req.glob('*.ctl')), [t, m, p])
 
     def test_drop_preserves_stage_repairs(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,8 +4,8 @@
     python3 shader_layer.py --game <title ID> --root <layer folder> [--build]
 
 The host (dm/gfx/vk_android/vka_shader.c, DM_VK_LAYER) writes, for a program with a shader the library lacks, the control section and code of each of the program's stages
-to <layer folder>/req/<key>.ctl and <key>.code, and the pairs (vertex key, pixel key) of its stages to <layer folder>/req/pairs.tsv. This tool makes a package of those records, a
-temporary profile folder that is the game's own with a shader_map.tsv of the requests (and their pairs added to shader_pairs.tsv) and runs vk_android_build.py on them
+to <layer folder>/req/<key>.ctl and <key>.code, and the pairs (vertex/pixel, mesh/pixel, task/mesh) of its stages to <layer folder>/req/pairs.tsv. This tool makes a package of those records, a
+temporary profile folder that is the game's own with a shader_map.tsv of the requests (their pairs and any missing workgroup and mesh facts) and runs vk_android_build.py on them
 (DM_GAMES_DIR + DM_GAMES_FIRST: the build tool reads that profile), so every module is the one a full build makes of the same shader. The library is
 <layer folder>/lib/v-<DMSH_VK_CHAIN>/dmsh_vk.lib; the prepared library (shaders/v-<V>/) is never touched, and this file is not one of the chain's files, so no library version moves.
 The build's results are one file per shader (<layer folder>/lib/v-<V>/results), so a rerun with more requests translates only the new ones. What each version built is its own
@@ -39,7 +39,7 @@ import game as G           # noqa: E402
 import dmsh_chain          # noqa: E402
 
 LONG = {'vs': 'vertex', 'hs': 'hull', 'ds': 'domain', 'gs': 'geometry', 'ps': 'pixel', 'cs': 'compute', 'ts': 'task', 'ms': 'mesh'}
-OWN = ('shader_map.tsv', 'shader_pairs.tsv', 'shader_seen.tsv', 'vk_delta.tsv')   # the tables the layer's profile makes itself (the manifest is the game's full build's)
+OWN = ('shader_facts.tsv', 'shader_map.tsv', 'shader_pairs.tsv', 'shader_seen.tsv', 'vk_delta.tsv')   # the tables the layer's profile makes itself (the manifest is the game's full build's)
 STATE = 'layer_state.json'   # in lib/v-<V>/: the inputs digests and vertex pairs of the last run, saved as it starts (carry_results)
 BUILT_PAIRS = 'built_pairs.tsv'   # pairs in the published library, updated only after a successful build
 BUILT = 'built.tsv'          # in lib/v-<V>/: what that version built (write_built); <layer folder>/built.tsv is the older place, read for its rows of that version
@@ -56,7 +56,7 @@ def chain_version():
 
 
 def read_requests(req, game, now=None, grace=GRACE_S):
-    """({key: (control, code path, stage)} in request order, [problems], [(vertex key, pixel key)]) of a request folder.
+    """({key: (control, code path, stage)} in request order, [problems], [(producer key, consumer key)]) of a request folder.
     A pair of files whose bytes do not hash to the name (a control file cut short when the game's process was stopped, a code file gone) is a problem; when it is older than
     grace seconds its files are removed, so the host writes the request again when the game next asks for the program (it skips a key whose .ctl exists); a younger one may be
     being written and is left for the next run"""
@@ -98,7 +98,7 @@ def built_path(root, version):
     return Path(root) / 'lib' / f'v-{version or ""}' / BUILT
 
 
-def read_built(root, version=None):
+def read_built(root, version=None, legacy=None):
     """{key: (status, version)} of the version's lib/v-<version>/built.tsv (rows key, ok | fail, the DMSH_VK_CHAIN that built it). Without that file, the rows of that version in
     <root>/built.tsv, the older place every version shared (a row of another version settles nothing here: its shader is not in this version's library). version None: the
     older file as it is (every row)"""
@@ -110,13 +110,30 @@ def read_built(root, version=None):
         c = ln.split('\t')
         if len(c) >= 2 and len(c[0]) == 16:
             v = c[2] if len(c) > 2 else ''
-            if version is None or own or v == version: out[c[0]] = (c[1], v)
+            if version is None or own or v == version:
+                out[c[0]] = (c[1], v)
+                if legacy is not None and c[3:4] != ['facts']: legacy.add(c[0])
     return out
 
 
 def settled(row, version):
     """Whether a built.tsv row settles its request: built, or failed with this version of the tools (a failure is tried once more by the next DMSH_VK_CHAIN: a translator fix)"""
     return row is not None and (row[0] == 'ok' or row[1] == version)
+
+
+def program_links(pairs):
+    """Walk at most two edges in the same direction (task → mesh → pixel), as LayerGuard.related does."""
+    forward, backward = {}, {}
+    for a, b in pairs:
+        forward.setdefault(a, []).append(b)
+        backward.setdefault(b, []).append(a)
+
+    def related(k):
+        for edges in (forward, backward):
+            for m in edges.get(k, ()):
+                yield m
+                yield from edges.get(m, ())
+    return related
 
 
 def pick(reqs, pairs, built, version, batch=None):
@@ -126,12 +143,11 @@ def pick(reqs, pairs, built, version, batch=None):
     done = [k for k in reqs if built.get(k, ('',))[0] == 'ok']
     new = [k for k in reqs if not settled(built.get(k), version)]
     batch = max(BATCH_MIN, len(done) // 2) if batch is None else batch
-    mate = {}
-    for v, p in pairs: mate.setdefault(v, []).append(p); mate.setdefault(p, []).append(v)
+    related = program_links(pairs)
     chosen, seen = [], set(done)
     for k in new:
         if len(chosen) >= batch: break
-        for x in [k] + mate.get(k, []):
+        for x in [k, *related(k)]:
             if x not in seen and not settled(built.get(x), version): seen.add(x); chosen.append(x)
     return done + chosen
 
@@ -170,14 +186,34 @@ def split_requests(reqs, pairs, kept, built):
     """(the keys of an ordinary run, the keys to verify) when a kept library plays: a request whose key the kept library has is only to verify, unless it is built already (the
     layer's entry wins over the library's in the host, so it stays in the layer) or it is paired with a request the kept library lacks (that program takes its stages from the layer
     as before). Every other request is the ordinary run's"""
-    mate = {}
-    for v, p in pairs: mate.setdefault(v, []).append(p); mate.setdefault(p, []).append(v)
+    related = program_links(pairs)
     missing = {k for k in reqs if k not in kept}
-    verify = {k for k in reqs if k in kept and built.get(k, ('',))[0] != 'ok' and not any(m in missing for m in mate.get(k, ()))}
+    verify = {k for k in reqs if k in kept and built.get(k, ('',))[0] != 'ok' and not any(m in missing for m in related(k))}
     return set(reqs) - verify, verify
 
 
-def make_inputs(game, reqs, pairs, work):
+def layer_facts(reqs, pairs, known):
+    """Fill gaps in the profile using the same control and stage relationships as shader_split."""
+    links = {(a, b, st) for a, b in pairs for st, src, dst in (('task', 'ts', 'ms'), ('mesh', 'ms', 'ps'))
+             if reqs[a][2] == src and reqs[b][2] == dst}
+    pixels = {}
+    for _, k, st in links:
+        if st == 'mesh' and k not in pixels:
+            with reqs[k][1].open('rb') as f: pixels[k] = (None, 'ps', None, f.read(0x50), None)
+    for k in sorted(reqs.keys() - known):
+        ctl, path, stage = reqs[k]
+        if stage == 'cs':
+            offset = 0x58 if S.nvn2_ctl(ctl) else 0x748
+            if len(ctl) < offset + 16: continue
+            x, y, z, shared = struct.unpack_from('<4I', ctl, offset)
+            if x and y and z: yield k, {'local': [x, y, z], 'shared': (shared + 15) & ~15}
+        elif stage in ('ms', 'ts') and S.nvn2_ctl(ctl) and len(ctl) >= 0x68:
+            code = path.read_bytes()
+            if stage == 'ms' and len(code) < 0x50: continue
+            yield k, S.mesh_facts(k, stage, ctl, code, pixels, links)
+
+
+def make_inputs(game, reqs, pairs, work, derived=None):
     """<work>/pkg (the package: <stage>_req.bin, one record per key) and <work>/profile/<id>/ (the game's profile with the requests' map and pairs) → (pkg, profile root)"""
     work = Path(work)
     if work.exists(): shutil.rmtree(work)
@@ -197,6 +233,28 @@ def make_inputs(game, reqs, pairs, work):
     (prof / 'shader_map.tsv').write_text('package\tindex\tstage\tdm_ctl_sha16\tsource\n' + '\n'.join(rows) + '\n')
     old = game.table('shader_pairs.tsv'); keep = [ln for ln in old.read_text().splitlines() if ln.strip() and (not ln.startswith('#') or ln.startswith('# cover: '))] if old.is_file() else []
     (prof / 'shader_pairs.tsv').write_text('# the game\'s pairs and the requested programs\' (shader_layer.py)\n' + '\n'.join(keep + [f'{v}\t{p}' for v, p in pairs]) + '\n')
+    source = game.table('shader_facts.tsv')
+    target = prof / 'shader_facts.tsv'
+    candidates = {k for st in ('cs', 'ts', 'ms') for k in by.get(st, ())}
+    known = set()
+    if candidates and source.is_file():
+        with source.open() as f:
+            for line in f:
+                k = line.partition('\t')[0]
+                if k in candidates: known.add(k)
+    if candidates - known:
+        extra = dict(layer_facts(reqs, pairs, known))
+        if extra:
+            if derived is not None: derived.update(extra)
+            with target.open('w') as out:
+                if source.is_file():
+                    with source.open() as f:
+                        last = ''
+                        for last in f: out.write(last)
+                        if last and not last.endswith('\n'): out.write('\n')
+                for k, row in extra.items():
+                    out.write(k + '\t' + json.dumps(row, sort_keys=True, separators=(',', ':')) + '\n')
+    if not target.exists() and source.is_file(): target.symlink_to(source)
     return pkg, prof.parent
 
 
@@ -375,7 +433,12 @@ def main(argv=None):
     reqs, bad, pairs = read_requests(root / 'req', game)
     for b in bad: print(f'[RED] shader_layer: {b}', file=sys.stderr)
     if not reqs: print('shader_layer: no requests'); return 2 if bad else 0
-    built = read_built(root, version)
+    legacy = set()
+    built = read_built(root, version, legacy)
+    # Keep successful stages in the next library, even when there are more than a batch.
+    retry = {k for k in legacy.intersection(reqs) if reqs[k][2] in ('cs', 'ts', 'ms')}
+    for k in retry:
+        if built[k][0] != 'ok': del built[k]
     kept_lib = None
     if a.kept:   # a kept library plays: what it covers is verified in runs of their own, never in the ordinary ones (the missing shaders come first)
         kept_lib = Path(a.kept) / 'dmsh_vk.lib'
@@ -397,19 +460,23 @@ def main(argv=None):
     except FileNotFoundError: published_pairs = set()
     todo = [k for k in keys if built.get(k, ('',))[0] != 'ok']
     new_pairs = sum(f'{v}\t{p}' not in published_pairs for v, p in run_pairs)
-    if not todo and not new_pairs: print(f'shader_layer: {len(reqs)} requests, every one settled'); return 0
+    if not todo and not new_pairs and not retry.intersection(keys): print(f'shader_layer: {len(reqs)} requests, every one settled'); return 0
     run = {k: reqs[k] for k in keys}
     work = Path(a.work) if a.work else Path(tempfile.gettempdir()) / f'shader_layer_{game.id}'   # (not under root: the phone's shared storage takes no symlinks; TMPDIR is the app's cache)
-    pkg, profs = make_inputs(game, run, run_pairs, work)
+    derived = {}
+    pkg, profs = make_inputs(game, run, run_pairs, work, derived)
     print(f'shader_layer: {len(run)} shaders ({len(todo)} new of the {len(reqs) - (len(run) - len(todo))} not built yet, in the order asked), {len(run_pairs)} pairs ({new_pairs} new), package {pkg}')
     if not a.build: return 0
     game_in, layer_in = dmsh_chain.inputs(game), dmsh_chain.inputs(G.Game(profs / game.id))
     partners = vs_partners(profs / game.id, run)
+    # Carrying an old result to a new digest must never hide newly derived facts.
+    for k, (_, _, stage) in run.items():
+        if stage in ('cs', 'ts', 'ms'): partners[k] = ['facts', derived.get(k), *partners.get(k, [])]
     lib = root / 'lib'; lib.mkdir(exist_ok=True)
     try: state = json.loads((vdir / STATE).read_text())
     except (OSError, ValueError): state = None
     c, r = carry_results(vdir / 'results', state, game_in, layer_in, partners)
-    if c or r: print(f'shader_layer: {c} results of the last run kept for the new request tables, {r} vertex shaders with new pairs translated again')
+    if c or r: print(f'shader_layer: {c} results of the last run kept for the new request tables, {r} shaders with changed facts or pairs translated again')
     # The state of this run, before it starts: every result it writes has this digest and, for a vertex shader, these pairs, so a run killed half way (lmkd, a Prepare that
     # stopped it) leaves results the next run carries over; saved after the carry, which made the results of the last state this one's
     save_state(vdir, game_in, layer_in, partners)
@@ -468,11 +535,13 @@ def write_built(root, keys, version=''):
     status = {}
     try: status.update({r['key']: r['st'] for r in json.loads((root / 'lib' / f'v-{version}' / '_vk_build.json').read_text())})
     except (OSError, ValueError, KeyError, TypeError): pass
-    rows = {k: v for k, v in read_built(root, version).items() if (root / 'req' / f'{k}.ctl').is_file()}
+    legacy = set()
+    rows = {k: v for k, v in read_built(root, version, legacy).items() if (root / 'req' / f'{k}.ctl').is_file()}
     for k in keys: rows[k] = ('ok' if status.get(k) == 'ok' else 'fail', version)
+    legacy.difference_update(keys)
     out = built_path(root, version); out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(BUILT + '.tmp')
-    tmp.write_text(''.join(f'{k}\t{st}\t{v}\n' for k, (st, v) in sorted(rows.items())))
+    tmp.write_text(''.join(f'{k}\t{st}\t{v}' + ('\n' if k in legacy else '\tfacts\n') for k, (st, v) in sorted(rows.items())))
     os.replace(tmp, out)
 
 

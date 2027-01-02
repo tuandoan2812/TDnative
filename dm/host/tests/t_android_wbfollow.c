@@ -53,6 +53,9 @@ int main(void) {
     CHECK(wbf_follows(0, 1, 0, 0, 5) == 1, "a linear texture the GPU never wrote stopped following its storage");
     CHECK(wbf_follows(1, 1, 0, 10, 10) == 1, "a GPU-written linear texture whose copy-back has run ignores the CPU's later writes (blank glyph cache)");
     CHECK(wbf_follows(1, 1, 0, 10, 12) == 1, "a GPU-written linear texture whose copy-back ran long ago ignores the CPU's later writes");
+    // Queue two frames before replay. The next frame uploads CPU edits after the first copy completes.
+    uint64_t copy = 10, reserved = copy + 1;
+    CHECK(wbf_follows(1, 1, 0, copy, copy) && !wbf_follows(1, 1, 0, reserved, copy), "copy completion confused with queue tail");
     CHECK(wbf_follows(1, 1, 0, 10, 9) == 0, "re-uploaded before its copy-back ran on the GPU: the storage still held older bytes than the image");
     CHECK(wbf_follows(1, 1, 1, 10, 12) == 0, "re-uploaded while a newer copy-back is queued: the GPU's latest write would be lost");
     CHECK(wbf_follows(1, 1, 0, 0, 12) == 0, "re-uploaded though no copy-back ever ran (the storage never held the GPU's content)");

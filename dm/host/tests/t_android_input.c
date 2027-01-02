@@ -6,7 +6,44 @@
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+static void t_radius(void) {
+    nxin_pad p = {.ly = -0.8f, .rx = 0.48f, .ry = 0.64f};
+    uint64_t b; int32_t x, y, u, v;
+    nxin_pad_out(&p, 0.1f, &b, &x, &y, &u, &v);
+    int baseline = y;
+    CHECK(y > 0.77f * DM_STICK_MAX && y < 0.78f * DM_STICK_MAX, "uncalibrated");
+    p.full = 0.8f;
+    nxin_pad_out(&p, 0.1f, &b, &x, &y, &u, &v);
+    CHECK(!x && y == DM_STICK_MAX, "calibrated up");
+    CHECK(fabsf(u - 0.6f * DM_STICK_MAX) < 1 && fabsf(v + 0.8f * DM_STICK_MAX) < 1, "diagonal");
+    nxin_stick(0.45f, 0, 0.1f, p.full, &x, &y);
+    CHECK(fabsf(x - DM_STICK_MAX * 0.5f) < 1 && !y, "linear midrange");
+    nxin_stick(0, -0.1f, 0.1f, p.full, &x, &y);
+    CHECK(!x && !y, "dead zone");
+    nxin_stick(0, -0.8f, 0.1f, 0.1f, &x, &y);
+    CHECK(y == baseline, "invalid span");
+}
+
+static void t_stick_samples(void) {
+    nxin_pad pad = {0}, event = {0};
+    int axis = AA_Y;
+    float value = -0.8f;
+    nxin_pad_axes(&event, &axis, &value, 1);
+    pad = event;
+    CHECK(nxin_stick_sample(&event), "nonzero axis sample");
+    for (int down = 1; down >= 0; down--) {
+        nxin_pad_key(&pad, AK_BUTTON_A, down, 0);
+        CHECK(pad.ly == value && !nxin_stick_sample(NULL), "key event retains stick without a sample");
+    }
+    event = (nxin_pad){0};
+    axis = AA_LTRIGGER;
+    value = 1;
+    nxin_pad_axes(&event, &axis, &value, 1);
+    CHECK(!nxin_stick_sample(&event), "trigger alone is not a stick sample");
+}
+
 static void t_keys(void) {
+    t_radius();
     // by position: Android's bottom / right / left / top are the Switch's B / A / Y / X
     CHECK(nxin_key_button(AK_BUTTON_A, 0) == DM_BTN_B && nxin_key_button(AK_BUTTON_B, 0) == DM_BTN_A, "A / B by position");
     CHECK(nxin_key_button(AK_BUTTON_X, 0) == DM_BTN_Y && nxin_key_button(AK_BUTTON_Y, 0) == DM_BTN_X, "X / Y by position");
@@ -70,6 +107,7 @@ static void t_touch(void) {
     }
     CHECK((all & 0xffff) == (0xffff & ~(DM_BTN_LS | DM_BTN_RS)), "every button but the stick clicks: %#llx", (unsigned long long)all);
     CHECK(stick(&t, 0) >= 0 && stick(&t, 1) >= 0, "two sticks");
+    t.mouse = 1;   // enabled controls and a mouse finger can coexist
     // press A, hold the left stick to the right, touch the picture with a third finger
     const nxhost_touch_control *A = &t.c[ctl(&t, DM_BTN_A)], *L = &t.c[stick(&t, 0)];
     CHECK(nxin_touch_event(&t, AM_DOWN, 7, A->x, A->y) == 1, "A down drives the pad");
@@ -241,7 +279,7 @@ static void t_sensor_skew(void) {
 int main(void) {
     t_sensor_skew();
     t_map(); t_fit();
-    t_keys(); t_pad(); t_touch(); t_layout(); t_motion(); t_shake();
+    t_stick_samples(); t_keys(); t_pad(); t_touch(); t_layout(); t_motion(); t_shake();
     if (fails) { printf("t_android_input: %d failures\n", fails); return 1; }
     printf("t_android_input: ok\n");
     return 0;

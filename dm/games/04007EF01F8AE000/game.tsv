@@ -8,6 +8,7 @@ program_id	04007EF01F8AE000
 
 # ---- App ----
 name	Fire Emblem Fortune's Weave
+touch_mouse	joycon
 ipa	FireEmblemFortunesWeave.ipa
 app_category	public.app-category.role-playing-games
 pad_layout	full

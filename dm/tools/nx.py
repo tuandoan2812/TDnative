@@ -4,10 +4,11 @@ The file is only ever read. An archive holds already-decrypted games: no keys ar
 
 An archive is taken where a .nup is (dm/tools/nup.py opens a file whose magic is `NXAR` as an Nx, a subclass of nup.Nup), by the same names:
 `<file>.nx:<selector>[/<path in the package>]`, split at the last `.nx:`, the selector being `base`, `update/<numeric_content_version>` or
-`addon/<16 hex digits>`. A package is one snapshot of the application's main program (base 0, update 1, standalone update 3 as a base-less update) or an add-on
+`addon/<16 hex digits>`. A package is one snapshot of the application's main program (base 0, update 1, standalone update 3 as a base at version zero or a base-less update otherwise) or an add-on
 snapshot (DLC 2 with ADDON_TITLE_ID); its root is the snapshot's root directory, which holds `exefs/`, `romfs/`, `data/` and `program1`...`program15/` as a folder
 dump's version folder does. Programs (android/NX.md "Programs"): every NxProgram of the game has its own packages, program n being the one whose ID's low
-nibble is n and program 0 the one whose ID is the application's (else the lowest index); `<file>.nx:program<n>/<selector>[/<path>]` names program n's package
+nibble is n and program 0 the one whose ID is the application's (else the lowest index; the Switch 1 version beside the Switch 2 one of the same number is left
+out); `<file>.nx:program<n>/<selector>[/<path>]` names program n's package
 (program_packages(n)), a selector without it program 0's (packages, as nup.Nup's). Add-ons are the application's, the same under every program. romfs.py's Path / open / os / mmap take these paths, so pack_dump.py, pack_android.py, shader_split.py and romfs_image.py read them.
 
 Open (Nx()) checks, before any value is used: both header slots (CRC-32C, versions, required feature bit 0 only, reserved bytes, section ranges; the valid slot with the
@@ -570,6 +571,13 @@ class Nx(nup.Nup):
         if self.app:
             progs = list(self.app['programs'])
             if not progs: raise Error(f'application {self.app["id"]:016X} has no program')
+            # the Switch 1 version beside the Switch 2 one of the same number (Hollow Knight: Silksong, 010013C00E930000 and 040013C00E930000) is left out
+            ids = set()
+            for p in progs:
+                pid = self.programs[p][0]
+                if pid in ids: raise Error(f'duplicate program ID {pid:016X}')
+                ids.add(pid)
+            progs = [p for p in progs if self.programs[p][0] >> 56 != 1 or self.programs[p][0] + (3 << 56) not in ids]
             for p in progs:
                 n = self.programs[p][0] & 0xF
                 if n in self.program_table:
@@ -618,7 +626,8 @@ class Nx(nup.Nup):
                 if s.addon_title_id is None: raise Error(f'{what} has no add-on title ID (a native DLC import): this reader names add-ons by title ID')
                 p = Package(i, s.addon_title_id, s.root, ex, ro, s.version, ADDON, 0, s)
             else:
-                p = Package(i, pid, s.root, ex, ro, s.version, BASE if s.type == T_BASE else UPDATE, 1 if s.type == T_STANDALONE else 0, s)
+                base = s.type == T_BASE or s.type == T_STANDALONE and not s.version   # a whole game of version 0 is the base, as in an NSP (nsp.py)
+                p = Package(i, pid, s.root, ex, ro, s.version, BASE if base else UPDATE, 1 if s.type == T_STANDALONE and not base else 0, s)
             p.program = None if s.type == T_DLC else pid & 0xF if pid != self.program_id else 0
             self.all_packages.append(p)
             return p
@@ -930,7 +939,7 @@ def main():
     if not args or args[0] in ('-h', '--help'): print(__doc__); return
     try:
         n = nup.open_nup(args[0]); cmd = args[1] if len(args) > 1 else 'packages'
-        if not getattr(n, 'programs_inside', False): raise Error(f'{args[0]}: not an NX archive')   # nup.py's nx.Nx (this file run as __main__ is another module)
+        if not is_nx(args[0]): raise Error(f'{args[0]}: not an NX archive')   # by its magic: programs_inside is also true of a .nup with several base packages
         if cmd == 'packages':
             if n.app: print(f'# application {n.app["id"]:016X}' + (f' {n.title}' if n.title else '') + (f' ({n.publisher})' if n.publisher else '')
                             + f', program {n.program_id:016X}, generation {n.header.generation}, version (0,{n.header.minor})')

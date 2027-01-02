@@ -6,9 +6,10 @@ file size are rewritten, a few KiB. The old block stays as dead bytes. Records o
 A failure part way truncates the file back to its old size and puts the old TOC and superblock back; a run killed part way leaves bytes past the size the superblock
 states (the superblock is written last), which the next run cuts off before it starts. Setting what the block already holds changes nothing.
 
-Usage: scripts/nup_meta.py <file.nup> [--package base|update/<version>|addon/<title ID>] [--icon image.jpg|png] [--title T] [--version V] [--publisher P]
+Usage: scripts/nup_meta.py <file.nup> [--package base|update/<version>|addon/<title ID>|program<n>/...] [--icon image.jpg|png] [--title T] [--version V] [--publisher P]
        nup_meta.py <file.nup> --show
-The package defaults to the base (else the first). The cards read the icon, title and publisher from the base, the version from the newest update.
+The package defaults to the base (else the first). In a file with several programs (a Switch 2 Edition beside the original game) program 1's are program1/base and
+program1/update/<version>; --show lists every program's packages under these names. The cards read the icon, title and publisher from the base, the version from the newest update.
 The icon is the image file as it is: a JPEG or PNG, 256x256 like on the console."""
 import argparse, hashlib, os, struct, sys
 from pathlib import Path
@@ -30,22 +31,28 @@ def records(b):
     return out
 
 
+def label(p):
+    """The name --package takes: the selector, with its program in front in a file with several (nup.py _programs)"""
+    return (f'program{p.program}/' if p.program else '') + (p.selector or nup.KINDS.get(p.kind, f'kind {p.kind}'))
+
+
 def pick(n, sel):
     if sel is None:
         for p in n.packages:
             if p.kind == nup.BASE: return p
         return n.packages[0]
-    for p in n.packages:
-        if p.selector == sel: return p
-    raise nup.Error(f'{n.path}: no package {sel} (has {", ".join(p.selector for p in n.packages)})')
+    if n.programs_inside: sel = sel.removeprefix('program0/')
+    for p in n.all_packages:
+        if p.selector and label(p) == sel: return p
+    raise nup.Error(f'{n.path}: no package {sel} (has {", ".join(label(p) for p in n.all_packages)})')
 
 
 def show(path):
     n = nup.open_nup(path)
     with open(path, 'rb') as f:
-        for i, p in enumerate(n.packages):
-            moff, msize = nup.PKG.unpack_from(n.toc, n.o_pkg + nup.PKG.size * i)[9:11]
-            print(f'{p.selector}: ' + ('no meta block' if not msize else f'meta block {msize} bytes'))
+        for p in n.all_packages:   # every program's; the record is p.index, not the place in a list of one program's packages
+            moff, msize = nup.PKG.unpack_from(n.toc, n.o_pkg + nup.PKG.size * p.index)[9:11]
+            print(f'{label(p)}: ' + ('no meta block' if not msize else f'meta block {msize} bytes'))
             if not msize: continue
             f.seek(moff)
             for t, d in records(f.read(msize)):
@@ -86,7 +93,7 @@ def set_meta(path, sel, icon, title, version, publisher):
     keep = [(t, d) for t, d in recs if t + sh not in new]
     block = b''.join(REC.pack(t, 0, len(d)) + d for t, d in keep + [(t - sh, d) for t, d in new.items()])
     if sorted(keep + [(t - sh, d) for t, d in new.items()]) == sorted(recs):
-        print(f'{path}: {pkg.selector} already holds this, nothing changed'); return False
+        print(f'{path}: {label(pkg)} already holds this, nothing changed'); return False
     if len(block) > 8 << 20: raise nup.Error('the meta block would be over 8 MiB')
 
     with open(path, 'r+b') as fh:
@@ -109,7 +116,7 @@ def set_meta(path, sel, icon, title, version, publisher):
             raise
         finally: nup.forget(path)   # written: the next open stats it again (nup.stat reuses a stat for 2 s)
     nup.open_nup(path)   # the result must read back as a valid file
-    print(f'{path}: {pkg.selector} meta block {msize} -> {len(block)} bytes ({", ".join(NAMES[t] for t in sorted(new))} set)')
+    print(f'{path}: {label(pkg)} meta block {msize} -> {len(block)} bytes ({", ".join(NAMES[t] for t in sorted(new))} set)')
     return True
 
 

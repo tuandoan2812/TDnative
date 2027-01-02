@@ -649,6 +649,13 @@ The rewriter is unchanged: 48 s of rewriting in both runs of Mario Kart 8 Deluxe
 - **Fix:** Reject repeated links within each package or IoStore directory index and require CRA prefix references to go backwards. Limit decompression to one byte beyond the recorded length. Report invalid RomFS names as reader errors.
 - **Found on:** [Peanuts Native preparation audit](https://github.com/igawa6/peanuts-native/commit/b1f0591dad1518e26f946ff7c80965b1d5048a0a), checked with synthetic inputs.
 
+### A NUP table of contents away from the header
+
+- **Symptom:** A complete archive fails the superblock offset check in the launcher, packer or host.
+- **Cause:** The readers assumed the table started at the end of the header.
+- **Fix:** Read the declared table range, verify its digest and exclude it from file extents, even when it follows the files.
+- **Found on:** [Asterwake archive report](https://github.com/Link-248/asterwake/commit/1a6cd37d8), reproduced with a synthetic NUP in `test_nup.py` and `NupJvmTest`.
+
 ### A NUP file uses LZ4B codec 2
 
 - **Symptom:** The readers report an unknown codec when a NUP extent uses LZ4B.
@@ -800,6 +807,14 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Fix:** general. `addon/<title ID>` (and the host's `aoc/<index>`) names the add-on's newest version in `nup.py` (`select`, and the `addon/` listing, which lists each add-on once), `nup_image.h`, `nx_image.h`, `Nup.find` and `Nup.of(ADDON)` (and through them `DumpLayout`'s DLC rows and `GamesFolder`'s add-on IDs). `Nx.java` no longer refuses two versions of an add-on. Two snapshots of one add-on and one version stay ambiguous, an error in every reader.
 - **Check:** `test_nup.py` `test_addon_versions`; `t_fs` (`nx_s2e_tests`: an `.nx` with the add-on at v0 and v131072 mounts v131072 through `addon/<title ID>` and `aoc/1`; one version twice is refused). The launcher's reader opens the real file and resolves `addon/010015100b515001` to v131072, and `nx.py` reads the add-on's RomFS from it.
 - **Found on:** [Super Mario Bros. Wonder - Nintendo Switch 2 Edition](../../dm/games/040015100B514001/README.md#found-on-this-game): add-on `010015100B515001` at v0 and v131072 in the `.nx` (2026-11-23).
+
+### An `.nx` with the Switch 1 and the Switch 2 version of a game is refused
+
+- **Symptom:** an `.nx` that holds the Switch 1 and the Switch 2 version of a game under one number (`010013C00E930000` and `040013C00E930000`) does not open. The launcher says "two programs of application 010013C00E930000 are both program 0, which this app cannot tell apart". The tools say `programs 010013C00E930000 and 040013C00E930000 both have index 0`.
+- **Cause:** a program's index is the low nibble of its ID, and the two IDs differ in the platform byte only. NXConvert files both under the Switch 1 version's ID as the application, and the Switch 2 version, which has no update, as a standalone update of version 0. The host's reader took the program of the application's ID, which would have been the Switch 1 version's RomFS.
+- **Fix:** general, in `nx.py`, `Nx.java` and `nx_image.h`. Of two programs whose IDs differ in the platform byte only (01 and 04), the Switch 2 one is read and the Switch 1 one is left out. A version-zero standalone directory snapshot becomes the [base package](../../android/NX.md#packages-and-names). NCA snapshots still use the CNMT. The readers reject duplicate IDs and any other index collision before choosing the default program.
+- **Check:** `test_nx.py` `test_switch_1_version_beside`, `test_android_nx.py` (`besideSwitch1`) and `t_fs` (`nx_beside_tests`). On a Mac with the real file, the three readers open it as `040013C00E930000`, the launcher's import check finds the supported build, and the host's reader lists the same 4,212 RomFS entries as `nx.py`, with 18 files compared by content. Not yet run on a phone.
+- **Found on:** [Hollow Knight: Silksong - Nintendo Switch 2 Edition](../../dm/games/040013C00E930000/README.md#found-on-this-game) 1.0.30000.
 
 ### The phone's split of Camelot's archive takes about an hour on one core
 
@@ -1031,6 +1046,20 @@ The APK build also runs `nxPackToolsCheck` on the generated `tools.zip` before s
 - **Fix:** `smash_arc.files` distinguishes the wrapper from the raw table before decompression; `v1_files` follows the launch directory/data graph, redirects and regional variants. Data records with bit 27 set refer to the appended shared-data array by their low 24 bits; shared-directory ranges locate their real offsets. Using the original directory instead can read only a prefix of an unrelated zstd frame. The reader bounds tables and file ranges and rejects redirect cycles. The basic structural layout was cross-checked with [ArcCross's launch-format reader](https://github.com/Ploaj/ArcCross/blob/master/ArcCross/ARC.cs); the shared-data references were verified against the archive. No game build addresses select it. Both NRO collection and shader splitting use the same reader.
 - **Check:** `dm/tools/tests/test_smash_arc.py` covers launch regional files, redirect deduplication, shared-data resolution, invalid shared/redirect/bounds/region rejections, compressed current-table parity, and end-to-end `nro_collect.py` collection. On base game 1.0.0 ([PR #4141](https://github.com/seedds/nxnative/pull/4141), M4 Pro, macOS 27.2.1): rewrote `main`, `subsdk0`, `sdk` and 84 NROs, prepared 27,689/27,689 Mac shaders, and completed a 2:30 match on Mac.
 - **Found on:** [Super Smash Bros. Ultimate 1.0.0](https://github.com/seedds/nxnative/commit/76493b24).
+
+### Prepare refuses a Switch 2 Edition or finds none of its shaders
+
+- **Symptom:** in an APK with an edition's profile and not the original game's, Add game says "This app version does not include this game" with the original game's title ID, although the card is the edition's.
+- **Cause:** `DumpLayout.find` checked program 0 only, and every Prepare step took program 0's RomFS and code. The split also skipped the add-ons, where an edition keeps its shaders: `DM_SPLIT_DUMP` went by the dump's own title, program 0's.
+- **Fix:** the job records the program (`Job.program`), its check and steps use that program's package (`--program n`), and the split takes program 0's RomFS, the program's own and the add-ons, as `pack_android.py --program` does (`shader_split.split_program` goes by `DM_GAME`).
+- **Found on:** [Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400FF500E34A001/README.md#found-on-this-game).
+
+### A NUP file with two base packages is refused
+
+- **Symptom:** Add game or Build stops with "… has 2 base packages", and `pack_android.py` with "more than one base package", on a `.nup` that holds a Switch 2 Edition beside the original game.
+- **Cause:** the readers took a `.nup` to hold one program. An edition whose package is a base of its own (not an update of program 0) makes a second base in the file.
+- **Fix:** the packages are parted by program, from the low nibble of their title IDs, as in an `.nx`; program n is named `program<n>/base`. Bases of different games, a repeated program and a file without program 0 are still refused ([NUP.md, Programs](../../android/NUP.md#programs)).
+- **Found on:** [Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition](../../dm/games/0400FF500E34A001/README.md#found-on-this-game).
 
 ### NUP update omits main.npdm
 

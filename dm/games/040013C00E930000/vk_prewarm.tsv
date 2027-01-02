@@ -1,0 +1,7 @@
+recipe	1
+build	v0	main=6b6a7a79c9f2d96be0115cd1901eb0db	sdk=dfb937c3d3e764f8393c5ce38dd276bf
+# Measured Android pipeline requests, in descending order of observed wait.
+state	1	cfmt0=37	dfmt=129	sfmt=129	ncolor=1	samples=1	topo=3	att0.en=1	att0.src=1	att0.dst=7	att0.srca=1	att0.dsta=7	att0.mask=15
+draw	1	cbe6db72731d17eb	5305629c777ea3a7	wait_us=10561
+state	2	cfmt0=37	dfmt=130	sfmt=130	ncolor=1	samples=1	topo=3	att0.en=1	att0.src=1	att0.dst=7	att0.srca=1	att0.dsta=7	att0.mask=15
+draw	2	7e50199edb320963	5801601c3a25a606	wait_us=2449

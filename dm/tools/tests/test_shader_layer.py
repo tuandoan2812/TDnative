@@ -60,6 +60,68 @@ class Layer(unittest.TestCase):
         self.assertIn(f'{a}\t{a}', (prof / 'shader_pairs.tsv').read_text())
         self.assertGreater(len((prof / 'shader_pairs.tsv').read_text().splitlines()), 17000)   # the game's own pairs stay
 
+    def test_control_facts(self):
+        ctl = bytearray(nvn2(5, 0)[0])
+        struct.pack_into('<4I', ctl, 0x58, 8, 8, 1, 17)
+        old = bytearray(0x758)
+        struct.pack_into('<4I', old, 0x748, 4, 2, 1, 0)
+        code = self.d / 'code'
+        code.write_bytes(bytes(0x50))
+        mesh = bytearray(ctl)
+        mesh[0x5f] = 3
+        struct.pack_into("<I", mesh, 0x64, 0)
+        req = {'a': (ctl, code, 'cs'), 'b': (old, code, 'cs'), 'c': (ctl[:90], code, 'cs'),
+               'm': (mesh, code, 'ms'), 'p': (ctl, code, 'ps'), 't': (ctl, code, 'ts')}
+        facts = dict(L.layer_facts(req, [('m', 'p'), ('t', 'm')], set()))
+        self.assertEqual(facts['a'], {'local': [8, 8, 1], 'shared': 32})
+        self.assertEqual(facts['b']['local'], [4, 2, 1])
+        self.assertNotIn('c', facts)
+        self.assertEqual(facts['m']['pair'], ['p'])
+        self.assertIn('mesh', facts['m'])
+        self.assertEqual(facts['t']['pair'], ['m'])
+        self.assertNotIn('a', dict(L.layer_facts(req, [], {'a'})))
+        _, profiles = L.make_inputs(self.game, {'a': (ctl, code, 'cs')}, [], self.d / 'work')
+        table = profiles / GAME / 'shader_facts.tsv'
+        self.assertFalse(table.is_symlink())
+        self.assertEqual(json.loads(table.read_text().splitlines()[-1].split('\t')[1]), facts['a'])
+
+    def test_replace_legacy_compute_result_once(self):
+        ctl, code = nvn2(5, 0)
+        ctl = bytearray(ctl)
+        struct.pack_into('<4I', ctl, 0x58, 8, 8, 1, 7)
+        L.S.KEY_SKIP = (0, 0)
+        key = L.S.skey(ctl, code)
+        (self.req / f'{key}.ctl').write_bytes(ctl)
+        (self.req / f'{key}.code').write_bytes(code)
+        version = L.chain_version()
+        table = L.built_path(self.d, version)
+        result = table.parent / 'results' / f'{key}.r'
+        result.parent.mkdir(parents=True)
+        table.write_text(f'{key}\tok\t{version}\n')
+        header = b'{"inputs":"000000000000"}'
+        result.write_bytes(b'DMVKRES1' + struct.pack('<I', len(header)) + header)
+        L.save_state(table.parent, L.dmsh_chain.inputs(self.game), '000000000000', {})
+
+        def rebuild(pkg, lib, env):
+            self.assertFalse(result.exists())
+            profile = Path(env['DM_GAMES_DIR']) / GAME
+            rows = (profile / 'shader_facts.tsv').read_text().splitlines()
+            facts = next(json.loads(l.split('\t')[1]) for l in rows if l.startswith(key))
+            self.assertEqual(facts, {'local': [8, 8, 1], 'shared': 16})
+            (table.parent / '_vk_build.json').write_text(json.dumps([{'key': key, 'st': 'ok'}]))
+            return 0
+
+        with patch.object(L, 'run_build', side_effect=rebuild) as build:
+            for _ in range(2):
+                self.assertEqual(L.main(['--game', GAME, '--root', str(self.d), '--build', '--work', str(self.d / 'work')]), 0)
+            self.assertEqual(build.call_count, 1)
+        self.assertTrue(table.read_text().endswith('\tfacts\n'))
+        state = json.loads((table.parent / L.STATE).read_text())
+        self.assertEqual(state['vs'][key][1], {'local': [8, 8, 1], 'shared': 16})
+        result.write_bytes(b'DMVKRES1' + struct.pack('<I', len(header)) + header)
+        changed = {key: ['facts', {'local': [4, 8, 1], 'shared': 16}]}
+        self.assertEqual(L.carry_results(result.parent, state, state['game'], 'ffffffffffff', changed), (0, 1))
+
     def test_built_tsv(self):
         a = self.put(5, 1); b = self.put(5, 3)
         reqs, _, _ = L.read_requests(self.req, self.game)
@@ -67,7 +129,7 @@ class Layer(unittest.TestCase):
         (root / 'lib' / 'v-x' / '_vk_build.json').write_text('[{"key": "%s", "st": "ok", "err": ""}]' % a)
         L.write_built(root, reqs, 'x')
         own = root / 'lib' / 'v-x' / 'built.tsv'
-        self.assertEqual(own.read_text(), ''.join(f'{k}\t{"ok" if k == a else "fail"}\tx\n' for k in sorted(reqs)))   # a request the build did not report is settled as a failure
+        self.assertEqual(own.read_text(), ''.join(f'{k}\t{"ok" if k == a else "fail"}\tx\tfacts\n' for k in sorted(reqs)))   # a request the build did not report is settled as a failure
         self.assertFalse((root / 'built.tsv').exists())   # each version has its own list
         # a later run of b alone keeps a's row; a row of a key no longer requested goes
         (root / 'lib' / 'v-x' / '_vk_build.json').write_text('[{"key": "%s", "st": "ok", "err": ""}]' % b)
@@ -95,6 +157,13 @@ class Layer(unittest.TestCase):
         self.assertEqual(len(bad), 2)
         self.assertTrue((self.req / 'dead000000000000.ctl').exists())   # young: may be being written
         self.assertFalse((self.req / 'old0000000000000.ctl').exists())   # old: removed, the host asks again
+
+    def test_mesh_batch(self):
+        pairs = [('m', 'p'), ('v', 'p'), ('t', 'm')]
+        reqs = dict.fromkeys('tpvm')
+        self.assertEqual(L.pick(reqs, pairs, {}, 'v1', batch=1), ['t', 'm', 'p'])
+        self.assertEqual(L.split_requests(reqs, pairs, set('pvm'), {}), (set('tmp'), {'v'}))
+        self.assertEqual(L.split_requests(reqs, pairs, set('tmv'), {}), (set(reqs), set()))
 
     def test_pick(self):
         reqs = {k: None for k in ('k1', 'k2', 'k3', 'k4', 'k5', 'k6')}   # in the order asked

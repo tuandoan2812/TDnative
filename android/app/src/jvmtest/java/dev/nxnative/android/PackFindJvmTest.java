@@ -13,7 +13,8 @@ import java.util.List;
  * <ul>
  * <li>the finder: a pack in an ancestor's &lt;id&gt;-work/&lt;any name&gt; is found; one with this APK's library beats one that needs a shader update; one whose
  *     code the judge refuses (another build) is never chosen; another title's pack is ignored; the app's pack is preferred when it fits, but a fitting pack beats
- *     an app pack that needs an update; nothing above the volume root or past LEVELS; a simulated pack is never chosen; a delta update counts only for a dump,
+ *     an app pack that needs an update; of packs made from several versions of one game file the newest version's is chosen, unless the player picked one;
+ *     nothing above the volume root or past LEVELS; a simulated pack is never chosen; a delta update counts only for a dump,
  *     a restamp for any game</li>
  * <li>the folder scan (PackFind.gamesIn and what Add game makes of it): several .nups (made by dm/tools/nup_pack.py), dump subfolders, a title without a
  *     profile, and the folders that are not games (work, pack, empty, two levels deep)</li>
@@ -75,8 +76,20 @@ public final class PackFindJvmTest {
     static final PackFind.Judge BUILD_AA = p -> p.builds.contains("main=aa") ? null : "another build";
 
     static File best(File picked, File app, File game, File root, boolean dump) {
-        PackFind.Found f = PackFind.best(PackFind.candidates(picked, app, game, DKB, root), DKB, dump, BUILD_AA);
+        PackFind.Found f = PackFind.best(PackFind.candidates(picked, app, game, DKB, root), picked, DKB, dump, BUILD_AA);
         return f == null ? null : f.dir;
+    }
+
+    /** best for a dump of a game that the shader layer covers */
+    static File newest(File picked, File app, File game, File root) {
+        return PackFind.best(PackFind.candidates(picked, app, game, DKB, root), picked, DKB, true, BUILD_AA, true).dir;
+    }
+
+    /** The pack folder, made from another version of the game */
+    static File version(File pack, String version) throws IOException {
+        File tsv = new File(pack, "pack.tsv");
+        write(tsv, Files.readString(tsv.toPath()).replace("version\t458752\n", "version\t" + version + "\n"));
+        return pack.getAbsoluteFile();
     }
 
     static boolean same(File a, File b) { return a != null && b != null && a.getAbsoluteFile().equals(b.getAbsoluteFile()); }
@@ -115,7 +128,7 @@ public final class PackFindJvmTest {
         check(best(null, null, game, root, false) == null, "not a dump: the older pack is not usable");
         File xlate = pack(new File(work, "xlate2-pack"), DKB, "aa", cur);
         check(same(best(null, null, game, root, true), xlate), "the ancestor's <id>-work/xlate2-pack (current library) beats the older android-pack");
-        check(PackFind.best(PackFind.candidates(null, null, game, DKB, root), DKB, true, BUILD_AA).tier == PackFind.READY, "ready tier");
+        check(PackFind.best(PackFind.candidates(null, null, game, DKB, root), null, DKB, true, BUILD_AA).tier == PackFind.READY, "ready tier");
 
         // Another game build's pack, current and nearest (the .nup's own folder): never chosen
         File other = pack(new File(nupTest, DKB + "-work/android-pack"), DKB, "bb", cur);
@@ -154,13 +167,32 @@ public final class PackFindJvmTest {
         check(PackFind.shaderTier(older, DKB, false, true) == PackFind.ON_DEMAND, "an older library with no delta (not a dump): plays on demand");
         check(PackFind.shaderTier(inputs, DKB, true, true) == -1, "this version's library of other tables: not on demand (the host loads it)");
         check(PackFind.shaderTier(new File(t, "nothing"), DKB, true, true) == -1, "no pack: no tier, layer or not");
-        PackFind.Found nf = PackFind.best(java.util.Arrays.asList(none), DKB, false, BUILD_AA, true);
+        PackFind.Found nf = PackFind.best(java.util.Arrays.asList(none), null, DKB, false, BUILD_AA, true);
         check(nf != null && nf.dir.equals(none) && nf.tier == PackFind.ON_DEMAND, "the only pack has no library: chosen, on demand");
-        check(PackFind.best(java.util.Arrays.asList(none), DKB, false, BUILD_AA, false) == null, "the same without the layer: none");
-        PackFind.Found nf2 = PackFind.best(java.util.Arrays.asList(none, older, xlate), DKB, true, BUILD_AA, true);
+        check(PackFind.best(java.util.Arrays.asList(none), null, DKB, false, BUILD_AA, false) == null, "the same without the layer: none");
+        PackFind.Found nf2 = PackFind.best(java.util.Arrays.asList(none, older, xlate), null, DKB, true, BUILD_AA, true);
         check(nf2 != null && nf2.dir.equals(xlate) && nf2.tier == PackFind.READY, "a pack with the library wins over on demand and update");
-        PackFind.Found nf3 = PackFind.best(java.util.Arrays.asList(none, older), DKB, true, BUILD_AA, true);
+        PackFind.Found nf3 = PackFind.best(java.util.Arrays.asList(none, older), null, DKB, true, BUILD_AA, true);
         check(nf3 != null && nf3.dir.equals(older) && nf3.tier == PackFind.UPDATE, "an update beats on demand");
+
+        // One game file with the base and its update, and a pack of each: the update's, whatever the folders are called; the picked folder stays the player's choice
+        for (String library : new String[]{cur, "0ld000000001", null}) {
+            File two = new File(root, "two-" + library), g = new File(two, "Game.nx"), w = new File(two, DKB + "-work");
+            write(g, "x");
+            File base = version(pack(new File(w, "a-base"), DKB, "aa", library), "0");
+            File update = version(pack(new File(w, "b-update"), DKB, "aa", library), "786432");
+            File between = version(pack(new File(w, "c-older-update"), DKB, "aa", library), "720896");
+            check(newest(null, null, g, root).equals(update), "the newest version's pack before the first by name (library " + library + ")");
+            check(newest(null, between, g, root).equals(update), "and before the app's pack of an older version");
+            check(newest(base, null, g, root).equals(base), "a picked folder of an older version is kept");
+            version(pack(new File(w, "d-other-build"), DKB, "bb", library), "983040");
+            check(newest(null, null, g, root).equals(update), "a newer version's pack of another build is not chosen");
+        }
+        File twoReady = new File(root, "two-tiers"), g4 = new File(twoReady, "Game.nx");
+        write(g4, "x");
+        File ready = version(pack(new File(twoReady, DKB + "-work/a"), DKB, "aa", cur), "0");
+        version(pack(new File(twoReady, DKB + "-work/b"), DKB, "aa", null), "786432");
+        check(newest(null, null, g4, root).equals(ready), "a pack with this APK's library before a newer version's without one");
 
         // Never above the volume root, never past LEVELS
         File deep = new File(root, "a/b/c/d/e");

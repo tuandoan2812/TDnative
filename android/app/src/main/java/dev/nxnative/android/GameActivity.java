@@ -220,7 +220,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // Auto with a gamepad connected, or Off: the handle goes with the controls (Back or a gamepad's Home button opens the menu, and the panel from it)
         controls.onSwitch = v -> updateHandle(v);
         controls.setMode(TouchControls.mode(this, id));
-        if (TouchControls.touchMouseGame(id)) { controls.sendMouseSettings(); controls.setTouchInput(TouchControls.touchInput(this, id)); }   // Touch input (game.tsv touch_mouse): its Mouse settings first, then Mouse hides the controls and turns the host's mouse on
+        if (TouchControls.touchMouseGame(id)) { controls.sendMouseSettings(); controls.setTouchInput(TouchControls.touchInput(this, id)); }   // Touch input (game.tsv touch_mouse): its Mouse settings first, then standard Mouse hides the controls and turns the host's mouse on
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> handle.setTranslationY((b - t) * 0.3f - 70 * dp));
         // Paused (pause(): the in-game panel's Pause, or the screen coming back with pause-on-return on): the game is suspended until a tap, or A / Start on a gamepad.
         // Under the panel and its handle, so Stop stays reachable
@@ -1407,7 +1407,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 if (kv.startsWith("DM_TEST_CRASH=")) testCrash = kv.substring(14).trim();
                 if (kv.startsWith("DM_TOUCH_MOUSE=")) touchMouseEnv = kv.substring(15).trim().equals("1");   // as the host reads it: exactly 1
             }
-            if (touchMouseEnv) controls.forceMouse();   // the host's mouse is on for the whole run: the controls are not drawn
+            if (touchMouseEnv) controls.forceMouse();   // the host's mouse is on for the whole run: the profile selects the mouse type
             runCtl = ctl == null || ctl.isEmpty() ? null : ctl;
             controls.setAspect(picAspect);
             controls.setPicture(runStretch = stretch, runPictureSize = picSize);

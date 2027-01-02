@@ -6,8 +6,9 @@
 // update/<numeric_content_version> (an update or a standalone update), addon/<16 hex digits> (a DLC snapshot with ADDON_TITLE_ID) or the host's own
 // aoc/<index> (the add-on whose title ID's low 12 bits are the index); with none, the newest update's RomFS, else the base's. Each NxProgram of the
 // game has its own packages: "program<n>/<selector>" names program n's (n = program_id & 0xf: "<file>.nx:program1/update/327680/romfs", a Switch 2
-// Edition's own program); with no prefix, program 0 (ID = the application's, else the lowest index; not program_kind). Add-ons are the application's,
-// with or without a prefix. "<selector>/program<n>" is a folder inside the package's tree (a nested view: "<file>.nx:base/program1/romfs").
+// Edition's own program); with no prefix, program 0 (ID = the application's, else the lowest index; not program_kind). The Switch 1 version beside the
+// Switch 2 one of the same number is left out, and a standalone update of version 0 is the base. Add-ons are the application's, with or without a prefix.
+// "<selector>/program<n>" is a folder inside the package's tree (a nested view: "<file>.nx:base/program1/romfs").
 // The file part may be "fd:<n>/<name>" (nup_image.h nup_fd_spec).
 // nup_split takes these forms; nup_image_open hands a file that begins with "NXAR" to nx_image_open_fd, whatever its name.
 //
@@ -531,17 +532,31 @@ static romfs_img *nx_image_open_fd(int fd, uint64_t fsize, const char *file, con
         if (g) { if (!ngame++) gapp = i; size_t L = strlen(apps); if (L < sizeof apps - 20) snprintf(apps + L, sizeof apps - L, "%s%016llx", L ? ", " : "", (unsigned long long)nup_u64(a)); }
     }
     if (ngame > 1) NX_BAD("an archive of %d games (applications %s): one game per .nx is read", ngame, apps);
-    // The program: program 0 is the one whose ID is the application's, else the lowest index (program_id & 0xf; not program_kind: NXConvert marks a Switch 2
-    // Edition's program 1 as primary); program n > 0 the one whose index is n. Two programs of the index chosen are ambiguous. An NCA snapshot's programs are
-    // its CNMT's (the Program records' ID offsets), whatever program row it is under
-    uint32_t mainp = NX_NONE;
+    // Resolve each low nibble once, before choosing the default. Only an exact 01/04
+    // platform pair can share a slot. A third row is ambiguous even if it repeats an ID.
+    uint32_t rows[16], mainp = NX_NONE;
+    memset(rows, 0xff, sizeof rows);
     if (gapp >= 0) {
-        const uint8_t *a = cat + o_app + 80ull * gapp; uint32_t fp = nup_u32(a + 12), np = nup_u32(a + 16); int widx = pidx;
-        if (!pidx) for (uint32_t k = 0; k < np && mainp == NX_NONE; k++) if (nup_u64(cat + o_prog + 64ull * (fp + k)) == nup_u64(a)) mainp = fp + k;
-        if (mainp == NX_NONE && np) {
-            if (!pidx) { widx = 16; for (uint32_t k = 0; k < np; k++) if ((int)(nup_u64(cat + o_prog + 64ull * (fp + k)) & 0xf) < widx) widx = (int)(nup_u64(cat + o_prog + 64ull * (fp + k)) & 0xf); }
-            int cnt = 0; for (uint32_t k = 0; k < np; k++) if ((int)(nup_u64(cat + o_prog + 64ull * (fp + k)) & 0xf) == widx) { if (!cnt++) mainp = fp + k; }
-            if (cnt > 1) NX_BAD("the game has %d programs of index %d: ambiguous", cnt, widx);
+        const uint8_t *a = cat + o_app + 80ull * gapp;
+        uint32_t fp = nup_u32(a + 12), np = nup_u32(a + 16), paired = 0;
+        for (uint32_t k = 0; k < np; k++) {
+            uint64_t id = nup_u64(cat + o_prog + 64ull * (fp + k));
+            unsigned idx = id & 15;
+            if (rows[idx] != NX_NONE) {
+                uint64_t prev = nup_u64(cat + o_prog + 64ull * rows[idx]);
+                int pair = (prev >> 56 == 1 && id == prev + (3ull << 56)) ||
+                           (id >> 56 == 1 && prev == id + (3ull << 56));
+                if ((paired & (1u << idx)) || !pair)
+                    NX_BAD("the game has multiple programs of index %u: ambiguous", idx);
+                paired |= 1u << idx;
+                if (id >> 56 == 1) continue;
+            }
+            rows[idx] = fp + k;
+        }
+        mainp = rows[pidx];
+        if (!pidx) for (unsigned i = 0; i < 16; i++) {
+            if (rows[i] == NX_NONE) continue;
+            if (mainp == NX_NONE || nup_u64(cat + o_prog + 64ull * rows[i]) == nup_u64(a)) mainp = rows[i];
         }
     }
     int64_t pick = -1, upick = -1, bpick = -1; uint32_t best = 0; int nmatch = 0, nupd = 0, nbase = 0, unknown = 0;
@@ -568,6 +583,12 @@ static romfs_img *nx_image_open_fd(int fd, uint64_t fsize, const char *file, con
             continue;
         }
         if (!nca && (mainp == NX_NONE || nup_u32(s) != mainp)) continue;
+        // A retained NCA set can contain several CNMT programs, independent of pidx.
+        if (nca && gapp >= 0 && ty != 2) {
+            uint32_t pi = nup_u32(s);
+            if (rows[nup_u64(cat + o_prog + 64ull * pi) & 15] != pi) continue;
+        }
+        if (!nca && ty == 3 && !ver) ty = 0;   // a whole game of version 0 is the base, as in an NSP
         if (ty == 4) { unknown++; continue; }
         // (an NCA snapshot with the same NCAs as the one already taken is that one again: nx_same_ncas)
 #define NX_AGAIN(k) (nca && (k) >= 0 && nx_snap_nca(&M, nup_u32(cat + o_snap + 120ull * (k) + 12)) && nx_same_ncas(&M, nup_u32(s + 12), nup_u32(cat + o_snap + 120ull * (k) + 12)))

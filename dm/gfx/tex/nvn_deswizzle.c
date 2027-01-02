@@ -7,6 +7,7 @@
 // Level / layer start offsets and the actual block height and block depth of this level come from nvn_tex.c; here we only do intra-level addressing and copying.
 #include "nvn_deswizzle.h"
 #include <string.h>
+#include <stdlib.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
@@ -44,6 +45,70 @@ int nvn_deswizzle_geom(const nvn_texdesc *d, unsigned level, unsigned layer,
     *base = (uint64_t)layer * L.layer_size + nvn_tex_level_offset(d, level);
     nvn_tex_level_tiles(d, level, th, td);
     return 0;
+}
+
+int nvn_bl_region(const nvn_texdesc *d, unsigned level, unsigned layer, uint32_t z, uint32_t x, uint32_t y,
+                  size_t width, size_t height, uint8_t *storage, uint8_t *linear, size_t pitch, void (*prepare)(void *, size_t)) {
+    uint32_t rb, rows, slices, bpb; uint64_t base; unsigned th, td;
+    if (level >= 32 || nvn_deswizzle_geom(d, level, layer, &rb, &rows, &slices, &base, &th, &td, &bpb)) return -1;
+    if (z >= slices || x >= rb || y >= rows || !width || width > rb - x || !height || height > rows - y ||
+        pitch < width || (height - 1) > (SIZE_MAX - width) / pitch) return -1;
+    // A whole slice of a 2D texture can use the vectorized full-level reader directly.
+    if (!prepare && slices == 1 && width == rb && height == rows)
+        return nvn_deswizzle(d, level, layer, storage, linear, pitch);
+    uint32_t stride = nvn_tex_level_gobs(d, level) * 64;
+    if (stride < rb) stride = rb;
+    int order = nvn_gob_order(d);
+    uint32_t band = 8u << th;
+    int contiguous = slices == 1 && !x && width == rb;
+    for (size_t j = 0; j < height; j++) {
+        uint32_t r = y + j;
+        if (prepare && (!j || (!contiguous && !(r % band)))) {
+            // The first and last bytes bound the addressed pieces within one block row.
+            // At full width adjacent block rows of a 2D image are contiguous.
+            uint32_t end = y + height - 1;
+            if (!contiguous) {
+                uint32_t last = r | (band - 1);
+                if (end > last) end = last;
+            }
+            uint64_t lo = nvn_bl_offset(x, r, z, stride, rows, th, td, order);
+            uint64_t hi = nvn_bl_offset(x + width - 1, end, z, stride, rows, th, td, order);
+            prepare(storage + base + lo, hi - lo + 1);
+        }
+        for (size_t i = 0; i < width;) {
+            uint32_t col = x + i;
+            size_t n = 16 - col % 16;
+            if (n > width - i) n = width - i;
+            uint8_t *tile = storage + base + nvn_bl_offset(col, r, z, stride, rows, th, td, order);
+            uint8_t *row = linear + j * pitch + i;
+            if (prepare) memcpy(tile, row, n);
+            else memcpy(row, tile, n);
+            i += n;
+        }
+    }
+    return 0;
+}
+
+int nvn_bl_read_region(const nvn_texdesc *d, unsigned level, unsigned first, unsigned count, uint32_t x, uint32_t y,
+                       size_t width, size_t height, const uint8_t *storage, size_t size, uint8_t *dst, size_t row, size_t img) {
+    if (!count || !width || !height || row < width || height - 1 > (SIZE_MAX - width) / row) return -1;
+    size_t span = (height - 1) * row + width;
+    if (count > 1 && (img < span || count - 1 > (SIZE_MAX - span) / img)) return -1;
+    span += (count - 1) * img;
+    // A row can overwrite tiles needed by a later row or slice. Stage just the requested
+    // bytes in that case, keeping caller padding intact and ordinary reads allocation-free.
+    uintptr_t a = (uintptr_t)storage, b = (uintptr_t)dst;
+    int overlap = a <= b ? b - a < size : a - b < span;
+    uint8_t *tmp = overlap ? malloc(width * height * count) : NULL;
+    if (overlap && !tmp) return -1;
+    int volume = d->target == 2, rc = 0;
+    for (unsigned i = 0; i < count && !rc; i++)
+        rc = nvn_bl_region(d, level, volume ? 0 : first + i, volume ? first + i : 0, x, y, width, height,
+                           (uint8_t *)storage, tmp ? tmp + i * width * height : dst + i * img, tmp ? width : row, NULL);
+    if (tmp && !rc) for (unsigned i = 0; i < count; i++) for (size_t j = 0; j < height; j++)
+        memcpy(dst + i * img + j * row, tmp + (i * height + j) * width, width);
+    free(tmp);
+    return rc;
 }
 
 static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *bl, uint8_t *lin, size_t pitch, int to_linear, uint32_t y0, uint32_t y1) {

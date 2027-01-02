@@ -467,6 +467,38 @@ class Programs(unittest.TestCase):
             self.assertEqual((packs['nx'] / f'{m}.patched.bin').read_bytes(), (packs['folder'] / f'{m}.patched.bin').read_bytes(), m)
             self.assertEqual((packs['nx'] / f'{m}.android.key').read_text(), (packs['folder'] / f'{m}.android.key').read_text(), m)
 
+    def test_switch_1_version_beside(self):
+        """Hollow Knight: Silksong's archive: 010013C00E930000 (the application's ID, a base and an update) and 040013C00E930000 (a standalone update of version 0),
+        both with index 0. The Switch 2 version is the game and its version 0 the base; the Switch 1 version is left out"""
+        one, two = 0x010013C00E930000, 0x040013C00E930000
+        def archive(name, *programs):
+            d = self.root / name
+            for i, (pid, versions) in enumerate(programs):
+                for v in versions:
+                    r = d / v / f'program/{i}'; (r / 'exefs').mkdir(parents=True); (r / 'romfs').mkdir()
+                    (r / 'exefs/main').write_bytes(module(f'{pid:x}{v}'.encode())); (r / 'exefs/main.npdm').write_bytes(npdm(pid)); (r / 'romfs/x.txt').write_text(f'{pid:x} {v}')
+            return write_nx(d, self.root / f'{name}.nx', '--app-id', f'{programs[0][0]:016X}')
+        f = archive('beside', (one, ('base', 'updates/589824')), (two, ('updates/0',)))
+        n = nx.Nx(f)
+        self.assertEqual((n.app['id'], [r[0] for r in n.programs], [s.type for s in n.snapshots]), (one, [one, two], [nx.T_BASE, nx.T_UPDATE, nx.T_STANDALONE]))
+        self.assertEqual((n.program_id, n.program_indexes(), [(p.selector, p.title_id, p.flags) for p in n.packages]), (two, [0], [('base', two, 0)]))
+        self.assertEqual(romfs.Path(f'{f}:base/romfs/x.txt').read_text(), '40013c00e930000 updates/0')
+        self.assertEqual(nup.default_romfs(f), f'{f}:base/romfs')
+        self.assertEqual(pack_dump.scan(f)[0], two)
+        for gone in ('update/589824', 'update/0', 'program1/base'): self.assertFalse(romfs.Path(f'{f}:{gone}').exists(), gone)
+        # the Switch 2 version's own base and update, named by its own ID; a Switch 1 version alone; two other programs of one index
+        f = archive('own', (two, ('base', 'updates/65536')), (one, ('base', 'updates/589824')))
+        self.assertEqual([(p.selector, p.title_id) for p in nx.Nx(f).packages], [('base', two), ('update/65536', two)])
+        self.assertEqual(nx.Nx(archive('alone', (one, ('base',)))).program_id, one)
+        with self.assertRaisesRegex(nx.Error, 'both have index 0'): nx.Nx(archive('clash', (two, ('base',)), (one + 0x10000, ('base',))))
+        # A duplicate Switch 1 row must not disappear when filtering the platform pair.
+        extra = archive('extra', (one, ('base',)), (two, ('updates/0',)), (one + 1, ('base',)))
+        def duplicate(cat):
+            prog_off = nx.CATALOG.unpack_from(cat)[13]
+            struct.pack_into('<Q', cat, prog_off + 2 * nx.PROGRAM.size, one)
+        extra.write_bytes(catalog_patch(bytearray(extra.read_bytes()), duplicate))
+        with self.assertRaisesRegex(nx.Error, 'duplicate program ID'): nx.Nx(extra)
+
 
 def nca_files(n, sel, program=0):
     """The nca.Nca of each NCA (not a record) in the snapshot of package sel"""

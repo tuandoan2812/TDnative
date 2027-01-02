@@ -133,7 +133,7 @@ static vka_shader *variant(vka_shader *s, int gs, const vka_tf_layout **L, int *
     else if (st < 0) snprintf(err, sizeof err, "its control section's capture layout has a form not known");
     else if (vka_shader_is_variant(s) || (s->e->flags & DMSH_VK_F_SUBGROUP)) snprintf(err, sizeof err, "it is a variant already, or has subgroup operations");
     else if (gs && s->gs_fx > 0) snprintf(err, sizeof err, "it writes memory (%d writes under a claim)", s->gs_fx);
-    else if (gs && VKA_ENV("DM_VK_GS_FILL", V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY)) snprintf(err, sizeof err, "its empty runs are filled with a degenerate primitive (DM_VK_GS_FILL), which a capture would write");
+    else if (gs && V.gs_fill) snprintf(err, sizeof err, "its empty runs are filled with a degenerate primitive (DM_VK_GS_FILL), which a capture would write");
     else {
         for (uint32_t b = 0; b < 4 && !err[0]; b++) if (lay.stride[b] && (b >= g_max_bufs || lay.stride[b] > g_max_stride))
             snprintf(err, sizeof err, "buffer %u of stride %u is past the device's %u buffers of stride %u", b, lay.stride[b], g_max_bufs, g_max_stride);
@@ -142,8 +142,7 @@ static vka_shader *variant(vka_shader *s, int gs, const vka_tf_layout **L, int *
                                      : vka_spv_xfb(w, nb / 4, &lay, g_max_loc, &on, err, sizeof err);   // tried here, so a draw only takes a variant whose modules will capture
         int ok = o != NULL; free(w); free(o);
         if (ok && (v = calloc(1, sizeof *v))) {
-            *v = *s; memset(v->mods, 0, sizeof v->mods); memset(v->frz, 0, sizeof v->frz); v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL;
-            v->gs_claim = VK_NULL_HANDLE; v->memu_d = NULL; v->key = s->key ^ VKA_TF_KEY_XOR;
+            vka_shader_clone(v, s); v->key = s->key ^ VKA_TF_KEY_XOR;   // (its modules made from the library's words again whenever needed: vka_tf_prep)
         } else if (ok) snprintf(err, sizeof err, "no memory");
     }
     const char *sn = gs ? "geometry" : "vertex";
@@ -200,7 +199,7 @@ static int stage_get(VkDeviceSize n) {   // the chunk with n bytes free at its `
 }
 
 // ---------- Geometry captures: a slot per control buffer (the replay thread) ----------
-enum { NSLOT = 64, NKLOG = 64 };
+enum { NSLOT = VKA_TF_GS_SLOTS, NKLOG = 64 };
 // bc: its captures since the Begin and how its last End / Pause went, which decide its control's DrawTransformFeedback (vka_tf_gs_bc); open: captures since a Begin
 // not yet ended; used: named by commands since the last commit; fence: the last commit fence of a submission that named it (0 = none yet); last: the frame of its last use
 typedef struct { uint64_t ctl, dst[4]; VkBuffer stg[4]; VkDeviceMemory mem[4]; VkDeviceSize size[4], cap[4]; uint16_t stride[4]; uint32_t mask; vka_tf_gs_bc bc; int noresume, open, used;
@@ -218,7 +217,12 @@ typedef struct { VkBuffer buf; VkDeviceMemory mem; VkDeviceSize bytes; uint64_t 
 static gs_ret *g_ret; static int g_nret, g_cret;
 static struct { uint64_t key; uint32_t done; } g_klog[NKLOG]; static int g_nklog;
 int vka_tf_stage(void) { return g_stage; }
-static int slot_find(uint64_t ctl) { for (int i = 0; i < g_nslot; i++) if (g_slot[i].ctl == ctl) return i; return -1; }
+static int slot_find(uint64_t ctl) {
+    static uint16_t hint[256]; uint16_t *h = &hint[ctl >> 5 & 255];   // (the replay thread's; a control buffer is 32 bytes): where it was found last, checked
+    if (*h < g_nslot && g_slot[*h].ctl == ctl) return *h;
+    for (int i = 0; i < g_nslot; i++) if (g_slot[i].ctl == ctl) { *h = (uint16_t)i; return i; }
+    return -1;
+}
 static int slot_bc(uint64_t ctl) { int k = slot_find(ctl); return k >= 0 && vka_tf_gs_bc_pick(&g_slot[k].bc, g_slot[k].mask) ? k : -1; }   // the slot a DrawTransformFeedback of ctl is drawn (or skipped) by
 static void slot_use(gs_slot *s) { s->used = 1; s->last = vka_frame(); }
 // One line per geometry shader the first time it is captured, and the first time it is refused (a reason of its own once more): the draw's facts
@@ -299,9 +303,9 @@ void vka_tf_commit(uint64_t fence) {   // vka_exec.c sub_commit: what the submis
     for (int i = 0; i < g_nret; i++) if (!g_ret[i].fence) g_ret[i].fence = fence;
     gs_reap();
 }
-// A slot for another control buffer when all are taken: an idle one (vka_tf_gs_evict_pick), its staging kept for the new control (its fence is done). -1 = none
+// A slot for another control buffer once VKA_TF_GS_REUSE are taken: an idle one (vka_tf_gs_evict_pick), its staging kept for the new control (its fence is done). -1 = none
 static int gs_evict(void) {
-    vka_tf_gs_age a[NSLOT];
+    static vka_tf_gs_age a[NSLOT];   // (the replay thread's)
     for (int i = 0; i < g_nslot; i++) a[i] = (vka_tf_gs_age){g_slot[i].open, g_slot[i].used, g_slot[i].fence, g_slot[i].last};
     int k = vka_tf_gs_evict_pick(a, g_nslot, vka_done(), vka_frame(), VKA_TF_GS_IDLE);
     if (k < 0) return -1;
@@ -346,8 +350,9 @@ static vka_shader *gs_capture(vka_shader *const sh[VKA_NSTAGE], const vka_dstate
         if (mask != s->mask) GREF(10, "buffers other than this control's earlier captures since its Begin");
     }
     if (k < 0) {
-        if (g_nslot < NSLOT) { k = g_nslot++; memset(&g_slot[k], 0, sizeof g_slot[k]); }
-        else if ((k = gs_evict()) < 0) GREF(9, "more than %d control buffers of geometry captures, none idle", NSLOT);
+        if (g_nslot >= VKA_TF_GS_REUSE) k = gs_evict();
+        if (k < 0 && g_nslot < NSLOT) { k = g_nslot++; memset(&g_slot[k], 0, sizeof g_slot[k]); }
+        if (k < 0) GREF(9, "more than %d control buffers of geometry captures, none idle", NSLOT);
         g_slot[k].ctl = g_cur_ctl;
         slot_use(&g_slot[k]);   // (stamped at the next commit, so even a slot refused below can be given away later)
     }

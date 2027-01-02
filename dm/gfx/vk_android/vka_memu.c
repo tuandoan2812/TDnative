@@ -87,12 +87,11 @@ vka_memu_sh *vka_memu_of(vka_shader *s) {
     pthread_mutex_unlock(&g_mu);
     return d->state > 0 ? d : NULL;
 }
-// A derived shader: s's fields, its own entry, key and module (vka_shader_remap's form)
-static vka_shader *derive(vka_shader *s, const dmsh_vk_entry *e, VkShaderModule mod, uint8_t kind) {
+// A derived shader: s's fields, its own entry, key and module (vka_shader_remap's form). The module is pinned: a release never leaves its pipelines without one to remake from
+static vka_shader *derive(vka_shader *s, const dmsh_vk_entry *e, uint8_t kind) {
     vka_shader *v = calloc(1, sizeof *v);
-    *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = mod;
-    v->vin = v->fout = NULL; v->img = NULL; v->tex = NULL; v->gslink = NULL; v->gs_claim = VK_NULL_HANDLE; v->inst_bind = 0; v->frz[0] = v->frz[1] = VK_NULL_HANDLE; v->frz_none = 1;
-    v->memu_d = NULL; v->memu = kind; v->e = e; v->key = e->key; v->chash = 0;
+    vka_shader_clone(v, s);
+    v->memu = kind; v->e = e; v->key = e->key; v->chash = 0;
     if (kind == 2) { v->b = NULL; v->c1_len = 0; }
     return v;
 }
@@ -124,9 +123,10 @@ vka_shader *vka_memu_cs_of(vka_shader *s, int gl) {
     if (!mod) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 16) VRED("%s shader %016llx: its compute form not made (%s); its draws are skipped", stage_name(s->e->stage), (unsigned long long)s->key, err[0] ? err : "vkCreateShaderModule failed"); return NULL; }
     dmsh_vk_entry *e = malloc(sizeof *e); *e = d->ce; e->key = s->key ^ VKA_MEMU_KEY_CS ^ (gl ? VKA_MEMU_KEY_GL : 0);
     e->flags &= (uint16_t)~DMSH_VK_F_GL_DEPTH;   // (the depth convention is in the module)
-    vka_shader *v = derive(s, e, mod, 1);
+    vka_shader *v = derive(s, e, 1);
     pthread_mutex_lock(&g_mu);
     if (d->cs[gl]) { vka_shader *h = d->cs[gl]; pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); free(v); free(e); return h; }
+    vka_shader_pin(v, mod);
     d->cs[gl] = v; pthread_mutex_unlock(&g_mu);
     return v;
 }
@@ -138,10 +138,11 @@ vka_shader *vka_memu_vs_of(vka_shader *s) {
     uint32_t *o = vka_memu_vs(&d->L, &on, err, sizeof err);
     VkShaderModule mod = o ? make_module(o, on) : VK_NULL_HANDLE; free(o);
     if (!mod) { VRED_ONCE("mesh shader %016llx: the vertex shader of its output not made (%s); its draws are skipped", (unsigned long long)s->key, err[0] ? err : "vkCreateShaderModule failed"); return NULL; }
-    vka_shader *v = derive(s, &d->ve, mod, 2);
+    vka_shader *v = derive(s, &d->ve, 2);
     memset(v->fcomp, 0xf, sizeof v->fcomp);
     pthread_mutex_lock(&g_mu);
     if (d->vs) { vka_shader *h = d->vs; pthread_mutex_unlock(&g_mu); vk.vkDestroyShaderModule(V.dev, mod, NULL); free(v); return h; }
+    vka_shader_pin(v, mod);
     d->vs = v; pthread_mutex_unlock(&g_mu);
     return v;
 }

@@ -721,13 +721,15 @@ class TiledWbTarget(unittest.TestCase):   # tiled_wb_target (vka_tex.c g_twb_tgt
             self.assertNotEqual(rc, 0, rows)
             self.assertIn('tiled_wb_target: one row', out, rows)
 
-    def test_shipped(self):   # Xenoblade Chronicles 3 - Nintendo Switch 2 Edition: the save thumbnail (320x180, format 0x25, IMAGE only); every other shipped game none (its header unchanged)
+    def test_shipped(self):   # Xenoblade Chronicles 3 - Nintendo Switch 2 Edition: the save thumbnail (320x180, format 0x25, IMAGE only), and X's (256x256); every other shipped game none (its header unchanged)
         sys.path.insert(0, str(REPO / 'dm/games'))
         import game
         self.assertEqual(game.twb_rows(game.load('040074F013262001')), ['#define DM_GAME_TWB_TARGET_W 320', '#define DM_GAME_TWB_TARGET_H 180',
                                                                         '#define DM_GAME_TWB_TARGET_FORMAT 0x25', '#define DM_GAME_TWB_TARGET_FLAGS 0x4'])
+        self.assertEqual(game.twb_rows(game.load('0400453019AA8001')), ['#define DM_GAME_TWB_TARGET_W 256', '#define DM_GAME_TWB_TARGET_H 256',
+                                                                        '#define DM_GAME_TWB_TARGET_FORMAT 0x25', '#define DM_GAME_TWB_TARGET_FLAGS 0x4'])
         for p in sorted((REPO / 'dm/games').glob('*/game.tsv')):
-            if p.parent.name != '040074F013262001': self.assertEqual(game.twb_rows(game.load(p.parent.name)), [], p.parent.name)
+            if p.parent.name not in ('040074F013262001', '0400453019AA8001'): self.assertEqual(game.twb_rows(game.load(p.parent.name)), [], p.parent.name)
         src = (REPO / 'dm/gfx/vk_android').glob('*.c')   # one read; its default is 1 only with the row
         reads = [l for p in src for l in p.read_text(encoding='utf-8').splitlines() if 'VKA_ENV("DM_VK_TILED_WB_TARGET"' in l]
         self.assertEqual(len(reads), 1)

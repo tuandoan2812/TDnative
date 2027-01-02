@@ -110,9 +110,9 @@ final class BuildCheck {
             File f = module(game, version, m);
             return new Mod(f, null, null, rel(game, f), null);
         }
-        if (version.startsWith("program/") && Nx.isNx(game.getName())) {   // a program pack of an .nx: program n's packages, else its program<n>/ folder (DumpLayout.programSpec)
+        if (version.startsWith("program/") && Nup.hasPrograms(game)) {   // a program pack of an .nx or of a .nup with several bases: program n's packages, else its program<n>/ folder (DumpLayout.programSpec)
             String s = DumpLayout.programSpec(game, Integer.parseInt(version.substring(8)));
-            String label = (s == null ? version : s.substring(s.lastIndexOf(Nx.EXT + ":") + Nx.EXT.length() + 1)) + "/exefs/" + m;
+            String label = (s == null ? version : s.substring(s.lastIndexOf(Nup.extOf(game) + ":") + Nup.extOf(game).length() + 1)) + "/exefs/" + m;
             if (s == null) return new Mod(null, null, null, label, null);   // not there: MISSING, as a folder's
             try {
                 Nup.At a = Nup.at(s + "/exefs/" + m);
@@ -121,7 +121,7 @@ final class BuildCheck {
                 return new Mod(null, null, null, label, e.getMessage());
             }
         }
-        if (version.startsWith("program/"))   // a program pack: a .nup holds program 0 only
+        if (version.startsWith("program/"))   // a program pack, and a .nup of one base: it holds program 0 only
             return new Mod(null, null, null, version + "/exefs/" + m, Words.s("err_a_nup_holds_program_0", "a .nup holds program 0 only; this setup's ") + version + Words.s("err_is_read_from_a_dump", " is read from a game folder"));
         long v;
         try { v = Long.parseLong(version); } catch (NumberFormatException e) { v = -1; }

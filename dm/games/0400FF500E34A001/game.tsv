@@ -1,0 +1,60 @@
+# Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition: program 1 of 0100FF500E34A000, 2.0.0. Status: README.md
+# Monolith's engine (the Switch 1 profile 0100FF500E34A000, and the Switch 2 Editions of Xenoblade Chronicles 2 and 3), SDK 21 built for the Switch 2 (Ounce), NVN2 with
+# DLSS (subsdk1 NintendoSDK_DLSS). The game's data is in its add-on (0100FF500E34B001); program 1's own RomFS holds only dummy.bin.
+# The values are read from the game's files or carried from those profiles; README.md says which is which, and what a phone run showed.
+
+# ---- Identity ----
+title_id	0400FF500E34A001
+program_id	0400FF500E34A001
+
+# ---- App ----
+name	Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition
+ipa	0400ff500e34a001.ipa
+app_category	public.app-category.role-playing-games
+pad_layout	full
+
+# ---- Versions ----
+build	v0	2.0.0	main=bb7b2f62784f5faa1282aa5f5c61ef16	subsdk0=593524e167fecd3c7a42a184c9da3963	subsdk3=07e685d1c23a77a389fd205288ae904c	sdk=41d4de4a3b78214ad20c896960df0e5e
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# main, sdk, subsdk0 and subsdk3 import nothing that only subsdk1 (NintendoSDK_DLSS) or subsdk2 defines; the host supplies nvnDlss*
+modules	main subsdk0 subsdk3 sdk
+romfs_marker	dummy.bin
+zip_store	.bnk:.pcbeb:.pck:.pcsmt:.webm:.wifnt:.wiidcm:.wishp:.wismda:.wismhd:.wismt:.metallib
+
+# ---- Memory ----
+# nninitStartup reserves Monolith's 60 GB address region once (main+0x9c04a0: mov x0, #0xf00000000; its only caller is main+0x7098), and a 64 MB one follows
+# (main+0x96a314), so a 64 GB alias region holds both and Xenoblade Chronicles 2's cut of a second reservation is not needed. The NPDM declares 96 MB of system
+# resource (virtual address memory) and cores 0..5, and main never sets a heap
+mem_reserve	0x1028000000
+mem_alias	0x1000000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x6000000
+core_mask	0x3f
+mem_map_limit	on
+# Android: as the Switch 2 Editions of Xenoblade Chronicles 2 and 3 (the same engine and SDK build; not measured for this game)
+place_part_mb	32
+low_ram_addr_noplace	on
+
+# ---- Graphics ----
+dlss_standin	1
+# Carried from the Switch 2 Editions of Xenoblade Chronicles 2 and 3 (README.md "Open")
+dlss_input_range	4	1
+# The host's frame rate cap; the game itself runs at 60
+fps_limit	60
+
+# ---- Recommended settings ----
+# Carried from the Switch 2 Editions of Xenoblade Chronicles 2 and 3, not compared on this game (README.md "What it needs")
+recommend	driver.id=8	driver=18
+# As above (README.md "What it needs")
+recommend	any	upscaler=fsr3
+# Keep GPU clock up: on an Odin 3 (Adreno 830) the system left the GPU at 160 to 443 MHz of 1,100 while each frame took 30 to 46 ms of it, so the game sat at 16 to 24 fps with
+# the phone cool (docs/reference/frame-rate.md "The GPU stays at a low clock after a menu"); the floor is off by default on such a kernel. With it (Turnip, handheld) 60 fps
+recommend	any	keep_gpu=on
+
+# ---- Shader split ----
+shader_groups	/chr/=chr /menu/=menu /eff/=eff /script/=script /bdat/=bdat /cs/=cs /map/=map /monolib/=monolib /sound/=sound /movie/=movie /param/=param /config/=config
+shader_note	Xenoblade Chronicles: Definitive Edition - Nintendo Switch 2 Edition shaders

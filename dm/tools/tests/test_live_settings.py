@@ -24,6 +24,7 @@ class LiveSettings(unittest.TestCase):
 #define nxhost_framegen_set(...) ((void)0)
 #define nxhost_framegen_quality(...) ((void)0)
 uint64_t vka_frame(void) { return 1; }
+void vka_scan_trigger(const char *key) { (void)key; }
 """
         code += header[header.index("typedef struct { _Atomic uint32_t gen;"):header.index("static inline VkCommandBufferResetFlags")]
         code += header[header.index("int vka_env_str("):header.index("\n", header.index("#define VKA_ENV_STR"))]

@@ -134,6 +134,103 @@ public final class NupJvmTest {
         check(m.title == null, "meta: a record past the block's end is not read");
     }
 
+    /** A .nup with two base packages (NUP.md "Programs"): program 0's and program 1's names, code and RomFS, and a program 1 pack's DM_ROMFS and DM_ROMFS_PROGRAM_0 */
+    static void programs(File file) throws IOException {
+        Nup nup = Nup.open(file);
+        String abs = file.getAbsolutePath(), p1 = TID.substring(0, 15) + "1";
+        check(nup.packages.size() == 3 && nup.base().program == 0 && nup.of(Nup.BASE).size() == 1 && nup.of(Nup.BASE, 1).size() == 1, "a program each");
+        check("program1/base".equals(nup.newest(1).selector()) && nup.of(Nup.ADDON, 1).size() == 1, "program 1's base, the add-on under both");
+        check(Nup.hasPrograms(file) && DumpLayout.versions(file).equals(List.of(0L)), "program 0's version alone");
+        check(Pack.titleIdOf(file).equals(TID), "the game is program 0");
+        String spec = DumpLayout.programSpec(file, 1);
+        check((abs + ":program1/base").equals(spec) && DumpLayout.programSpec(file, 2) == null, "program 1's package " + spec);
+        check(Pack.programId(DumpLayout.read(spec, "exefs/main.npdm"), spec).equals(p1), "program 1's own NPDM");
+        Nup.Node a0 = nup.lookup(nup.base(), "romfs/a.txt"), a1 = nup.lookup(nup.newest(1), "romfs/a.txt");
+        check(new String(nup.read(a0, -1), StandardCharsets.UTF_8).startsWith("version 0") && !Arrays.equals(nup.read(a0, -1), nup.read(a1, -1)), "each its own RomFS");
+        File dir = new File(file.getParentFile(), "pack1");
+        dir.mkdirs();
+        String rows = "format\t1\ntitle_id\t" + p1 + "\nname\tEdition\nversion\t0\ntarget\tandroid\nmodules\tmain sdk\nprogram\t1\napplication\t" + TID
+                + "\nromfs\t" + file.getName() + ":program1/base/romfs\nromfs_program\t0\t" + file.getName() + ":base/romfs\nromfs_program\t1\t" + file.getName() + ":program1/base/romfs\n";
+        Files.writeString(new File(dir, "pack.tsv").toPath(), rows);
+        for (String m : new String[] {"main", "sdk"}) write(new File(dir, m + ".patched.bin"), new byte[] {0});
+        Pack pack = Pack.read(dir);
+        check((abs + ":program1/base/romfs").equals(pack.romfsPath(file)), "DM_ROMFS " + pack.romfsPath(file));
+        check(pack.romfsProgramPaths(file).equals(Map.of(0, abs + ":base/romfs", 1, abs + ":program1/base/romfs")), "DM_ROMFS_PROGRAM_<n> " + pack.romfsProgramPaths(file));
+        BuildCheck.Mod m = BuildCheck.mod(file, "program/1", "main");
+        check(m.exists() && m.label.equals("program1/base/exefs/main") && !Arrays.equals(m.head(0x60), BuildCheck.mod(file, "0", "main").head(0x60)), "program 1's code " + m.label);
+        File one = new File(file.getParentFile(), "original.nup");
+        check(!Nup.hasPrograms(one) && DumpLayout.programSpec(one, 1) == null, "a .nup of one base has no other program");
+        programMeta(file, nup);
+        programAlone(file);
+    }
+
+    /** Program 1 is looked up in its own .nup: the files beside it are not listed (the launcher asks on the UI thread, Edition.offered) */
+    static void programAlone(File file) throws IOException {
+        File f = file.getAbsoluteFile();
+        int[] listed = {0};
+        Nup.Opener was = Nup.opener;
+        Nup.opener = new Nup.Opener() {
+            public boolean owns(File x) { return f.equals(x.getAbsoluteFile()); }
+            public Nup.Source open(File x) throws IOException {
+                java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r");
+                return new Nup.Source(r.getChannel(), r.length(), "content://alone|" + r.length(), r);
+            }
+            public List<File> siblings(File x) { listed[0]++; return List.of(f); }
+        };
+        try {
+            Nup.companions(f);
+            check(listed[0] == 1, "the test sees a listing of the folder: " + listed[0]);
+            check((f + ":program1/base").equals(DumpLayout.programSpec(f, 1)), "program 1 of the file alone");
+            check(listed[0] == 1, "the files beside it are not listed: " + (listed[0] - 1));
+        } finally {
+            Nup.opener = was;
+        }
+    }
+
+    /** The card's details of a .nup with two base packages: each program's own packages give them, whichever comes first in the file or has the highest version */
+    static void programMeta(File file, Nup nup) throws IOException {
+        byte[] icon0 = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0}, icon1 = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1};
+        byte[] base0 = tlvs(3, icon0, 4, "1.0.0", 5, "Game", 6, "Publisher"), base1 = tlvs(3, icon1, 4, "2.0.0", 5, "Edition", 6, "Edition's publisher"), up = tlvs(4, "1.1.2");
+        Nup.Pkg p0 = nup.base(), p1 = nup.newest(1), add = nup.of(Nup.ADDON).get(0);
+        long tid = Long.parseUnsignedLong(TID, 16);
+        for (int newer = 0; newer < 2; newer++) {   // the third package made an update of program 0, then of program 1
+            File f = withMeta(file, "meta" + newer + ".nup", new Nup.Pkg[] {p0, p1, add}, new byte[][] {base0, base1, up}, add, tid + newer);
+            Nup n = Nup.open(f);
+            details(n.gameMeta(0), icon0, newer == 0 ? "1.1.2" : "1.0.0", "Game", "Publisher");
+            details(n.gameMeta(1), icon1, newer == 1 ? "1.1.2" : "2.0.0", "Edition", "Edition's publisher");
+        }
+        // an Edition without details of its own shows none, not the game's
+        Nup.Meta none = Nup.open(withMeta(file, "meta2.nup", new Nup.Pkg[] {p0}, new byte[][] {base0}, null, 0)).gameMeta(1);
+        check(none.icon == null && none.version == null && none.title == null && none.publisher == null, "no details of another program: " + none.title);
+    }
+
+    static void details(Nup.Meta m, byte[] icon, String version, String title, String publisher) {
+        check(Arrays.equals(icon, m.icon) && version.equals(m.version) && title.equals(m.title) && publisher.equals(m.publisher), title + "'s own details: " + m.title + " / " + m.version + " / " + m.publisher);
+    }
+
+    /** A copy of a .nup with meta blocks for some packages (appended) and, when update is given, that package's record made an update of title */
+    static File withMeta(File from, String name, Nup.Pkg[] of, byte[][] blocks, Nup.Pkg update, long title) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.write(bytes(from));
+        long[] at = new long[of.length];
+        for (int i = 0; i < of.length; i++) { at[i] = out.size(); out.write(blocks[i]); }
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(out.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int toc = (int) b.getLong(8), size = (int) b.getLong(0x10);
+        b.putLong(0x40, out.size());
+        for (int i = 0; i < of.length; i++) {
+            int o = toc + 0x30 + 0x40 * of[i].index;
+            b.putLong(o + 0x20, at[i]);
+            b.putInt(o + 0x28, blocks[i].length);
+            if (of[i] == update) { b.putLong(o, title); b.putInt(o + 0x14, 65536); b.put(o + 0x18, (byte) Nup.UPDATE); }
+        }
+        java.security.MessageDigest h = Nup.sha256();
+        h.update(b.array(), toc, size);
+        System.arraycopy(h.digest(), 0, b.array(), 0x18, 32);
+        File f = new File(from.getParentFile(), name);
+        write(f, b.array());
+        return f;
+    }
+
     public static void main(String[] args) throws Exception {
         if (args[0].equals("lz4b")) {
             Nup nup = Nup.open(new File(args[1]));
@@ -170,6 +267,7 @@ public final class NupJvmTest {
             }
             return;
         }
+        if (args[0].equals("programs")) { programs(new File(args[1])); System.out.println("ok " + n); return; }
         if (args[0].equals("program-romfs")) {
             File file = new File(args[1]);
             Nup nup = Nup.open(file);
@@ -355,8 +453,36 @@ public final class NupJvmTest {
         x[0x4C] = 1;
         Files.write(c.toPath(), x);
         expectBad(c, "flags", "flags");
+        x = b.clone();
+        java.nio.ByteBuffer.wrap(x).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(8, Long.MAX_VALUE);
+        Files.write(c.toPath(), x);
+        expectBad(c, "offsets", "table offset past EOF");
         Nup good = Nup.open(raw);
         Nup.Node main = good.lookup(good.base(), "exefs/main");
+        byte[] moved = Arrays.copyOf(b, b.length + (int) good.tocSize);
+        System.arraycopy(b, (int) good.tocOffset, moved, b.length, (int) good.tocSize);
+        Arrays.fill(moved, (int) good.tocOffset, (int) (good.tocOffset + good.tocSize), (byte) 0);
+        java.nio.ByteBuffer.wrap(moved).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(8, b.length).putLong(64, moved.length);
+        File tail = new File(t, "tail.nup");
+        Files.write(tail.toPath(), moved);
+        Nup shifted = Nup.open(tail);
+        check(Arrays.equals(shifted.read(shifted.lookup(shifted.base(), "exefs/main"), -1), good.read(main, -1)), "TOC after files");
+        // A valid digest alone cannot authorize an extent inside the relocated table.
+        int record = b.length + (int) (0x30 + 0x40 * good.packages.size() + 0x18 * good.dirCount + 0x50 * main.index);
+        java.nio.ByteBuffer.wrap(moved).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putLong(record + 8, 16).putLong(record + 16, b.length).putLong(record + 24, 16);
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            digest.update(moved, b.length, (int) good.tocSize);
+            System.arraycopy(digest.digest(), 0, moved, 24, 32);
+        } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
+        File overlap = new File(t, "overlap.nup");
+        Files.write(overlap.toPath(), moved);
+        try {
+            Nup image = Nup.open(overlap);
+            image.lookup(image.base(), "exefs/main");
+            throw new AssertionError("an extent inside the table opened");
+        } catch (IOException e) { check(e.getMessage().contains("extent"), "overlapping table: " + e.getMessage()); }
         x = b.clone();
         x[(int) main.extentOffset + 0x200] ^= 0x55;
         File c2 = new File(t, "damaged-blob.nup");

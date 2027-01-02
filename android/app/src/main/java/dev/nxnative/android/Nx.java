@@ -658,20 +658,37 @@ final class Nx {
         // the programs (NX.md "Programs"): program 0 is the one whose ID is the application's, else the lowest index (not program_kind: NXConvert marks a
         // Switch 2 Edition's program 1 primary); every other is program (ID & 0xf)
         Map<Long, Integer> progIndex = new LinkedHashMap<>();
+        Set<Long> older = new HashSet<>();   // the Switch 1 version beside the Switch 2 one of the same number (Hollow Knight: Silksong, 010013C00E930000 and 040013C00E930000): left out
         if (!games.isEmpty()) {
             int at = (int) (c.appTab + 80 * app);
             long appId = u64(b, at), fp = u32(b, at + 12), pc = u32(b, at + 16);
             long zero = NONE;
-            for (long p = fp; pc != 0 && p < fp + pc; p++) if (u64(b, (int) (c.progTab + 64 * p)) == appId) zero = p;
-            if (zero == NONE)
-                for (long p = fp; pc != 0 && p < fp + pc; p++)
-                    if (zero == NONE || (u64(b, (int) (c.progTab + 64 * p)) & 0xf) < (u64(b, (int) (c.progTab + 64 * zero)) & 0xf)) zero = p;
+            Set<Long> ids = new HashSet<>();
+            for (long p = fp; p < fp + pc; p++) {
+                long id = u64(b, (int) (c.progTab + 64 * p));
+                if (!ids.add(id)) throw new Nsp.Refused(UNKNOWN, name + ": duplicate program ID " + hex(id));
+            }
+            int lowest = 16;
             Set<Integer> used = new HashSet<>();
-            for (long p = fp; pc != 0 && p < fp + pc; p++) {
-                int idx = p == zero ? 0 : (int) (u64(b, (int) (c.progTab + 64 * p)) & 0xf);
+            for (long p = fp; p < fp + pc; p++) {
+                long id = u64(b, (int) (c.progTab + 64 * p));
+                if (id >>> 56 == 1 && ids.contains(id + (3L << 56))) {
+                    older.add(p);
+                    continue;
+                }
+                int idx = (int) (id & 15);
                 if (!used.add(idx))
                     throw new Nsp.Refused(UNKNOWN, name + ": two programs of application " + hex(appId) + " are both program " + idx + ", which this app cannot tell apart");
                 progIndex.put(p, idx);
+                if (id == appId || idx < lowest) {
+                    zero = p;
+                    lowest = id == appId ? -1 : idx;
+                }
+            }
+            if (zero != NONE) {
+                if (used.contains(0) && progIndex.get(zero) != 0)
+                    throw new Nsp.Refused(UNKNOWN, name + ": application " + hex(appId) + " has two candidates for program 0");
+                progIndex.put(zero, 0);
             }
         }
         List<Nup.Pkg> out = new ArrayList<>();
@@ -683,6 +700,7 @@ final class Nx {
             int at = (int) (c.snapTab + 120 * si);
             long pi = u32(b, at), ver = u32(b, at + 8), root = u32(b, at + 12);
             int type = u8(b, at + 4), flags = u8(b, at + 5);
+            if (type != 2 && older.contains(pi)) continue;
             if (type == 4) throw new Nsp.Refused(UNKNOWN, name + ": snapshot " + si + " (version " + ver + ") is of type 4 (unknown), which this app does not read");
             long[] ex = child(man, m, root, "exefs"), ro = child(man, m, root, "romfs");
             long exefs = ex != null && ex[0] == 1 ? ex[1] : Nup.NONE, romfs = ro != null && ro[0] == 1 ? ro[1] : Nup.NONE;
@@ -696,11 +714,11 @@ final class Nx {
             } else {
                 Integer idx = progIndex.get(pi);
                 if (idx == null) continue;   // a snapshot of no program of the game's application (not written by NXConvert): nothing to name it by
-                kind = type == 0 ? Nup.BASE : Nup.UPDATE;
+                kind = type == 0 || type == 3 && ver == 0 ? Nup.BASE : Nup.UPDATE;   // a whole game of version 0 is the base, as in an NSP
                 tid = u64(b, (int) (c.progTab + 64 * pi));
                 program = idx;
             }
-            Nup.Pkg p = new Nup.Pkg(out.size(), tid, root, exefs, romfs, kind == Nup.BASE ? 0 : ver, kind, type == 3 ? 1 : 0);
+            Nup.Pkg p = new Nup.Pkg(out.size(), tid, root, exefs, romfs, kind == Nup.BASE ? 0 : ver, kind, type == 3 && kind == Nup.UPDATE ? 1 : 0);
             p.program = program;
             String sel = p.selector();   // two bases of a program, an update and a standalone update of one version: ambiguous (an add-on's versions are not: same())
             if (!sels.add(same(p))) throw new Nsp.Refused(UNKNOWN, name + ": two snapshots are both " + sel + ", which this app cannot tell apart");

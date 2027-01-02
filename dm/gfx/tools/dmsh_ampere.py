@@ -5,7 +5,7 @@ natively (dmsh_xlate job arch sm86: Ryujinx.Graphics.Shader's Decoders/DecoderAm
 An NVN2 control section has version 0xc9 (NVN's have version 1 and are 0x880 bytes); its length at +0x30 in BNSH files (0 elsewhere), the register count at +0x4c,
 compute's thread group at +0x58. +0x38 is the length of the instructions (the 0x80-byte SPH version 4 of the graphics stages included), +0x40 that rounded up to
 0x100, +0x44 the code area's: between the last two lies the shader's c1 constant segment (0x100 bytes in vertex shaders, none in pixel shaders), as NVN's
-+0x700 / +0x704 delimit it."""
++0x700 / +0x704 delimit it. A pixel shader's flags follow the thread group: +0x58 writes depth, +0x5b early fragment tests (NVN's +0x718)."""
 import struct
 
 CTL_MAGIC, CTL_VERSION = 0x98761234, 0xc9
@@ -32,3 +32,9 @@ def c1_segment(ctl, code):   # the c1 constant segment at the end of the code ar
 def compute_local_memory(ctl):
     """NVN2 compute local bytes per thread. The field at +0x50 counts a whole warp."""
     return struct.unpack_from('<I', ctl, 0x68)[0] if len(ctl) >= 0x6c else 0
+
+
+def early_tests(ctl):
+    """A pixel shader's early fragment tests flag, +0x5b: equal to NVN's +0x718 in each of the 1,324 pixel shaders that one game ships for both consoles
+    (Xenoblade Chronicles: Definitive Edition; set in 366)"""
+    return len(ctl) > 0x5b and ctl[0x5b] != 0

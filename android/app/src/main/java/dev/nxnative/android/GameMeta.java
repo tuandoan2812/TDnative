@@ -131,7 +131,7 @@ final class GameMeta {
         try {
             if (nup) {
                 Nup archive = Nup.peek(dump);
-                Nup.Meta m = archive.nx == null ? archive.gameMeta() : NxGameMeta.read(archive, program, language);
+                Nup.Meta m = archive.nx == null ? archive.gameMeta(program) : NxGameMeta.read(archive, program, language);
                 return kept(key, m.icon, m.version, m.publisher);
             }
             Nacp.Control c = folder == null ? null : Nacp.read(folder, language);

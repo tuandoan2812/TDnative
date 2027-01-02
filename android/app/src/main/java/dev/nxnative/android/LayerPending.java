@@ -52,8 +52,9 @@ final class LayerPending {
         Set<String> req = requested(root);
         if (req.isEmpty()) return req;
         Set<String> built = new java.util.HashSet<>();
-        forRows(root, version, (k, st, v) -> {
+        forRows(root, version, (k, st, v, legacy) -> {
             if ("ok".equals(st) && req.contains(k)) built.add(k);
+            if (legacy && version != null && req.contains(k) && needsFacts(root, k)) return;
             if (version == null || "ok".equals(st) || version.equals(v)) req.remove(k);
         });
         if (version != null && !built.isEmpty()) {
@@ -80,21 +81,24 @@ final class LayerPending {
     /** The keys this version's built.tsv has as built (ok) */
     static Set<String> builtKeys(File root, String version) {
         Set<String> out = new TreeSet<>();
-        forRows(root, version, (k, st, v) -> { if ("ok".equals(st)) out.add(k); });
+        forRows(root, version, (k, st, v, legacy) -> { if ("ok".equals(st)) out.add(k); });
         return out;
     }
 
     /** The shaders the layer of this version has built (its built.tsv's ok rows): the game page's "N built"; version null: the shared list's */
     static int built(File root, String version) {
         int[] n = {0};
-        forRows(root, version, (k, st, v) -> { if ("ok".equals(st)) n[0]++; });
+        forRows(root, version, (k, st, v, legacy) -> { if ("ok".equals(st)) n[0]++; });
         return n[0];
     }
 
     /** built.tsv's rows that settle a request (as {@link #pending}): the watcher's measure of whether a run did anything */
     static int settled(File root, String version) {
         int[] n = {0};
-        forRows(root, version, (k, st, v) -> { if (version == null || "ok".equals(st) || version.equals(v)) n[0]++; });
+        forRows(root, version, (k, st, v, legacy) -> {
+            if (legacy && version != null && needsFacts(root, k)) return;
+            if (version == null || "ok".equals(st) || version.equals(v)) n[0]++;
+        });
         return n[0] + (version == null ? 0 : builtPairs(root, version).size());
     }
 
@@ -166,7 +170,41 @@ final class LayerPending {
         }
     }
 
-    private interface Row { void row(String key, String status, String version); }
+    // A previous layer builder lacked compute dimensions and task/mesh output layouts.
+    // Only older rows need this check. New rows carry a fourth column after publication.
+    private static File checkedRoot;
+    private static final java.util.HashMap<String, Boolean> checked = new java.util.HashMap<>();
+    private static synchronized boolean needsFacts(File root, String key) {
+        // A request key identifies immutable code. Avoid reopening every old control on every watcher tick.
+        if (!root.equals(checkedRoot)) { checked.clear(); checkedRoot = root; }
+        Boolean known = checked.get(key);
+        if (known != null) return known;
+        if (!key.matches("[0-9a-f]{16}")) return false;
+        File control = new File(new File(root, "req"), key + ".ctl");
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(control, "r")) {
+            if (f.length() < 0x68) return false;
+            boolean nvn2 = f.readInt() == 0x34127698 && f.readInt() == 0xc9000000;
+            boolean needs = false;
+            if (nvn2) {
+                f.seek(0x56);
+                int stage = f.read();
+                needs = stage >= 5 && stage <= 7;
+            } else if (f.length() >= 0x758) {
+                // Maxwell compute can have a compute header or just a populated workgroup
+                // (shader_split.glslc_stage). A graphics header always takes precedence.
+                f.seek(0x748);
+                if (f.readInt() != 0 && f.readInt() != 0 && f.readInt() != 0) {
+                    try (java.io.RandomAccessFile code = new java.io.RandomAccessFile(new File(control.getParentFile(), key + ".code"), "r")) {
+                        needs = code.length() < 4 || code.readInt() != 0x78563412;
+                    }
+                }
+            }
+            checked.put(key, needs);
+            return needs;
+        } catch (IOException ignored) { return false; }
+    }
+
+    private interface Row { void row(String key, String status, String version, boolean legacy); }
 
     /**
      * The version's built.tsv rows: key (16 hex), status, version; written by rename (shader_layer.py write_built), so it is whole or the older one. Without the version's own
@@ -180,7 +218,9 @@ final class LayerPending {
             for (String l; (l = b.readLine()) != null; ) {
                 String[] c = l.split("\t", -1);
                 String v = c.length > 2 ? c[2] : "";
-                if (c.length >= 2 && c[0].length() == 16 && (all || v.equals(version))) r.row(c[0], c[1], v);
+                if (c.length >= 2 && c[0].length() == 16 && (all || v.equals(version))) {
+                    r.row(c[0], c[1], v, c.length < 4 || !"facts".equals(c[3]));
+                }
             }
         } catch (IOException e) { /* the next tick reads it again */ }
     }
